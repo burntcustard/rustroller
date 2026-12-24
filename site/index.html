@@ -58,8 +58,33 @@
     <section class="usage">
       <h2>Command-line Usage and API</h2>
       <p>Run the <a href="https://www.npmjs.com/package/rustroller">Rustroller npm package</a> to pack <code>index.html</code> into <code>game.zip</code>.</p>
-      <pre><code>npx rustroller index.html</code></pre>
-      <p>For build scripts, see the <a href="https://github.com/burntcustard/rustroller#javascript-api">JavaScript API on GitHub</a>.</p>
+      <pre class="shell"><code>npx rustroller index.html</code></pre>
+      <p>Add <code>-o release.zip</code> to change the ZIP filename.</p>
+
+      <h3>Build scripts</h3>
+      <p>Install Rustroller as a development dependency and call <code>pack()</code> after bundling and minifying your JavaScript.</p>
+      <pre class="shell"><code>npm i -D rustroller</code></pre>
+      <p>In the same directory as <code>index.html</code>, save this as <code>build.mjs</code> and run <code>node build.mjs</code>.</p>
+      <pre><code>import { pack } from 'rustroller'
+import { readFile, writeFile } from 'node:fs/promises'
+
+const page = await readFile('index.html')
+const { zip, stats } = await pack(page, { threads: 4 })
+await writeFile('game.zip', zip)
+console.log(stats.zipBytes, 'bytes')</code></pre>
+      <p><code>pack(page, options)</code> accepts HTML as a string or UTF-8 bytes. It returns <code>html</code>, <code>zip</code> and <code>stats</code> in memory, so you choose what to save.</p>
+
+      <h3>Optional parameters</h3>
+      <dl>
+        <dt>memory <small>(CLI --memory)</small></dt>
+        <dd>Limits the decoder’s two context arrays in whole MB. Defaults to the saved limit or 1024 MB.</dd>
+        <dt>threads <small>(CLI --threads)</small></dt>
+        <dd>Limits compression to 1–256 threads. The default of <code>0</code> automatically selects up to 16.</dd>
+        <dt>signal</dt>
+        <dd>Pass an <code>AbortSignal</code> to cancel a build from JavaScript.</dd>
+      </dl>
+      <p>Rustroller saves settings in <code>rustroller.json</code> for faster rebuilds. The CLI saves it beside the HTML file and the API uses the working directory. Delete it to search again.</p>
+      <p>For more info, see the <a href="https://github.com/burntcustard/rustroller#readme">README on GitHub</a>.</p>
     </section>
   </main>
 </body>

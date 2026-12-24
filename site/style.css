@@ -116,10 +116,15 @@ textarea:focus, input:focus { outline: 2px solid var(--yellow); outline-offset: 
 #error:empty { margin: 0 }
 
 .usage { margin-top: 3rem; max-width: 72ch }
-p a, pre::before { color: var(--yellow) }
+.usage h3 { margin: 1.75rem 0 .75rem; font: bold 1.25rem 'Fira Sans', sans-serif }
+.usage dl { margin: 0 }
+.usage dt { margin-top: .75rem; font-weight: 600 }
+.usage small { color: #bbb; font-weight: 400 }
+.usage dd { margin: .15rem 0 0 }
+p a, .shell::before { color: var(--yellow) }
 pre, code { font: inherit }
-pre { width: fit-content; max-width: 100%; overflow: auto; margin: 1rem 0; padding: .6em .8em; background: #181818 }
-pre::before { content: '$ ' }
+pre { white-space: pre-wrap; margin: 1rem 0; padding: .6em .8em; background: #181818 }
+.shell::before { content: '$ ' }
 
 @media (max-width: 850px) {
   .fields { grid-template-columns: minmax(0, 1fr); gap: 1.5rem }
