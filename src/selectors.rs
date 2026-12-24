@@ -76,6 +76,7 @@ impl<'a> Store<'a> {
         let mut curvature = Vec::with_capacity(self.data.len() * 7);
         let mut result = Vec::with_capacity(self.data.len() * 7);
 
+        let inputs: Vec<_> = cols.iter().map(|&c| self.matrix[c].as_slice()).collect();
         for (i, &b) in self.data.iter().enumerate() {
             let by = 1 + prev;
             let pair = 129 + prev * 128 + older;
@@ -85,8 +86,8 @@ impl<'a> Store<'a> {
                 let pr = 129 + 128 * 128 + prefix;
                 let mut score = 0.;
                 let mut xs = [0f32; MAX_COLUMNS];
-                for (k, &c) in cols.iter().enumerate() {
-                    let x = self.matrix[c][i * 7 + t] as f32 / SCALE;
+                for (k, col) in inputs.iter().enumerate() {
+                    let x = col[i * 7 + t] as f32 / SCALE;
                     xs[k] = x;
                     score += x * (w[0][k] + w[by][k] + w[pair][k] + w[pr][k]);
                 }
@@ -131,9 +132,10 @@ impl<'a> Store<'a> {
                     let mut gradient = 0i32;
                     let mut curvature = 0i32;
                     for ((&x, &q), &h) in x.iter().zip(q).zip(a) {
-                        let x = x as i32;
-                        gradient += x * q as i32;
-                        curvature += x * x * h as i32;
+                        // Squaring a signed byte fits i16, allowing packed multiply-adds.
+                        let x = x as i16;
+                        gradient += x as i32 * q as i32;
+                        curvature += (x * x) as i32 * h as i32;
                     }
                     g += gradient as i64;
                     h += curvature as i64;

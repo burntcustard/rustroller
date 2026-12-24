@@ -13,7 +13,7 @@ use serde::Serialize;
 use std::{
     collections::{HashMap, HashSet, hash_map::Entry},
     num::NonZeroU64,
-    sync::Mutex,
+    sync::{Mutex, OnceLock},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -204,12 +204,41 @@ pub fn discover(source: &str, html: &Page<'_>, mut best: Settings, threads: usiz
             continue;
         }
 
+        let mut common = best.clone();
+        if threads == 1 && phase == Contexts {
+            // In a serial search, predict the union of the selector families only once.
+            // Retain the original context width even though this temporary set is larger.
+            common.sparse_selectors = models
+                .iter()
+                .filter(|o| o.context_bits == best.context_bits)
+                .flat_map(|o| o.sparse_selectors.iter().copied())
+                .collect();
+            common.sparse_selectors.sort_unstable();
+            common.sparse_selectors.dedup();
+        }
+        let shared = OnceLock::new();
+        // A shared matrix can stay live alongside a private one. Bound the
+        // extra allocation on large inputs, especially in WebAssembly. Search
+        // models use one u16 prediction per bit in each seven-bit symbol.
+        let share_limit = (32 * 1024 * 1024) / (7 * common.columns() * size_of::<u16>());
         let sizes = parallel(models.len(), threads, |i| {
             let o = &models[i];
             let input = &prepared[&key(o)];
-            let mut predictor = predictors.lock().unwrap().pop().unwrap_or_default();
-            let f = predictor.features(o, input.code.as_bytes())?;
-            predictors.lock().unwrap().push(predictor);
+            let compute = |s: &Settings| {
+                let mut predictor = predictors.lock().unwrap().pop().unwrap_or_default();
+                let f = predictor.features(s, input.code.as_bytes());
+                predictors.lock().unwrap().push(predictor);
+                f
+            };
+            let own;
+            // Changes to mixer weights or disabling individual predictors can
+            // reuse the same input and prediction columns throughout a round.
+            let f = if input.code.len() <= share_limit && o.can_reuse(&common) {
+                shared.get_or_init(|| compute(&common)).as_ref().map_err(Clone::clone)?
+            } else {
+                own = compute(o)?;
+                &own
+            };
             let masses = f.mix(o);
             let page = html.render(input, o, &masses, &f.quotes)?;
             let size = zopfli::compress(NonZeroU64::MIN, page.as_bytes()).len() + OVERHEAD;
@@ -226,7 +255,7 @@ pub fn discover(source: &str, html: &Page<'_>, mut best: Settings, threads: usiz
                     }
                     ranked.remove(previous);
                 }
-                let candidate = Finalist { model: o.clone(), input: input.clone(), masses, quotes: f.quotes };
+                let candidate = Finalist { model: o.clone(), input: input.clone(), masses, quotes: f.quotes.clone() };
                 ranked.insert(at, (rank, candidate, page));
                 ranked.truncate(4);
             }
