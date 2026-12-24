@@ -172,13 +172,17 @@ npm run test:package
 
 The build creates a tarball for your platform in `dist/`. The tests install and run it offline with npx, npm and pnpm.
 
-CI builds and tests one release tarball for x64 and ARM64 on macOS, Linux (glibc 2.28+) and Windows. The x64 binaries require a CPU that supports `x86-64-v3`.
+CI builds one release tarball for x64 and ARM64 on macOS, Linux (glibc 2.28+) and Windows. The x64 binaries require a CPU that supports `x86-64-v3`.
+
+CI cross-compiles both macOS binaries on Linux with [cargo-zigbuild](https://github.com/rust-cross/cargo-zigbuild) and tests the tarball on Linux and Windows. After CI passes on `main`, the separate **macOS** workflow tests the same tarball and runs the native test suite on Intel and Apple Silicon Macs. Publishing can proceed even if either Mac runner is unavailable or its tests fail.
 
 ### Publishing to npm
 
 Merging into `main` builds and tests the package. Publishing is manual. For a new release, bump the version in `Cargo.toml`, run `cargo check` and include the updated `Cargo.lock` in the PR.
 
-When ready, select **Actions → Publish to npm → Run workflow** on `main`, or run `gh workflow run publish.yml --ref main`. The workflow waits for CI on that commit and publishes the same tarball that passed all six platform checks.
+For the first release, sign in to the GitHub CLI and npm, then run `npm run release` from the exact commit pushed to `main`. Use `npm run release -- --dry-run` to preview the package.
+
+Once npm trusted publishing is configured, select **Actions → Publish to npm → Run workflow** on `main`, or run `gh workflow run publish.yml --ref main`. Both release paths wait for CI on that commit and publish the exact tarball it tested.
 
 ## AI policy
 

@@ -1,0 +1,45 @@
+name: macOS
+
+# Publishing waits for CI. Keep both Mac runner queues outside that workflow.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  native:
+    if: github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-26-intel, arch: x64 }
+          - { os: macos-26, arch: arm64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          architecture: ${{ matrix.arch }}
+      - run: node -e "require('node:assert/strict').equal(process.arch, '${{ matrix.arch }}')"
+      - uses: actions/download-artifact@v8
+        with:
+          name: npm-package
+          path: dist
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+      - run: npm ci
+      - run: npm install --global pnpm
+      - run: npm run test:package
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: npm test

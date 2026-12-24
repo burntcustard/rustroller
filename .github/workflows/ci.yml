@@ -13,8 +13,6 @@ jobs:
         include:
           - { os: ubuntu-latest, arch: x64, binary: portable/release/rustroller }
           - { os: ubuntu-24.04-arm, arch: arm64, binary: portable/release/rustroller }
-          - { os: macos-26-intel, arch: x64, binary: target/release/rustroller }
-          - { os: macos-26, arch: arm64, binary: target/release/rustroller }
           - { os: windows-latest, arch: x64, binary: target/release/rustroller.exe }
           - { os: windows-11-arm, arch: arm64, binary: target/release/rustroller.exe }
     runs-on: ${{ matrix.os }}
@@ -50,8 +48,34 @@ jobs:
       - if: matrix.os == 'ubuntu-latest'
         run: npm test
 
+  macos-binaries:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Cross-compile both macOS CLIs on Linux
+        run: |
+          python3 -m venv "$RUNNER_TEMP/zig"
+          source "$RUNNER_TEMP/zig/bin/activate"
+          python -m pip install --only-binary=:all: cargo-zigbuild==0.25.1 ziglang==0.17.1
+          for target in x86_64-apple-darwin aarch64-apple-darwin; do
+            rustup target add "$target"
+            # Match native Rust builds. Zig defaults to a newer minimum macOS version.
+            env "$(rustc --target "$target" --print deployment-target)" \
+              cargo zigbuild --release --locked --bin rustroller --target "$target"
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: cli-macOS-x64
+          path: target/x86_64-apple-darwin/release/rustroller
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: cli-macOS-arm64
+          path: target/aarch64-apple-darwin/release/rustroller
+          if-no-files-found: error
+
   package:
-    needs: check
+    needs: [check, macos-binaries]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
