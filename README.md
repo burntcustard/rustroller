@@ -1,40 +1,44 @@
 # Rustroller
 
-Rustroller packs HTML and JavaScript into a tiny ZIP file for competitions like [js13kGames](https://js13kgames.com/). It’s a heavily modified Rust port of [Roadroller](https://github.com/lifthrasiir/roadroller) by [Kang Seonghoon](https://github.com/lifthrasiir), with improved compression and faster parameter optimization.
+Rustroller packs HTML and JavaScript into a tiny ZIP file for competitions like [js13kGames](https://js13kgames.com/). It’s a heavily modified Rust port of [Roadroller](https://github.com/lifthrasiir/roadroller) by [Kang Seonghoon](https://github.com/lifthrasiir). With default settings, Rustroller produced smaller ZIPs in less time than Roadroller on [all six benchmark games](#default-builds).
 
 Rustroller builds on **Roadroller+**, our name for the [custom fork of Roadroller](https://github.com/burntcustard/roadroller/tree/85f46f296b122648d997a7c015306164153916d0) made for [Unicorn Mining Co](https://js13kgames.com/2026/games/unicorn-mining-co) in js13kGames 2026. Roadroller+ added a hierarchical mixer that learns from byte pairs. It can also refine predictions with secondary symbol estimation (SSE) and use Zopfli to score complete HTML pages during parameter search.
 
 ## Usage
 
-[Try Rustroller in your browser](https://burnt.io/rustroller/). Paste HTML or drag an HTML file into **Input HTML**. The page should contain one inline script. Click **Pack HTML**, then download `packed.zip`. The WebAssembly build runs locally in a single worker.
-
-Set the decoder memory limit under **Build options**. To reuse a previous build’s parameters, paste the contents of `rustroller.json` into **Compression parameters**. Leave the field blank to search automatically. Rustroller fills it after a successful build so the next build reuses those parameters. **Clear parameters** to search again.
-
-The CLI also supports local `<script src>` files.
+The simplest way to use Rustroller is to use the CLI to pack an HTML file with one inline or local script.
 
 ```sh
 npx rustroller index.html
 ```
 
-Rustroller writes **`packed.zip`** in the working directory. It contains a single `index.html` with the packed JavaScript inline. Your source files stay untouched. Use `-o release.zip` to change the archive name or `-o preview.html` to save a copy of the page you can open in a browser.
+Rustroller writes **`packed.zip`** in the working directory. It contains a single `index.html` with the packed JavaScript inline. Use `-o release.zip` to change the archive name or `-o preview.html` to save a browser preview alongside `packed.zip`.
 
-For example, `index.html` can reference a local JavaScript file.
+Use the [JavaScript API](#javascript-api) to run Rustroller from a build script. Or use the [web client](https://burnt.io/rustroller/) if your HTML has a single inline script.
 
-```html
-<body><canvas id="c"></canvas><script src="game.min.js"></script>
-```
+### Input HTML
 
-Rustroller reads `game.min.js` relative to the HTML file and replaces the reference with the packed script. Inline JavaScript works with the same command.
+All three options accept HTML with one inline script.
 
 ```html
 <body><script>document.body.textContent = "Hello, Rustroller!"</script>
 ```
 
-Use a relative path within the HTML file’s directory or a subdirectory. Rustroller skips data blocks such as JSON and never downloads scripts. If you have several scripts, bundle them into one first.
+The CLI and JavaScript API also accept a reference to a local script.
 
-The first build saves compression parameters in `rustroller.json` beside the HTML file. Later builds in that directory reuse them. To search again, delete the file or replace its contents with `{}`.
+```html
+<body><canvas id="c"></canvas><script src="game.min.js"></script>
+```
 
-To run Rustroller from a build script, use the [JavaScript API](#javascript-api).
+The CLI resolves `game.min.js` relative to the HTML file’s directory. The JavaScript API and the CLI when reading from stdin use the working directory instead. In either case, the script must be in that directory or a subdirectory.
+
+Rustroller replaces the reference with the packed script. It skips data blocks such as JSON and never downloads scripts. If you have several scripts, bundle them into one first.
+
+For best results, minify your JavaScript first. The bundle must run without static imports, exports, `import.meta` or top-level `await`. The inline decoder normally uses `eval`, which some content security policies block.
+
+For scripts without `type="module"`, Rustroller uses a new `<script>` element when the HTML has inline event handlers or the local script uses `defer`. This keeps top-level declarations visible to handlers and preserves `document.currentScript.dataset` during execution.
+
+Inlining removes the original `src` and `defer` attributes and changes the script text. Deferred scripts still run after parsing. Rustroller rejects `async` on external scripts without `type="module"`.
 
 ## CLI options
 
@@ -52,13 +56,11 @@ rustroller index.html [options]
   -V, --version         Print the Rustroller version and exit
 ```
 
-For best results, minify your JavaScript first. The bundle must run without static imports, exports, `import.meta` or top-level `await`. The inline decoder normally uses `eval`, which some content security policies block.
+Use `-` to read HTML from stdin or `--` before a filename starting with a dash.
 
-For classic scripts, Rustroller uses a fresh script element when the HTML has inline event handlers or the local script uses `defer`. This keeps top-level declarations visible to handlers and preserves `document.currentScript.dataset` during execution. Inlining removes the original `src` and changes the script text. Deferred scripts run after parsing. Rustroller rejects `async` on classic external scripts.
+The first build saves compression parameters in `rustroller.json` beside the HTML file or in the working directory when reading from stdin. Later builds in that directory reuse them. To search again, delete the file, leave it blank or replace its contents with `{}`.
 
-Use `-` to read HTML from stdin or `--` before a filename starting with a dash. With stdin, Rustroller resolves script paths and `rustroller.json` from the working directory. A blank parameter file or `{}` also triggers a fresh search.
-
-The CLI sends the finished HTML to stdout unless saved separately, and a JSON build summary to stderr. For a detailed search report, use `--scores scores.json`. In each search round, `winner` is the zero-based index into both `params` and `sizes` (bytes).
+The CLI sends the finished HTML to stdout unless saved separately, and a JSON build summary to stderr. Use `--scores scores.json` for a detailed report. During a fresh search, each round’s `winner` is the zero-based index into both `params` and `sizes` (bytes). Rebuilds with saved parameters skip the search and have an empty `rounds` array.
 
 Set `--memory` for builds that need a different limit. Rustroller recalculates the decoder’s context width for the current budget, even when reusing parameters.
 
@@ -81,7 +83,7 @@ await writeFile('packed.zip', zip)
 console.log(stats.zipBytes, stats.contextBytes)
 ```
 
-`pack(page, options?)` accepts HTML as a well-formed string or a UTF-8 `Uint8Array`. It resolves local scripts from the working directory and automatically saves and reuses `rustroller.json` there. Calls in the same directory share parameters. The promise returns the packed HTML, ZIP and build statistics in memory. Your script chooses whether to write the HTML and ZIP.
+`pack(page, options?)` accepts HTML as a well-formed string or a UTF-8 `Uint8Array`. It resolves local scripts from the working directory and automatically saves and reuses `rustroller.json` there. Calls in the same directory share parameters. The promise resolves to the packed HTML, ZIP and build statistics. Your script chooses where to save the HTML and ZIP.
 
 | Option | Default | Effect |
 | --- | --- | --- |
@@ -95,34 +97,41 @@ For CommonJS, use `const { pack } = require('rustroller')`. The package also exp
 
 ### Search and rebuild times
 
-![ZIP size & build time for Unicorn Mining Co. Rustroller produced a 12,710-byte ZIP in 1.29 s on the first build and 0.17 s with saved parameters.](benchmark/unicorn-mining-co.svg)
+![ZIP size & build time for Unicorn Mining Co. Rustroller produced a 12,710-byte ZIP in 1.32 s on the first build and 0.15 s with saved parameters.](benchmark/unicorn-mining-co.svg)
+
+We stopped the open-ended `-OO` searches in Roadroller and Roadroller+ after five minutes. The Optimized points show rebuilds with [saved parameters](benchmark/README.md#roadroller-comparisons).
 
 ### Default builds
 
 ![Median ZIP sizes and build times for Roadroller, Roadroller+ and Rustroller on Unicorn Mining Co (2026 entry), Tiny Yurts (2023 entry), 20461 Dioretsa (2019 entry), Dante (2022 winner), 13th Floor (2024 winner) and Spectral Horn (2026 winner).](benchmark/comparison.svg)
 
-Across these games, Rustroller produced **7.7–12.2% smaller ZIPs** in **54–62% less time** than Roadroller. All three tools ran on an Intel Core Ultra X7 358H with the [same minified inputs](benchmark/README.md#examples). Build times include ZIP creation. Roadroller and Roadroller+ used JSZip followed by [10 advzip iterations](benchmark/README.md#roadroller-comparisons), while Rustroller used its built-in Zopfli.
+Across these games, Rustroller produced **7.7–12.2% smaller ZIPs** in **55–63% less time** than Roadroller. We compared the medians of five fresh builds per tool and game on an Intel Core Ultra X7 358H with the [same minified inputs](benchmark/README.md#examples). Build times include ZIP creation. For these default builds, Roadroller and Roadroller+ used JSZip followed by [10 advzip iterations](benchmark/README.md#roadroller-comparisons), while Rustroller used its built-in Zopfli.
 
 ## Differences to Roadroller
 
-- **Input and output** — Rustroller reads one HTML file, packs its inline or local JavaScript and compresses the resulting page into a ZIP.
-- **Decoder** — Temporary variables stay inside a function. The game runs outside it and can access named elements and global variables.
-- **Prediction** — Rustroller models words, property names, character classes and the bytes that usually follow a byte or a pair of bytes. The mixer can learn separate weights for each pair among the last three bytes. The decoder reads those bytes once per character and reuses them across all seven bits.
-- **Parameter search** — Up to eight deterministic rounds tune predictors, byte histories, learning rates, precision, counts and abbreviations. Rustroller tries predictors individually and in combinations. The last round tries denser histories together with changes to learning rates and confidence, or another set of predictor changes around a simpler decoder. Rustroller checks `surprise` both before choosing histories and when tuning counts. With `surprise` on, even a correct but uncertain prediction can reduce the model’s confidence.
-- **ZIP scoring** — Rustroller takes the four distinct pages with the smallest ZIPs from the initial search and tests 33 rANS terminal states per model. It scores all 132 pages with 100 iterations of [customized Zopfli](vendor/zopfli/README.md), then runs 2,000 iterations on the first candidate and all tied winners. It keeps the smallest ZIP across both passes. Saved parameters need just one 2,000-iteration pass.
-- **Memory** — Roadroller defaults to 150 MiB and Rustroller to 1024 MB. During packing, Rustroller allocates contexts in 32-entry pages and shares a log-odds table across predictions.
+- **Input and output** — Roadroller normally produces packed JavaScript for a separate compression step. Rustroller reads one HTML file, packs its inline or local JavaScript and compresses the resulting page into a ZIP.
+- **Decoder** — Both tools keep decoder variables inside a function by default. Roadroller offers `--dirty` to allow globals. Rustroller always keeps those variables local so they stay out of the game’s scope.
+- **Prediction** — Rustroller can group characters by class, track runs of letters and distinguish words after a dot, as in `player.score`. It also models what follows a byte or byte pair. The mixer can learn separate weights for all three pairs among the last three bytes and reuse that history across all seven bits of the next byte.
+- **Parameter search** — Up to eight deterministic rounds tune predictors, byte histories, learning rates, precision, counts and abbreviations. Rustroller tries predictors individually and in combinations. If the leading model uses character classes, the final round tries denser histories alongside changes to learning rates and confidence. Otherwise it tries more predictor combinations. Rustroller tests `surprise` both before choosing histories and when tuning counts. With `surprise` on, even a correct but uncertain prediction can lower a context’s observation count, making it adapt faster.
+- **ZIP scoring** — Rustroller ranks complete pages by ZIP size using one iteration of [customized Zopfli](vendor/zopfli/README.md). It keeps up to four distinct pages and tests 33 rANS terminal states per page, scoring up to 132 candidates at 100 iterations each. The first candidate and all candidates tied for the smallest ZIP advance to 2,000 iterations. Rustroller keeps the smallest ZIP across both passes. Saved builds skip the search and compare checkpoints within one 2,000-iteration pass.
+- **Memory** — Roadroller’s default context budget is 150 MiB. Rustroller defaults to 1,024 MB (decimal) for the decoder’s two context arrays. During packing, Rustroller uses 32-entry pages for sparse context tables and shares a log-odds table across predictions.
 
 ## Development
 
-In Rust, `pack_html` searches for compression parameters by default. It returns the chosen `CompressionParams` in `BuildResult.params`. Pass them back in `BuildOptions` to skip the search on the next build.
+In Rust, `pack_html` resolves local scripts from the working directory and leaves parameter storage to the caller. It searches by default and returns the chosen `CompressionParams` in `BuildResult.params`. Pass them back in `BuildOptions` to skip the search on the next build.
 
 ```rust
 use rustroller::{BuildOptions, pack_html};
 
-let mut options = BuildOptions::default();
-let result = pack_html(page, &options)?;
-options.params = Some(result.params);
-let rebuilt = pack_html(page, &options)?;
+fn main() -> Result<(), String> {
+    let page = "<script>console.log('Hello, Rustroller!')</script>";
+    let mut options = BuildOptions::default();
+    let result = pack_html(page, &options)?;
+    options.params = Some(result.params);
+    let rebuilt = pack_html(page, &options)?;
+    println!("{} bytes", rebuilt.zip.len());
+    Ok(())
+}
 ```
 
 Install [Rust](https://rust-lang.org/tools/install/), [Cargo](https://doc.rust-lang.org/cargo/getting-started/installation.html) and [Node.js](https://nodejs.org/en/download), then run these commands from the repository root.

@@ -151,13 +151,18 @@ pub struct Predictor {
 }
 
 impl Predictor {
-    pub fn features<'a>(&mut self, params: &CompressionParams, input: &'a [u8]) -> Result<Features<'a>, String> {
+    pub fn features<'a>(
+        &mut self,
+        params: &CompressionParams,
+        input: &'a [u8],
+        threads: usize,
+    ) -> Result<Features<'a>, String> {
         if !input.is_ascii() {
             return Err("predictor input must be ASCII".into());
         }
 
-        let columns = params.columns();
-        let len = input.len().checked_mul(7 * columns).ok_or("input too long")?;
+        let columns: Vec<_> = params.predictors().collect();
+        let len = input.len().checked_mul(7 * columns.len()).ok_or("input too long")?;
         let size = 1usize << params.context_bits;
 
         // The first five prefixes lie in 1..=31 and touch at most two 32-cell
@@ -168,24 +173,61 @@ impl Predictor {
         let contexts = Contexts::new(input, params.dynamic_models != 0);
         let values = if params.precision > 16 || params.model_max_count > 255 {
             let mut values = zeros(len)?;
-            params.predict(&contexts, &mut zeros::<Cell>(cells)?, &mut zeros(pages)?, 0, |i, p| values[i] = p);
+            params
+                .predict(&contexts, &columns, &mut zeros::<Cell>(cells)?, &mut zeros(pages)?, 0, |i, p| values[i] = p);
             Predictions::Wide(values)
         } else {
-            if self.tag + columns as u16 > 255 {
-                self.pages.fill(0);
-                self.table.fill(0);
-                self.tag = 0;
-            }
-            if self.table.len() < cells {
-                self.table = vec![0; cells];
-            }
-            if self.pages.len() < pages {
-                self.pages = zeros(pages)?;
-            }
-
             let mut values = zeros(len)?;
-            params.predict(&contexts, &mut self.table, &mut self.pages[..pages], self.tag, |i, p| values[i] = p as u16);
-            self.tag += columns as u16;
+            let fill = |predictor: &mut Self, group: &[Column], out: &mut [u16]| {
+                if predictor.tag + group.len() as u16 > 255 {
+                    predictor.pages.fill(0);
+                    predictor.table.fill(0);
+                    predictor.tag = 0;
+                }
+                if predictor.table.len() < cells {
+                    predictor.table = vec![0; cells];
+                }
+                if predictor.pages.len() < pages {
+                    predictor.pages = zeros(pages)?;
+                }
+                params.predict(
+                    &contexts,
+                    group,
+                    &mut predictor.table,
+                    &mut predictor.pages[..pages],
+                    predictor.tag,
+                    |i, p| out[i] = p as u16,
+                );
+                predictor.tag += group.len() as u16;
+                Ok::<_, String>(())
+            };
+            // Search already uses its workers across candidates. For a saved build,
+            // cap extra predictor tables at 64 MiB and avoid spawning for tiny inputs.
+            let scratch = (cells + pages) * size_of::<u32>();
+            let workers = threads.min(4).min(1 + (64 << 20) / scratch.max(1));
+            if workers > 1 && columns.len() > 1 && input.len() >= 4096 {
+                let width = columns.len().div_ceil(workers);
+                let (local, rest) = values.split_at_mut(width * input.len() * 7);
+                let mut chunks = columns[width..].chunks(width).zip(rest.chunks_mut(local.len()));
+                // Write disjoint column ranges in mixer order, keeping the first
+                // range on the calling thread. Each worker needs its own tags.
+                std::thread::scope(|scope| {
+                    let mut handles = Vec::new();
+                    let mut result = chunks.try_for_each(|(group, out)| {
+                        let worker = move || fill(&mut Self::default(), group, out);
+                        handles
+                            .push(std::thread::Builder::new().spawn_scoped(scope, worker).map_err(|e| e.to_string())?);
+                        Ok(())
+                    });
+                    result = result.and_then(|_| fill(self, &columns[..width], local));
+                    for handle in handles {
+                        result = result.and(handle.join().unwrap_or_else(|_| Err("prediction thread failed".into())));
+                    }
+                    result
+                })?;
+            } else {
+                fill(self, &columns, &mut values)?;
+            }
             Predictions::Normal(values)
         };
 
@@ -196,7 +238,7 @@ impl Predictor {
                 (f as f64 / (scale * 2 - f) as f64).ln()
             })
             .collect();
-        Ok(Features { input, columns: params.predictors().collect(), values, odds, quotes: contexts.quotes })
+        Ok(Features { input, columns, values, odds, quotes: contexts.quotes })
     }
 }
 
@@ -243,6 +285,7 @@ impl CompressionParams {
     fn predict<S: Slot>(
         &self,
         contexts: &Contexts<'_>,
+        columns: &[Column],
         table: &mut [S],
         pages: &mut [u32],
         first: u16,
@@ -309,7 +352,7 @@ impl CompressionParams {
             }
         };
 
-        for column in self.predictors() {
+        for &column in columns {
             match column {
                 Column::Classes(mask) => predict(&mut contexts.history(Some(mask), true)),
                 Column::ByteSuccessor => predict(&mut contexts.successors(false)),
@@ -318,7 +361,7 @@ impl CompressionParams {
                 Column::Word => predict(&mut contexts.hashes(None)),
             }
         }
-        debug_assert_eq!(col, self.columns());
+        debug_assert_eq!(col, columns.len());
     }
 }
 
@@ -432,10 +475,17 @@ fn paged_predictions_match_dense_across_tag_wrap() {
     for (precision, runs) in [(8, 23), (17, 1)] {
         let params = CompressionParams { context_bits: 16, precision, ..CompressionParams::initial_search(1) };
         let mut expected = vec![0; input.len() * 7 * params.columns()];
-        params.predict(&contexts, &mut vec![Cell::default(); 1 << 16], &mut [], 0, |i, p| expected[i] = p);
+        params.predict(
+            &contexts,
+            &params.predictors().collect::<Vec<_>>(),
+            &mut vec![Cell::default(); 1 << 16],
+            &mut [],
+            0,
+            |i, p| expected[i] = p,
+        );
 
         for _ in 0..runs {
-            match predictor.features(&params, &input).unwrap().values {
+            match predictor.features(&params, &input, 1).unwrap().values {
                 Predictions::Normal(v) => assert!(v.into_iter().map(u32::from).eq(expected.iter().copied())),
                 Predictions::Wide(v) => assert_eq!(v, expected),
             }
@@ -445,10 +495,18 @@ fn paged_predictions_match_dense_across_tag_wrap() {
 
 #[test]
 fn shared_columns_match_independent_predictions() {
-    let data = b"let a='abc';a+=a;".repeat(8);
+    let data = b"let a='abc';a+=a;".repeat(256);
     let mut predictor = Predictor::default();
-    let base = CompressionParams { context_bits: 16, ..CompressionParams::initial_search(1) };
-    let shared = predictor.features(&base, &data).unwrap();
+    let mut base = CompressionParams { context_bits: 20, ..CompressionParams::initial_search(1) };
+    base.sparse_selectors.push(513); // Leave a partial group on the last worker.
+    let shared = predictor.features(&base, &data, 1).unwrap();
+    for threads in [2, 4] {
+        let parallel = predictor.features(&base, &data, threads).unwrap();
+        let (Predictions::Normal(a), Predictions::Normal(b)) = (&shared.values, parallel.values) else {
+            panic!("expected normal predictions");
+        };
+        assert_eq!(*a, b);
+    }
     let subset = CompressionParams {
         byte_successor: false,
         class_models: false,
@@ -460,7 +518,7 @@ fn shared_columns_match_independent_predictions() {
     };
     assert!(subset.can_reuse(&base));
     assert!(!base.can_reuse(&subset));
-    assert_eq!(shared.mix(&subset), predictor.features(&subset, &data).unwrap().mix(&subset));
+    assert_eq!(shared.mix(&subset), predictor.features(&subset, &data, 1).unwrap().mix(&subset));
 
     let wider = CompressionParams { context_bits: base.context_bits + 1, ..subset.clone() };
     let other_rule = CompressionParams { surprise: !base.surprise, ..subset };

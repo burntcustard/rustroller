@@ -119,7 +119,7 @@ impl Page<'_> {
             params.resolve()?;
 
             let input = prepare(source, params.dynamic_models != 0, params.num_abbreviations)?;
-            let f = Predictor::default().features(&params, input.code.as_bytes())?;
+            let f = Predictor::default().features(&params, input.code.as_bytes(), thread_limit)?;
             let masses = f.mix(&params);
             let saved = Finalist { params, masses, quotes: f.quotes, input };
             Search { finalists: vec![saved], rounds: vec![] }

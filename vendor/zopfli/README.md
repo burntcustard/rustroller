@@ -11,7 +11,7 @@ Rustroller already has the complete HTML page in memory and writes its own ZIP c
 - The splitter caches the last four Huffman header costs, checking both code-length tables for exact equality. A two-queue Huffman builder falls back to package-merge when the code lengths exceed the DEFLATE limits. The writer emits the selected tree and its matching parse directly into a byte buffer.
 - During a scoring pass, `PrefixCache` shares split decisions for identical token prefixes and solved first blocks for identical byte prefixes. Later blocks depend on the preceding dictionary, so each page solves them separately.
 - At 2,000 iterations the writer also tries new Huffman lengths at each checkpoint. It balances the cost of encoding the tree against the cost of using it and can put up to 32 trailing tokens in a separate fixed-code block.
-- `BlockPlan` lets workers solve independent blocks out of order. At each requested checkpoint it compares complete streams, including any second split and final padding. Identical parses share work. Equal byte lengths favor the latest checkpoint.
+- Workers first solve independent blocks in a `BlockPlan`, then encode distinct checkpoints in parallel. Identical parses share work. The comparison uses complete streams, including any second split and final padding. Equal byte lengths favor the latest checkpoint.
 
 ## Verification
 

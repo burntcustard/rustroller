@@ -3,6 +3,7 @@
 use crate::archive::OVERHEAD;
 use serde::Serialize;
 use std::{
+    cmp::Reverse,
     num::NonZeroU64,
     sync::Mutex,
     sync::atomic::{AtomicUsize, Ordering},
@@ -89,8 +90,9 @@ pub fn score(
     let record = |i, html: &str, (stream, level): (Vec<u8>, u64)| {
         let size = stream.len() + OVERHEAD;
         let mut best = best.lock().unwrap();
-        if best.as_ref().is_none_or(|&(old, _, _, _)| (size, i) < old) {
-            *best = Some(((size, i), stream, level, html.to_owned()));
+        let key = (size, i, Reverse(level));
+        if best.as_ref().is_none_or(|&(old, _, _)| key < old) {
+            *best = Some((key, stream, html.to_owned()));
         }
         Ok(size)
     };
@@ -103,7 +105,7 @@ pub fn score(
         let mut tasks = Vec::new();
         for (i, plan) in plans.iter().enumerate() {
             for (block, len) in plan.lengths().enumerate() {
-                tasks.push((std::cmp::Reverse(len), i, block));
+                tasks.push((Reverse(len), i, block));
             }
         }
 
@@ -114,7 +116,20 @@ pub fn score(
             plans[i].solve(block);
             Ok(())
         })?;
-        parallel(ids.len(), thread_limit, |i| record(i, &pages[i], plans[i].encode()))?
+        // Each distinct parse needs its own second split and final encoding.
+        // Use the same thread budget now that the block workers have finished.
+        let checks: Vec<_> =
+            plans.iter().enumerate().flat_map(|(i, plan)| plan.checkpoints().map(move |c| (i, c))).collect();
+        threads = threads.max(thread_limit.min(checks.len()));
+        let sizes = parallel(checks.len(), thread_limit, |k| {
+            let (i, check) = &checks[k];
+            record(*i, &pages[*i], check.encode())
+        })?;
+        let mut lengths = vec![usize::MAX; ids.len()];
+        for ((i, _), size) in checks.into_iter().zip(sizes) {
+            lengths[i] = lengths[i].min(size);
+        }
+        lengths
     } else {
         parallel(ids.len(), thread_limit, |i| {
             let page = render(ids[i])?;
@@ -126,7 +141,7 @@ pub fn score(
     for (&id, length) in ids.iter().zip(lengths) {
         sizes[id] = Some(length);
     }
-    let ((_, index), stream, level, html) = best.into_inner().unwrap().ok_or("no pages")?;
+    let ((_, index, Reverse(level)), stream, html) = best.into_inner().unwrap().ok_or("no pages")?;
     let winner = ids[index];
     let iterations = iterations as u32;
     let pass = Pass { winner, sizes, threads, iterations, kept_first: None, selected_iterations: level as u32 };
@@ -149,5 +164,24 @@ fn saved_build_can_keep_the_100_iteration_stream() {
         let saved = run(threads, LEVELS);
         assert_eq!(saved.pass.selected_iterations, 100);
         assert_eq!(saved.stream, first.stream);
+    }
+}
+
+#[test]
+fn tied_streams_prefer_first_candidate_then_latest_checkpoint() {
+    // Iterations 5, 20 and 50 produce equally short streams with different bytes.
+    let page: String = (0..23).map(|i| format!("let a{i}={};", i * 5)).collect();
+    let run = |threads, levels: &[u64]| score(3, &[2, 0], threads, levels, |_| Ok(page.clone())).unwrap();
+    let expected = run(1, &[50]);
+    let early = run(1, &[5]);
+    assert_eq!(early.stream.len(), expected.stream.len());
+    assert_ne!(early.stream, expected.stream);
+
+    for threads in [1, 4] {
+        let scored = run(threads, &[1, 2, 5, 10, 20, 50]);
+        assert_eq!(scored.pass.winner, 2);
+        assert_eq!(scored.pass.selected_iterations, 50);
+        assert_eq!(scored.pass.sizes, expected.pass.sizes);
+        assert_eq!(scored.stream, expected.stream);
     }
 }

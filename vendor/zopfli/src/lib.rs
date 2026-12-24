@@ -1,6 +1,6 @@
 //! Rustroller's in-memory raw DEFLATE subset of zopfli-rs.
 //! Every block sees the original bytes as its dictionary. Only the solver
-//! runs out of order. Splitting, checkpoint selection and emission are serial.
+//! and independent checkpoints can run out of order.
 
 #![forbid(unsafe_code)]
 
@@ -62,6 +62,20 @@ pub fn compress(iterations: NonZeroU64, bytes: &[u8]) -> Vec<u8> {
 
 type Snapshot = (u64, Vec<Token>);
 
+/// One distinct set of block parses, labelled by its last matching iteration.
+pub struct Checkpoint<'a> {
+    bytes: &'a [u8],
+    blocks: Vec<&'a [Token]>,
+    polish: bool,
+    level: u64,
+}
+
+impl Checkpoint<'_> {
+    pub fn encode(&self) -> (Vec<u8>, u64) {
+        (deflate::encode(self.bytes, &self.blocks, self.polish), self.level)
+    }
+}
+
 /// A page whose blocks can be solved independently by Rustroller's workers.
 pub struct BlockPlan<'a> {
     bytes: &'a [u8],
@@ -118,18 +132,18 @@ impl<'a> BlockPlan<'a> {
         });
     }
 
-    /// Compare complete streams after the second split and byte padding.
-    /// Equal lengths prefer the highest iteration count.
-    pub fn encode(&self) -> (Vec<u8>, u64) {
+    /// Once the blocks are solved, each distinct checkpoint can be split and
+    /// written independently. Checkpoints never rerun the LZ77 solver.
+    pub fn checkpoints(&self) -> impl Iterator<Item = Checkpoint<'_>> {
         for i in 0..self.stores.len() {
             self.solve(i);
         }
-        let mut best: Option<(Vec<u8>, u64)> = None;
         // Refine every checkpoint in the release run, including the
         // one corresponding to the inexpensive screening budget.
         let polish = *self.levels.last().unwrap() >= 2000;
         let mut levels = &self.levels[..];
-        while let Some(&level) = levels.first() {
+        std::iter::from_fn(move || {
+            let &level = levels.first()?;
             let mut through = u64::MAX;
             let stores = self.stores.iter().map(|cell| {
                 let snapshots = cell.get().unwrap();
@@ -137,15 +151,19 @@ impl<'a> BlockPlan<'a> {
                 through = through.min(*end);
                 store.as_slice()
             });
-            let stream = deflate::encode(self.bytes, stores, polish);
+            let blocks = stores.collect();
             // All levels through the first changed block share this stream.
             let next = levels.partition_point(|&n| n <= through);
-            if best.as_ref().is_none_or(|(old, _)| stream.len() <= old.len()) {
-                best = Some((stream, levels[next - 1]));
-            }
+            let level = levels[next - 1];
             levels = &levels[next..];
-        }
-        best.unwrap()
+            Some(Checkpoint { bytes: self.bytes, blocks, polish, level })
+        })
+    }
+
+    /// Compare complete streams after the second split and byte padding.
+    /// Equal lengths prefer the highest iteration count.
+    pub fn encode(&self) -> (Vec<u8>, u64) {
+        self.checkpoints().map(|c| c.encode()).min_by_key(|(s, n)| (s.len(), std::cmp::Reverse(*n))).unwrap()
     }
 }
 

@@ -253,7 +253,7 @@ pub fn discover(source: &str, html: &Page<'_>, mut best: CompressionParams, thre
             let input = &prepared[&key(params)];
             let compute = |params: &CompressionParams| {
                 let mut predictor = predictors.lock().unwrap().pop().unwrap_or_default();
-                let f = predictor.features(params, input.code.as_bytes());
+                let f = predictor.features(params, input.code.as_bytes(), 1);
                 predictors.lock().unwrap().push(predictor);
                 f
             };

@@ -44,7 +44,7 @@
     <text y="298">13,653 B</text><path class="roadroller-plus" d="M0 312h134.71"/>
     <text y="341">5.96 s</text><path class="roadroller-plus time" d="M0 355h98.01"/>
     <text y="405">12,710 B</text><path class="rust" d="M0 419h125.41"/>
-    <text y="448">1.29 s</text><path class="rust time" d="M0 462h21.21"/>
+    <text y="448">1.32 s</text><path class="rust time" d="M0 462h21.71"/>
   </g>
   <g transform="translate(355 16)">
     <text class="game" x="74" y="117">Tiny Yurts</text>
@@ -54,7 +54,7 @@
     <text y="298">12,841 B</text><path class="roadroller-plus" d="M0 312h126.70"/>
     <text y="341">8.29 s</text><path class="roadroller-plus time" d="M0 355h136.32"/>
     <text y="405">11,729 B</text><path class="rust" d="M0 419h115.73"/>
-    <text y="448">1.47 s</text><path class="rust time" d="M0 462h24.17"/>
+    <text y="448">1.45 s</text><path class="rust time" d="M0 462h23.84"/>
   </g>
   <g transform="translate(527 16)">
     <text class="game" x="74" y="117">20461 Dioretsa</text>
@@ -64,7 +64,7 @@
     <text y="298">10,545 B</text><path class="roadroller-plus" d="M0 312h104.04"/>
     <text y="341">5.02 s</text><path class="roadroller-plus time" d="M0 355h82.55"/>
     <text y="405">9,792 B</text><path class="rust" d="M0 419h96.61"/>
-    <text y="448">1.10 s</text><path class="rust time" d="M0 462h18.09"/>
+    <text y="448">1.09 s</text><path class="rust time" d="M0 462h17.92"/>
   </g>
   <g transform="translate(699 16)">
     <text class="game" x="74" y="117">Dante</text>
@@ -74,7 +74,7 @@
     <text y="298">11,862 B</text><path class="roadroller-plus" d="M0 312h117.04"/>
     <text y="341">5.57 s</text><path class="roadroller-plus time" d="M0 355h91.60"/>
     <text y="405">11,230 B</text><path class="rust" d="M0 419h110.80"/>
-    <text y="448">1.17 s</text><path class="rust time" d="M0 462h19.24"/>
+    <text y="448">1.12 s</text><path class="rust time" d="M0 462h18.42"/>
   </g>
   <g transform="translate(871 16)">
     <text class="game" x="74" y="117">13th Floor</text>
@@ -84,7 +84,7 @@
     <text y="298">12,762 B</text><path class="roadroller-plus" d="M0 312h125.92"/>
     <text y="341">5.81 s</text><path class="roadroller-plus time" d="M0 355h95.54"/>
     <text y="405">11,985 B</text><path class="rust" d="M0 419h118.25"/>
-    <text y="448">1.27 s</text><path class="rust time" d="M0 462h20.88"/>
+    <text y="448">1.25 s</text><path class="rust time" d="M0 462h20.56"/>
   </g>
   <g transform="translate(1043 16)">
     <text class="game" x="74" y="117">Spectral Horn</text>
@@ -94,6 +94,6 @@
     <text y="298">11,959 B</text><path class="roadroller-plus" d="M0 312h118.00"/>
     <text y="341">4.98 s</text><path class="roadroller-plus time" d="M0 355h81.89"/>
     <text y="405">11,231 B</text><path class="rust" d="M0 419h110.81"/>
-    <text y="448">1.12 s</text><path class="rust time" d="M0 462h18.42"/>
+    <text y="448">1.10 s</text><path class="rust time" d="M0 462h18.09"/>
   </g>
 </svg>

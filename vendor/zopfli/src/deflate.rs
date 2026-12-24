@@ -528,23 +528,23 @@ impl Writer {
     }
 }
 
-pub fn encode<'a>(bytes: &[u8], stores: impl Iterator<Item = &'a [Token]>, polish: bool) -> Vec<u8> {
+pub fn encode(bytes: &[u8], original: &[&[Token]], polish: bool) -> Vec<u8> {
     let mut writer = Writer { out: Vec::with_capacity(bytes.len() + 8), ..Default::default() };
-    let mut blocks: Vec<_> = stores.collect();
+    let mut blocks = original;
     let total = blocks.iter().map(|b| b.len()).sum();
     // The optimized parses can suggest better boundaries than the greedy parse.
-    let combined;
+    let (combined, other);
     if blocks.len() > 2 {
         combined = blocks.concat();
         let mut bounds = vec![0];
         bounds.extend(blocksplitter::split(&combined, None));
         bounds.push(total);
-        let other: Vec<_> = bounds.windows(2).map(|p| &combined[p[0]..p[1]]).collect();
+        other = bounds.windows(2).map(|p| &combined[p[0]..p[1]]).collect::<Vec<_>>();
         let cost = |parts: &[&[Token]]| {
             parts.iter().fold(0, |bits, b| estimate_end(bits, b, &Histogram::new(b), b.len(), None))
         };
-        if cost(&other) < cost(&blocks) {
-            blocks = other;
+        if cost(&other) < cost(blocks) {
+            blocks = &other;
         }
     }
     for (index, block) in blocks.iter().enumerate() {
@@ -570,7 +570,7 @@ fn stored_header_fits_in_previous_byte() {
     // Three fixed literals leave five bits used. The stored tail takes 243 bits vs 244 fixed.
     let bytes: Vec<_> = (0..29).map(|i| 144 + (37 * i % 112) as u8).collect();
     let tokens: Vec<_> = bytes.iter().enumerate().map(|(i, &b)| Token::literal(i, b)).collect();
-    assert_eq!(encode(&bytes, [&tokens[..3], &tokens[3..]].into_iter(), false).len(), 35);
+    assert_eq!(encode(&bytes, &[&tokens[..3], &tokens[3..]], false).len(), 35);
 }
 
 #[test]
@@ -607,6 +607,6 @@ fn short_tail_can_use_fixed_codes() {
     let mut bytes: Vec<_> = (0..4096).map(|i| 64 + (i % 64) as u8).collect();
     bytes.extend_from_slice(b"'))</script>");
     let tokens: Vec<_> = bytes.iter().enumerate().map(|(i, &b)| Token::literal(i, b)).collect();
-    let size = |polish| encode(&bytes, std::iter::once(tokens.as_slice()), polish).len();
+    let size = |polish| encode(&bytes, &[&tokens], polish).len();
     assert!(size(true) < size(false));
 }
