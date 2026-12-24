@@ -2,7 +2,7 @@
 
 Rustroller packs HTML and JavaScript into a tiny ZIP file for competitions like [js13kGames](https://js13kgames.com/). It’s a heavily modified Rust port of [Roadroller](https://github.com/lifthrasiir/roadroller) by [Kang Seonghoon](https://github.com/lifthrasiir). With default settings, Rustroller produced smaller ZIPs in less time than Roadroller on [all six benchmark games](#default-builds).
 
-Rustroller builds on **Roadroller+**, our name for the [custom fork of Roadroller](https://github.com/burntcustard/roadroller/tree/85f46f296b122648d997a7c015306164153916d0) made for [Unicorn Mining Co](https://js13kgames.com/2026/games/unicorn-mining-co) in js13kGames 2026. Roadroller+ added a hierarchical mixer that learns from byte pairs. It can also refine predictions with secondary symbol estimation (SSE) and use Zopfli to score complete HTML pages during parameter search.
+Rustroller builds on **Roadroller+**, a [custom fork of Roadroller](https://github.com/burntcustard/roadroller/tree/85f46f296b122648d997a7c015306164153916d0) made for [Unicorn Mining Co](https://js13kgames.com/2026/games/unicorn-mining-co) in js13kGames 2026. That Roadroller fork added a hierarchical mixer that learns from byte pairs. It can also refine predictions with secondary symbol estimation (SSE) and use Zopfli to score complete HTML pages during parameter search.
 
 ## Usage
 
