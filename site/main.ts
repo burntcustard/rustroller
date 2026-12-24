@@ -149,7 +149,6 @@ function startLocal(source: string, version: string) {
 if (location.protocol === 'file:') {
   const script = document.createElement('script')
   script.src = new URL('../local.js', (document.currentScript as HTMLScriptElement).src).href
-  script.onerror = () => { error.textContent = 'Run npm run site to build the local packer.' }
   document.head.append(script)
 } else {
   pack.disabled = false
