@@ -78,6 +78,41 @@ function start() {
 
 for (const field of [input, memory, settings]) field.oninput = reset
 
+input.ondragover = event => {
+  if (!event.dataTransfer?.types.includes('Files')) return
+  event.preventDefault()
+  event.dataTransfer.dropEffect = input.readOnly ? 'none' : 'copy'
+  input.classList.toggle('dragging', !input.readOnly)
+}
+
+input.ondragleave = () => input.classList.remove('dragging')
+
+input.ondrop = async event => {
+  input.classList.remove('dragging')
+  const files = event.dataTransfer?.files
+  if (!files?.length) return
+  event.preventDefault()
+  if (input.readOnly || pack.disabled) return
+
+  const file = files[0]
+  if (files.length !== 1 || !(file.type === 'text/html' || /\.html?$/i.test(file.name))) {
+    error.textContent = 'Drop one HTML file into Input HTML.'
+    return
+  }
+
+  input.readOnly = pack.disabled = example.disabled = true
+  try {
+    input.value = await file.text()
+    reset()
+    input.focus()
+  } catch {
+    error.textContent = 'Could not read ' + file.name + '.'
+  } finally {
+    input.readOnly = pack.disabled = false
+    example.disabled = !!input.value
+  }
+}
+
 reuse.onclick = () => {
   settings.value = lastSettings
   reset()

@@ -27,6 +27,13 @@ try {
   assert.ok(await memory.isVisible())
   assert.ok(await settings.isVisible())
 
+  async function dropHtml(text: string) {
+    const buffer = Buffer.from(text)
+    await input.drop({ files: { name: 'index.html', mimeType: 'text/html', buffer } })
+    await page.waitForFunction(expected => document.querySelector<HTMLTextAreaElement>('#input')!.value === expected, text)
+    assert.equal(await page.locator('#input-size').innerText(), buffer.length + ' bytes')
+  }
+
   async function packAndDownload() {
     await pack.click()
     await page.locator('#download[href]').waitFor()
@@ -58,7 +65,7 @@ try {
   assert.equal(JSON.parse(await settings.inputValue()).maxMemoryMB, 16)
   assert.deepEqual(await packAndDownload(), zip)
 
-  await input.fill(html + ' ')
+  await dropHtml('<!doctype html>\n' + html + '\n')
   assert.equal(await download.getAttribute('href'), null)
   await settings.fill('null')
   await pack.click()
@@ -72,7 +79,7 @@ try {
 
   // Opening the source file directly uses the local worker bundle.
   await page.goto(pathToFileURL(join(import.meta.dirname, '../site/index.html')).href)
-  await input.fill(html)
+  await dropHtml(html)
   await memory.fill('16')
   assert.deepEqual(await packAndDownload(), zip)
   assert.equal(await page.locator('footer a').innerText(), version)

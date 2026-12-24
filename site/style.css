@@ -103,6 +103,7 @@ textarea, input {
 textarea:focus, input:focus { outline: 2px solid var(--yellow); outline-offset: -1px }
 ::placeholder { color: #aaa; opacity: 1 }
 #input { height: clamp(16rem, 34vh, 28rem); flex: 1 0 auto }
+#input.dragging { outline: 2px dashed var(--yellow); outline-offset: -4px; background: #29261b }
 .actions { margin-top: 1.5rem; gap: 1.5rem; flex-wrap: wrap }
 #download { margin-left: auto }
 #pack, #download { font-weight: 600; border-color: var(--yellow); white-space: nowrap }
