@@ -80,7 +80,7 @@ console.log(stats.zipBytes, 'bytes')</code></pre>
       <p>Pass these options as the second argument to <code>pack()</code>, or omit it to use the defaults.</p>
       <dl>
         <dt>memory <small>(CLI --memory)</small></dt>
-        <dd>Limits the decoder’s two context arrays in whole MB. Defaults to the saved limit or 1024 MB.</dd>
+        <dd>Limits the decoder’s two context arrays in whole MB for this build. Defaults to 1024 MB, even when reusing compression parameters.</dd>
         <dt>threads <small>(CLI --threads)</small></dt>
         <dd>Limits compression to 1–256 threads. The default of <code>0</code> automatically selects up to 16.</dd>
         <dt>signal</dt>

@@ -13,7 +13,7 @@ const HELP: &str = r#"rustroller index.html [options]
 
   -h, --help            Show usage and options, then exit
   -m, --memory <MB>     Limit total memory for the decoder’s two context arrays
-                        Default: saved limit or 1024 MB (decimal)
+                        Default: 1024 MB (decimal)
   -o, --output <file>   Set the archive path if the filename ends in .zip
                         Otherwise, save a copy of the finished HTML to this file
   -s, --scores <file>   Write ZIP sizes (bytes) and the winner’s index as JSON

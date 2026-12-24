@@ -41,7 +41,7 @@ rustroller index.html [options]
 
   -h, --help            Show usage and options, then exit
   -m, --memory <MB>     Limit total memory for the decoder’s two context arrays
-                        Default: saved limit or 1024 MB (decimal)
+                        Default: 1024 MB (decimal)
   -o, --output <file>   Set the archive path if the filename ends in .zip
                         Otherwise, save a copy of the finished HTML to this file
   -s, --scores <file>   Write ZIP sizes (bytes) and the winner’s index as JSON
@@ -56,7 +56,9 @@ For classic scripts, Rustroller uses a fresh script element when the HTML has in
 
 Use `-` to read HTML from stdin or `--` before a filename starting with a dash. With stdin, Rustroller resolves script paths and `rustroller.json` from the working directory. A blank parameter file or `{}` also triggers a fresh search.
 
-The CLI sends the finished HTML to stdout unless saved separately, and a JSON build summary to stderr. A `--memory` override applies only to the current build when reusing saved parameters.
+The CLI sends the finished HTML to stdout unless saved separately, and a JSON build summary to stderr.
+
+Set `--memory` on each build that needs a different limit. Rustroller recalculates the decoder’s context width for the current budget, even when reusing parameters. Older files still work. Rustroller ignores their saved `maxMemoryMB` and associated `contextBits`.
 
 ## JavaScript API
 
@@ -81,7 +83,7 @@ console.log(stats.zipBytes, stats.contextBytes)
 
 | Option | Default | Effect |
 | --- | --- | --- |
-| `memory` | Saved limit or `1024` | Set the context budget in whole decimal MB for this build. `stats.contextBytes` gives the size of the two arrays. |
+| `memory` | `1024` | Set the context budget in whole decimal MB for this build. `stats.contextBytes` gives the size of the two arrays. |
 | `threads` | `0` | Limit compression threads to 1–256. The default selects up to 16 automatically. |
 | `signal` | None | Pass an `AbortSignal` to cancel the call. |
 

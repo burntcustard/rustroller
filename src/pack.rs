@@ -13,9 +13,9 @@ use serde::Serialize;
 
 #[derive(Clone, Debug, Default)]
 pub struct PackOptions {
-    /// Reuse a previous build's settings. Without them, optimize for this input.
+    /// Reuse a previous build's parameters. Without them, optimize for this input.
     pub settings: Option<Settings>,
-    /// Override the saved decoder memory budget or the default of 1024 MB.
+    /// Decoder memory budget for this build. Defaults to 1024 MB.
     pub max_memory_mb: Option<u32>,
     /// Maximum worker threads. Zero selects up to 16 based on available CPUs.
     pub threads: usize,
@@ -106,9 +106,11 @@ impl Page<'_> {
             _ => return Err("expected 0-256 threads".into()),
         };
 
+        let memory = opts.max_memory_mb.unwrap_or(DEFAULT_MEMORY_MB);
         let (base, input, rounds) = if let Some(mut base) = opts.settings.clone() {
-            if let Some(limit) = opts.max_memory_mb.filter(|&limit| limit != base.max_memory_mb) {
-                base.max_memory_mb = limit;
+            // In-memory Rust callers can also pass a previously resolved model.
+            if memory != base.max_memory_mb {
+                base.max_memory_mb = memory;
                 base.context_bits = 0;
             }
             base.resolve()?;
@@ -120,7 +122,7 @@ impl Page<'_> {
             };
             (base, input, vec![])
         } else {
-            let initial = Settings::initial_search(opts.max_memory_mb.unwrap_or(DEFAULT_MEMORY_MB));
+            let initial = Settings::initial_search(memory);
             discover(source, self, initial, thread_limit)?
         };
 

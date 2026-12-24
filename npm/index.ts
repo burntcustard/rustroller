@@ -24,7 +24,7 @@ export const executable = join(__dirname, 'native', target, process.platform ===
 export interface PackOptions {
   /** Worker thread limit per call. The default of 0 selects up to 16 automatically. */
   threads?: number
-  /** Positive whole-number context budget in decimal MB. Defaults to the saved limit or 1024. */
+  /** Positive whole-number context budget in decimal MB for this build. Defaults to 1024. */
   memory?: number
   signal?: AbortSignal
 }

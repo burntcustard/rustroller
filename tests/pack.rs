@@ -1,4 +1,4 @@
-use rustroller::{PackOptions, Page, Settings, pack_html};
+use rustroller::{DEFAULT_MEMORY_MB, PackOptions, Page, Settings, pack_html};
 use std::fs;
 use std::path::Path;
 use std::process::Command;
@@ -82,10 +82,13 @@ fn cli_discovery_is_deterministic_and_replayable() {
     assert!(stats["probes"].as_u64().unwrap() > 0);
     assert!(stats["contextBytes"].as_u64().unwrap() <= 1_000_000);
     let winner = fs::read(&config).unwrap();
-    assert!(json("game/rustroller.json").get("allowFreeVars").is_none());
+    let parameters = json("game/rustroller.json");
+    assert!(parameters.get("allowFreeVars").is_none());
+    assert!(parameters.get("maxMemoryMB").is_none());
+    assert!(parameters.get("contextBits").is_none());
 
     fs::write(&archive, "old build").unwrap();
-    let (replay, stats) = run(&["--scores", "saved.json"]);
+    let (replay, stats) = run(&["--memory=1", "--scores", "saved.json"]);
     let saved = json("saved.json");
     assert!(saved.get("screen").is_none());
     assert_eq!(saved["release"]["iterations"], 2000);
@@ -96,6 +99,13 @@ fn cli_discovery_is_deterministic_and_replayable() {
     assert_eq!(stats["memoryMB"], 1);
     assert_eq!(stats["probes"], 0);
     assert_eq!(stats["candidates"], 1);
+
+    // Reuse the same parameters at the default budget without a new search.
+    let (default_html, stats) = run(&[]);
+    assert_eq!(stats["memoryMB"], 1024);
+    assert!((1_000_001..=1_024_000_000).contains(&stats["contextBytes"].as_u64().unwrap()));
+    assert_eq!(stats["probes"], 0);
+    assert_eq!(fs::read(&config).unwrap(), winner);
 
     #[cfg(unix)]
     {
@@ -140,10 +150,13 @@ fn cli_discovery_is_deterministic_and_replayable() {
         assert_eq!(fs::read(&config).unwrap(), winner);
     }
 
-    let mut legacy = json("game/rustroller.json");
+    let mut legacy = parameters;
     legacy["allowFreeVars"] = true.into();
+    legacy["maxMemoryMB"] = 1.into();
+    legacy["contextBits"] = 10.into();
     fs::write(&config, legacy.to_string()).unwrap();
-    assert_eq!(run(&[]).0, original);
+    assert_eq!(run(&[]).0, default_html);
+    assert_eq!(run(&["--memory=1"]).0, original);
     assert_eq!(json("game/rustroller.json"), legacy);
     assert_eq!(read("rustroller.json"), b"unrelated settings");
 
@@ -208,4 +221,10 @@ fn finish_rescores_first_and_tied_winners() {
     let replay = pack_html(source, &opts).unwrap();
     assert!(replay.scores.rounds.is_empty());
     assert_eq!(replay.zip, result.zip);
+
+    opts.max_memory_mb = None;
+    let resized = pack_html(source, &opts).unwrap();
+    assert!(resized.scores.rounds.is_empty());
+    assert_eq!(resized.settings.max_memory_mb, DEFAULT_MEMORY_MB);
+    assert!(resized.settings.context_bits > replay.settings.context_bits);
 }
