@@ -69,7 +69,10 @@ try {
   assert.equal(await memory.inputValue(), '16')
   assert.deepEqual(await packAndDownload(), zip)
   await memory.fill('')
-  assert.notDeepEqual(await packAndDownload(), zip)
+  const defaultZip = await packAndDownload()
+  assert.notDeepEqual(defaultZip, zip)
+  assert.equal(await parameters.inputValue(), generated)
+  assert.deepEqual(await packAndDownload(), defaultZip)
   await memory.fill('16')
   assert.deepEqual(await packAndDownload(), zip)
 

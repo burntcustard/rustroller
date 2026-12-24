@@ -9,6 +9,11 @@ on:
 permissions:
   contents: read
 
+# Cancel superseded builds before they can deploy over a newer site.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -34,7 +39,6 @@ jobs:
     permissions:
       pages: write
       id-token: write
-    concurrency: github-pages
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

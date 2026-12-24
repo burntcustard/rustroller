@@ -52,6 +52,20 @@ try {
     validate(name, input, pack(input))
   }
 
+  // Five columns force string selectors for single-digit lags. Mask 513
+  // includes lag 10, forcing array selectors for the same predictor layouts.
+  const formats = { string: [0, 1, 3, 7, 257], array: [0, 1, 3, 7, 513] }
+  const models = ['classModels', 'byteSuccessor', 'pairSuccessor', 'wordModel']
+  const words = 'let ab="ABabAB",ac="ABacAB";ab+=ac;ac+=ab;ab+=ac'
+  for (let mask = 0; mask < 2 ** models.length; mask++) {
+    const enabled = models.filter((_, i) => mask & (1 << i))
+    const params = Object.fromEntries(models.map(model => [model, enabled.includes(model)]))
+    for (const [format, sparseSelectors] of Object.entries(formats)) {
+      configure({ ...params, sparseSelectors })
+      validate([format, ...enabled].join(' '), words, pack(words))
+    }
+  }
+
   // Exercise long lags, a named canvas, a lexical binding and a dynamic global lookup.
   configure({
     sparseSelectors: [0, 1, 513], wordModel: true, mixerBias: true, classModels: true,
