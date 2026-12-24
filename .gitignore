@@ -1,5 +1,5 @@
 target/
 /dist/
-/game.zip
+/packed.zip
 rustroller.json
 node_modules/

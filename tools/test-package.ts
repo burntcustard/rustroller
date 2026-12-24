@@ -55,7 +55,7 @@ try {
       run(client + ' run build')
     }
 
-    const zip = readFileSync(join(cwd, 'game.zip'))
+    const zip = readFileSync(join(cwd, 'packed.zip'))
     if (expected) assert.deepEqual(zip, expected)
     else assert.equal(zip.toString('ascii', 0, 2), 'PK')
     expected ??= zip

@@ -1,21 +1,21 @@
 use crate::{
-    DEFAULT_MEMORY_MB, Settings,
+    CompressionParams, DEFAULT_MEMORY_MB,
     archive::archive,
     html::{Execution, Page},
     model::Predictor,
-    optimize::{Round, discover},
+    optimize::{Finalist, Round, Search, discover},
     prepare::{Prepared, prepare},
     rans::encode,
     render::render,
-    score::{LEVELS, Pass, parallel, score},
+    score::{LEVELS, Pass, score},
 };
 use serde::Serialize;
 
 #[derive(Clone, Debug, Default)]
 pub struct PackOptions {
-    /// Reuse a previous build's settings. Without them, optimize for this input.
-    pub settings: Option<Settings>,
-    /// Override the saved decoder memory budget or the default of 1024 MB.
+    /// Reuse saved compression parameters or search for them when omitted.
+    pub params: Option<CompressionParams>,
+    /// Decoder memory budget for this build. Defaults to 1024 MB.
     pub max_memory_mb: Option<u32>,
     /// Maximum worker threads. Zero selects up to 16 based on available CPUs.
     pub threads: usize,
@@ -38,7 +38,8 @@ pub struct Packed {
     pub script_bytes: usize,
     pub html: String,
     pub zip: Vec<u8>,
-    pub settings: Settings,
+    /// Compression parameters used to produce this ZIP.
+    pub params: CompressionParams,
     pub scores: Scores,
     /// Threads assigned to the compression pass that produced the winning ZIP.
     pub threads: usize,
@@ -72,7 +73,7 @@ impl Page<'_> {
     pub(crate) fn render(
         &self,
         prepared: &Prepared,
-        o: &Settings,
+        o: &CompressionParams,
         masses: &[i32],
         quotes: &[u8],
     ) -> Result<String, String> {
@@ -106,9 +107,11 @@ impl Page<'_> {
             _ => return Err("expected 0-256 threads".into()),
         };
 
-        let (base, input, rounds) = if let Some(mut base) = opts.settings.clone() {
-            if let Some(limit) = opts.max_memory_mb.filter(|&limit| limit != base.max_memory_mb) {
-                base.max_memory_mb = limit;
+        let memory = opts.max_memory_mb.unwrap_or(DEFAULT_MEMORY_MB);
+        let Search { finalists, rounds } = if let Some(mut base) = opts.params.clone() {
+            // In-memory Rust callers can also pass a previously resolved model.
+            if memory != base.max_memory_mb {
+                base.max_memory_mb = memory;
                 base.context_bits = 0;
             }
             base.resolve()?;
@@ -118,30 +121,27 @@ impl Page<'_> {
             } else {
                 prepare(source, base.dynamic_models != 0, base.num_abbreviations)?
             };
-            (base, input, vec![])
+            let f = Predictor::default().features(&base, input.code.as_bytes())?;
+            let masses = f.mix(&base);
+            let saved = Finalist { model: base, masses, quotes: f.quotes, input };
+            Search { finalists: vec![saved], rounds: vec![] }
         } else {
-            let initial = Settings::initial_search(opts.max_memory_mb.unwrap_or(DEFAULT_MEMORY_MB));
+            let initial = CompressionParams::initial_search(memory);
             discover(source, self, initial, thread_limit)?
         };
 
-        // Offsets share a prediction stream. Render pages on demand so the HTML
-        // surrounding the script isn't copied into 132 simultaneous buffers.
-        let (pairs, states): (&[_], Vec<_>) = if opts.settings.is_some() {
-            (&[(base.sse_logit_divisor, base.sse_prefix_stride)], vec![base.ans_offset])
-        } else {
-            (&[(3, 6), (3, 8), (4, 6), (4, 8)], offsets(base.ans_offset).collect())
+        // Each model's terminal states share its prediction stream.
+        let initial = finalists[0].model.ans_offset;
+        let states: Vec<_> = if rounds.is_empty() { vec![initial] } else { offsets(initial).collect() };
+        let candidate = |i: usize| CompressionParams {
+            ans_offset: states[i % states.len()],
+            ..finalists[i / states.len()].model.clone()
         };
-        let candidate = |i: usize| {
-            let (sse_logit_divisor, sse_prefix_stride) = pairs[i / states.len()];
-            Settings { sse_logit_divisor, sse_prefix_stride, ans_offset: states[i % states.len()], ..base.clone() }
+        let render = |i: usize| {
+            let model = &finalists[i / states.len()];
+            self.render(&model.input, &candidate(i), &model.masses, &model.quotes)
         };
-        let (masses, quotes) = {
-            let features = Predictor::default().features(&base, input.code.as_bytes())?;
-            let masses = parallel(pairs.len(), thread_limit, |i| Ok(features.mix(&candidate(i * states.len()))))?;
-            (masses, features.quotes)
-        };
-        let render = |i: usize| self.render(&input, &candidate(i), &masses[i / states.len()], &quotes);
-        let total = pairs.len() * states.len();
+        let total = finalists.len() * states.len();
         let mut ids: Vec<_> = (0..total).collect();
         let score = |ids: &[usize], levels: &[u64]| score(total, ids, thread_limit, levels, render);
 
@@ -155,10 +155,15 @@ impl Page<'_> {
             None
         };
 
+        // Bare Wasm has no clock. The web worker times the whole build.
+        #[cfg(not(target_arch = "wasm32"))]
         let start = std::time::Instant::now();
         let levels = if screen.is_some() { &LEVELS[1..] } else { LEVELS };
         let mut last = score(&ids, levels)?;
+        #[cfg(not(target_arch = "wasm32"))]
         let finish_micros = start.elapsed().as_micros() as u64;
+        #[cfg(target_arch = "wasm32")]
+        let finish_micros = 0;
         let best = match &mut screen {
             Some(first) if first.stream.len() < last.stream.len() => first,
             _ => &mut last,
@@ -171,10 +176,10 @@ impl Page<'_> {
         sizes[winner] = Some(zip.len());
         release.kept_first = Some(u64::from(selected_iterations) == LEVELS[0]);
 
-        let settings = candidate(winner);
+        let params = candidate(winner);
         let script_bytes = html.len() - self.prefix.len() - self.suffix.len();
         let screen = screen.map(|first| first.pass);
         let scores = Scores { winner, sizes, screen, release, rounds, finish_micros };
-        Ok(Packed { script_bytes, html, zip, settings, scores, threads, selected_iterations })
+        Ok(Packed { script_bytes, html, zip, params, scores, threads, selected_iterations })
     }
 }

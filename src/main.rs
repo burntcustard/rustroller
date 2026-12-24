@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
-use rustroller::{DEFAULT_SSE_OFFSET, PackOptions, Page, Settings};
-use serde_json::{Value, json};
+use rustroller::{CompressionParams, PackOptions, Page};
+use serde_json::json;
 use std::{
     collections::{HashMap, HashSet},
     fs,
@@ -13,7 +13,7 @@ const HELP: &str = r#"rustroller index.html [options]
 
   -h, --help            Show usage and options, then exit
   -m, --memory <MB>     Limit total memory for the decoder’s two context arrays
-                        Default: saved limit or 1024 MB (decimal)
+                        Default: 1024 MB (decimal)
   -o, --output <file>   Set the archive path if the filename ends in .zip
                         Otherwise, save a copy of the finished HTML to this file
   -s, --scores <file>   Write ZIP sizes (bytes) and the winner’s index as JSON
@@ -22,7 +22,7 @@ const HELP: &str = r#"rustroller index.html [options]
   -V, --version         Print the Rustroller version and exit
 
 Pass HTML with one inline script or a local script src relative to the page.
-Each build writes a ZIP. By default it replaces game.zip in the working directory.
+Each build writes a ZIP. By default it replaces packed.zip in the working directory.
 The finished HTML goes to stdout unless saved separately.
 The first build saves rustroller.json beside the HTML. Delete it to search again.
 With stdin (-), scripts and rustroller.json use the working directory."#;
@@ -78,34 +78,15 @@ fn arguments() -> Result<(String, Flags)> {
     Ok((input.ok_or(HELP)?, flags))
 }
 
-fn read_config(path: &Path) -> Result<Option<Settings>> {
+fn read_config(path: &Path) -> Result<Option<CompressionParams>> {
     let config = path.display();
     let text = match fs::read_to_string(path) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(format!("{config}: {e}").into()),
-        Ok(s) if s.trim().is_empty() => return Ok(None),
         Ok(s) => s,
     };
 
-    let mut value: Value = serde_json::from_str(&text).map_err(|e| format!("{config}: {e}"))?;
-    let obj = value.as_object_mut().ok_or_else(|| format!("{config}: expected a JSON settings object"))?;
-
-    // Older parameter files also selected the decoder scope and layout.
-    for name in ["allowFreeVars", "compactDecoder"] {
-        if obj.get(name).is_some_and(Value::is_boolean) {
-            obj.remove(name);
-        }
-    }
-    if obj.is_empty() {
-        return Ok(None);
-    }
-
-    let explicit_offset = obj.contains_key("ansOffset");
-    let mut settings: Settings = serde_json::from_value(value).map_err(|e| format!("{config}: {e}"))?;
-    if settings.sse && !explicit_offset {
-        settings.ans_offset = DEFAULT_SSE_OFFSET;
-    }
-    Ok(Some(settings))
+    CompressionParams::from_config(&text).map_err(|e| format!("{config}: {e}").into())
 }
 
 // Stage each file in its own directory so publication never truncates a linked file.
@@ -228,10 +209,10 @@ fn run() -> Result<()> {
     let path = |k: &str| flags.get(k).map(String::as_str);
     let dir = Path::new(&input).parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     let config = dir.join("rustroller.json");
-    let settings = read_config(&config)?;
+    let params = read_config(&config)?;
     let (zip, text) = match path("--output").map(Path::new) {
         Some(file) if file.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("zip")) => (file, None),
-        file => (Path::new("game.zip"), file),
+        file => (Path::new("packed.zip"), file),
     };
 
     let number =
@@ -240,7 +221,7 @@ fn run() -> Result<()> {
     if max_memory_mb == Some(0) {
         return Err("--memory requires a positive number of decimal MB".into());
     }
-    let opts = PackOptions { settings, max_memory_mb, threads: number("--threads")?.unwrap_or(0) as usize };
+    let opts = PackOptions { params, max_memory_mb, threads: number("--threads")?.unwrap_or(0) as usize };
 
     let html = if input == "-" {
         io::read_to_string(io::stdin())?
@@ -260,13 +241,13 @@ fn run() -> Result<()> {
 
     let packed = page
         .pack(&opts)
-        .map_err(|e| if opts.settings.is_some() { format!("using {}: {e}", config.display()) } else { e })?;
-    let s = &packed.settings;
+        .map_err(|e| if opts.params.is_some() { format!("using {}: {e}", config.display()) } else { e })?;
+    let s = &packed.params;
     let scores = &packed.scores;
 
     // Stage everything, then resolve the config lock before publishing other files. Publish the ZIP last.
     let mut files = Vec::new();
-    if opts.settings.is_none() && read_config(&config)?.is_none() {
+    if opts.params.is_none() && read_config(&config)?.is_none() {
         files.push(Output::stage(&config, &serde_json::to_vec_pretty(s)?)?);
     }
     if let Some(file) = path("--scores") {
@@ -295,8 +276,7 @@ fn run() -> Result<()> {
         "finalists":scores.sizes.iter().flatten().count(),"finishMicros":scores.finish_micros,
         "selectedIterations":packed.selected_iterations,"memoryMB":s.max_memory_mb,"contextBytes":s.context_bytes(),
         "probes":scores.rounds.iter().map(|r|r.sizes.len()).sum::<usize>(),
-        "scriptBytes":packed.script_bytes,"zipBytes":packed.zip.len(),"sse":s.sse,
-        "sseLogitDivisor":s.sse_logit_divisor,"ssePrefixStride":s.sse_prefix_stride,
+        "scriptBytes":packed.script_bytes,"zipBytes":packed.zip.len(),
         "ansOffset":s.ans_offset,"keptFirst":scores.release.kept_first
     });
     eprintln!("{summary}");

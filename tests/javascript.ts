@@ -28,21 +28,49 @@ const cases = {
 
 const cwd = mkdtempSync(join(tmpdir(), 'rustroller-js-'))
 try {
-  writeFileSync(join(cwd, 'rustroller.json'), '{"contextBits":10,"numAbbreviations":110,"sse":true,"compactDecoder":true}')
+  const configure = (parameters: object) => writeFileSync(join(cwd, 'rustroller.json'), JSON.stringify(parameters))
   const html = '<body>' + gameScript
   writeFileSync(join(cwd, 'index.html'), html)
 
   const pack = (input: string) => {
     writeFileSync(join(cwd, 'input.js'), input)
-    return readScript(html, execFileSync(exe, ['index.html'], { cwd, stdio: 'pipe' }))
+    return readScript(html, execFileSync(exe, ['index.html', '--memory=1'], { cwd, stdio: 'pipe' }))
   }
 
+  configure({ numAbbreviations: 110, wordModel: true, mixerBias: true })
   for (const [name, input] of Object.entries(cases)) validate(name, input, pack(input))
 
+  // Successors must remember the decoded byte even without the word or quote models.
+  const numbers = 'let x=1;x+=x+1;x+=x+2;x+=x+1'
+  const strings = 'let s="abc";s+="abd";s+="abc";s+=s'
+  for (const [name, parameters, input] of [
+    ['byte successor', { byteSuccessor: true, lag3Model: true, history: 2 }, numbers],
+    ['pair successor', { pairSuccessor: true, transitionModel: true, dynamicModels: 0 }, strings],
+    ['class models', { classModels: true, mixerBias: true, missCap: 2, surprise: true }, strings]
+  ] as const) {
+    configure(parameters)
+    validate(name, input, pack(input))
+  }
+
+  // Five columns force string selectors for single-digit lags. Mask 513
+  // includes lag 10, forcing array selectors for the same predictor layouts.
+  const formats = { string: [0, 1, 3, 7, 257], array: [0, 1, 3, 7, 513] }
+  const models = ['classModels', 'byteSuccessor', 'pairSuccessor', 'wordModel']
+  const words = 'let ab="ABabAB",ac="ABacAB";ab+=ac;ac+=ab;ab+=ac'
+  for (let mask = 0; mask < 2 ** models.length; mask++) {
+    const enabled = models.filter((_, i) => mask & (1 << i))
+    const params = Object.fromEntries(models.map(model => [model, enabled.includes(model)]))
+    for (const [format, sparseSelectors] of Object.entries(formats)) {
+      configure({ ...params, sparseSelectors })
+      validate([format, ...enabled].join(' '), words, pack(words))
+    }
+  }
+
   // Exercise long lags, a named canvas, a lexical binding and a dynamic global lookup.
-  writeFileSync(join(cwd, 'rustroller.json'), JSON.stringify({
-    contextBits: 10, sparseSelectors: [0, 1, 513], sse: true, extendedContexts: true
-  }))
+  configure({
+    sparseSelectors: [0, 1, 513], wordModel: true, mixerBias: true, classModels: true,
+    byteSuccessor: true, pairSuccessor: true, transitionModel: true, lag3Model: true
+  })
   const page = { c: { width: 7 }, key: 'j', j: 13 }
   const code = pack('globalThis.answer=c.width*g;globalThis.other=globalThis[key]')
   runInNewContext('"use strict";const g=6;' + code, page)
@@ -52,7 +80,7 @@ try {
     assert.throws(() => validate('changed', input, 'eval(' + JSON.stringify(changed) + ')'), /syntax tree/)
   }
 
-  const zip = readFileSync(join(cwd, 'game.zip'))
+  const zip = readFileSync(join(cwd, 'packed.zip'))
   const central = zip.length - 78
   for (const fields of [[6, central + 8], [26, central + 28], [central + 42]]) {
     const invalid = Buffer.from(zip)

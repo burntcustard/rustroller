@@ -1,62 +1,71 @@
 //! Decoder and predictor parameters. A search resolves the context width
 //! separately for each proposal, after choosing its number of models.
 
-pub const DEFAULT_SSE_OFFSET: u32 = 917_503;
-
 /// Default upper bound for the two context arrays emitted in the decoder.
 pub const DEFAULT_MEMORY_MB: u32 = 1024;
 
+/// Compression parameters chosen by the search or loaded from `rustroller.json`.
+///
+/// The predictor and decoder also need the current build's `max_memory_mb` and
+/// the `context_bits` derived from that budget and the model count. Keeping them
+/// here lets both use the same values. `#[serde(skip)]` excludes these fields
+/// when reading and writing `rustroller.json`.
+// Keep fields and defaults alphabetical. The CLI writes rustroller.json in declaration order.
 #[derive(Clone, Debug, Hash, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
-pub struct Settings {
-    pub sparse_selectors: Vec<u32>,
+pub struct CompressionParams {
+    pub ans_offset: u32,
+    pub byte_successor: bool,
+    pub class_models: bool,
+    #[serde(skip)]
     pub context_bits: u8,
-    #[serde(rename = "maxMemoryMB")]
+    pub dynamic_models: u8,
+    pub history: u8,
+    pub lag3_model: bool,
+    #[serde(skip)]
     pub max_memory_mb: u32,
-    pub precision: u8,
+    pub miss_cap: u16,
+    pub mixer_bias: bool,
     pub model_max_count: u16,
     pub model_recip_base_count: u32,
-    pub recip_learning_rate: u32,
-    pub pair_recip_learning_rate: u32,
     pub num_abbreviations: usize,
-    pub dynamic_models: u8,
-    pub sse_logit_divisor: u8,
-    pub sse_prefix_stride: u8,
-    pub ans_offset: u32,
+    pub pair_recip_learning_rate: u32,
+    pub pair_successor: bool,
+    pub precision: u8,
+    pub recip_learning_rate: u32,
+    pub sparse_selectors: Vec<u32>,
     pub surprise: bool,
-
-    // Fixed during search. Keep these for replaying saved and custom models.
+    pub transition_model: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub verbatim: bool,
-    pub sse: bool,
-    pub miss_cap: u16,
-    pub history: u8,
-    /// Add two class models, two successor models and their mixer rows.
-    pub extended_contexts: bool,
+    pub word_model: bool,
 }
 
-impl Default for Settings {
+impl Default for CompressionParams {
     fn default() -> Self {
         Self {
-            sparse_selectors: vec![0, 1, 2, 3, 6, 7, 13, 21, 25, 42, 50, 57],
+            ans_offset: 917_503,
+            byte_successor: false,
+            class_models: false,
             context_bits: 0,
+            dynamic_models: 1,
+            history: 0,
+            lag3_model: false,
             max_memory_mb: DEFAULT_MEMORY_MB,
-            precision: 16,
+            miss_cap: 0,
+            mixer_bias: false,
             model_max_count: 5,
             model_recip_base_count: 20,
-            recip_learning_rate: 500,
-            pair_recip_learning_rate: 500,
             num_abbreviations: 64,
-            dynamic_models: 1,
-            verbatim: false,
-            sse: false,
-            sse_logit_divisor: 3,
-            sse_prefix_stride: 6,
-            ans_offset: 0,
-            miss_cap: 0,
-            history: 0,
+            pair_recip_learning_rate: 500,
+            pair_successor: false,
+            precision: 16,
+            recip_learning_rate: 500,
+            sparse_selectors: vec![0, 1, 2, 3, 6, 7, 13, 21, 25, 42, 50, 57],
             surprise: false,
-            extended_contexts: false,
+            transition_model: false,
+            verbatim: false,
+            word_model: false,
         }
     }
 }
@@ -83,25 +92,43 @@ pub fn rounded_contexts(n: u64) -> (u64, u32, u64) {
     (mant, exp, mant.saturating_mul(tens))
 }
 
-impl Settings {
+impl CompressionParams {
+    /// A blank rustroller.json or an empty object requests a fresh search.
+    pub fn from_config(text: &str) -> Result<Option<Self>, String> {
+        if text.trim().is_empty() {
+            return Ok(None);
+        }
+        let value: serde_json::Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+        let obj = value.as_object().ok_or("expected a JSON object containing compression parameters")?;
+        if obj.is_empty() {
+            return Ok(None);
+        }
+
+        serde_json::from_value(value).map(Some).map_err(|e| e.to_string())
+    }
+
     pub fn initial_search(max_memory_mb: u32) -> Self {
         Self {
-            max_memory_mb,
-            sse: true,
-            ans_offset: DEFAULT_SSE_OFFSET,
-            miss_cap: 2,
+            byte_successor: true,
+            class_models: true,
             history: 2,
-            extended_contexts: true,
+            lag3_model: true,
+            max_memory_mb,
+            miss_cap: 2,
+            mixer_bias: true,
+            pair_successor: true,
+            transition_model: true,
+            word_model: true,
             ..Self::default()
         }
     }
 
-    pub(crate) fn history_start(&self) -> usize {
-        if self.extended_contexts { 4 } else { 0 }
-    }
-
     pub(crate) fn columns(&self) -> usize {
-        self.history_start() + self.sparse_selectors.len() + usize::from(self.sse)
+        self.sparse_selectors.len()
+            + 2 * usize::from(self.class_models)
+            + usize::from(self.byte_successor)
+            + usize::from(self.pair_successor)
+            + usize::from(self.word_model)
     }
 
     /// Size of the decoder's context arrays. Unrepresentable sizes saturate at `u64::MAX`.
@@ -149,17 +176,14 @@ impl Settings {
             || !(1..=32767).contains(&self.model_max_count)
             || !(1..=1000).contains(&self.model_recip_base_count)
             || self.miss_cap > self.model_max_count
-            || self.sse_logit_divisor == 0
-            || !(1..=8).contains(&self.sse_prefix_stride)
             || self.recip_learning_rate == 0
             || self.pair_recip_learning_rate == 0
             || self.dynamic_models > 1
             || self.ans_offset >= 1 << 22
             || self.history > 31
-            || (self.history != 0 || self.extended_contexts) && !self.sse
             || self.surprise && self.miss_cap == 0
         {
-            return Err("invalid mixer or context settings".into());
+            return Err("invalid mixer or context parameters".into());
         }
         Ok(())
     }

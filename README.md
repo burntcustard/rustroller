@@ -4,13 +4,17 @@ Rustroller packs HTML and JavaScript into a tiny ZIP file for competitions like 
 
 ## Usage
 
-Pass Rustroller an HTML file with one inline script or a local `<script src>`.
+[Try Rustroller in your browser](https://burnt.io/rustroller/). Paste HTML or drag an HTML file into **Input HTML**. The page should contain one inline script. Click **Pack HTML**, then download `packed.zip`. The WebAssembly build runs locally in a single worker.
+
+Set the decoder memory limit under **Build options**. To reuse a previous build’s parameters, paste the contents of `rustroller.json` into **Compression parameters**. Leave the field blank to search automatically. Rustroller fills it after a successful build so the next build reuses those parameters. **Clear parameters** to search again.
+
+The CLI also supports local `<script src>` files.
 
 ```sh
 npx rustroller index.html
 ```
 
-Rustroller writes **`game.zip`** in the working directory. It contains a single `index.html` with the packed JavaScript inline. Your source files stay untouched. Use `-o release.zip` to change the archive name or `-o preview.html` to save a copy of the page you can open in a browser.
+Rustroller writes **`packed.zip`** in the working directory. It contains a single `index.html` with the packed JavaScript inline. Your source files stay untouched. Use `-o release.zip` to change the archive name or `-o preview.html` to save a copy of the page you can open in a browser.
 
 For example, `index.html` can reference a local JavaScript file.
 
@@ -37,7 +41,7 @@ rustroller index.html [options]
 
   -h, --help            Show usage and options, then exit
   -m, --memory <MB>     Limit total memory for the decoder’s two context arrays
-                        Default: saved limit or 1024 MB (decimal)
+                        Default: 1024 MB (decimal)
   -o, --output <file>   Set the archive path if the filename ends in .zip
                         Otherwise, save a copy of the finished HTML to this file
   -s, --scores <file>   Write ZIP sizes (bytes) and the winner’s index as JSON
@@ -52,7 +56,9 @@ For classic scripts, Rustroller uses a fresh script element when the HTML has in
 
 Use `-` to read HTML from stdin or `--` before a filename starting with a dash. With stdin, Rustroller resolves script paths and `rustroller.json` from the working directory. A blank parameter file or `{}` also triggers a fresh search.
 
-The CLI sends the finished HTML to stdout unless saved separately, and a JSON build summary to stderr. A `--memory` override applies only to the current build when reusing saved parameters.
+The CLI sends the finished HTML to stdout unless saved separately, and a JSON build summary to stderr.
+
+Set `--memory` for builds that need a different limit. Rustroller recalculates the decoder’s context width for the current budget, even when reusing parameters.
 
 ## JavaScript API
 
@@ -69,7 +75,7 @@ import { readFile, writeFile } from 'node:fs/promises'
 const page = await readFile('index.html')
 const { html, zip, stats } = await pack(page)
 await writeFile('preview.html', html)
-await writeFile('game.zip', zip)
+await writeFile('packed.zip', zip)
 console.log(stats.zipBytes, stats.contextBytes)
 ```
 
@@ -77,7 +83,7 @@ console.log(stats.zipBytes, stats.contextBytes)
 
 | Option | Default | Effect |
 | --- | --- | --- |
-| `memory` | Saved limit or `1024` | Set the context budget in whole decimal MB for this build. `stats.contextBytes` gives the size of the two arrays. |
+| `memory` | `1024` | Set the context budget in whole decimal MB for this build. `stats.contextBytes` gives the size of the two arrays. |
 | `threads` | `0` | Limit compression threads to 1–256. The default selects up to 16 automatically. |
 | `signal` | None | Pass an `AbortSignal` to cancel the call. |
 
@@ -87,13 +93,13 @@ For CommonJS, use `const { pack } = require('rustroller')`. The package also exp
 
 ### Search and rebuild times
 
-![ZIP size & build time for Unicorn Mining Co. Rustroller produced a 12,952-byte ZIP in 1.41 s on the first build and 0.18 s with saved parameters.](benchmark/unicorn-mining-co.svg)
+![ZIP size & build time for Unicorn Mining Co. Rustroller produced a 12,929-byte ZIP in 1.39 s on the first build and 0.19 s with saved parameters.](benchmark/unicorn-mining-co.svg)
 
 ### Defaults across three games
 
 ![Median ZIP sizes and build times for Roadroller + advzip, Roadroller fork + advzip and Rustroller. Rustroller produced the smallest ZIP in the least time for each game.](benchmark/comparison.svg)
 
-Compared with Roadroller + advzip, Rustroller produced **8.3–10.6% smaller ZIPs** in **48–55% less time**.
+Compared with Roadroller + advzip, Rustroller produced **8.5–10.8% smaller ZIPs** in **54–58% less time**.
 
 Both charts use [advzip](benchmark/README.md#roadroller-comparisons) for Roadroller and its fork, and built-in Zopfli for Rustroller. Build times cover startup through ZIP creation on an Intel Core Ultra X7 358H using the [same inputs](benchmark/README.md#examples).
 
@@ -101,12 +107,14 @@ Both charts use [advzip](benchmark/README.md#roadroller-comparisons) for Roadrol
 
 - **Input and output** — Rustroller reads one HTML file, packs its inline or local JavaScript and compresses the resulting page into a ZIP.
 - **Decoder** — Temporary variables stay inside a function. The game runs outside it and can access named elements and global variables.
-- **Prediction** — Rustroller also models character classes and byte transitions. Its mixer combines byte histories with the current bit prefix, then applies secondary symbol estimation (SSE).
-- **Parameter search** — Up to six deterministic rounds tune byte-history patterns, learning rates, precision, counts and abbreviations. Rustroller then tests four SSE parameter pairs across 33 rANS terminal states each.
-- **ZIP scoring** — Roadroller estimates compressed size. Rustroller scores all 132 pages with 100 iterations of [customized Zopfli](vendor/zopfli/README.md), then runs 2,000 iterations on the first candidate and all tied winners. It keeps the smallest ZIP across both passes. Saved parameters need just one 2,000-iteration pass.
+- **Prediction** — Rustroller can model words, character classes and the bytes that usually follow a byte or a pair of bytes. Its mixer can also use the previous byte with the current bit prefix, the byte three positions back and an initial bias.
+- **Parameter search** — Up to eight deterministic rounds tune predictors, byte histories, learning rates, precision, counts and abbreviations. Rustroller tries predictors individually and in combinations, including simpler models that save decoder bytes on short scripts. It checks `surprise` both before choosing byte histories and when tuning counts. With `surprise` on, even a correct but uncertain prediction can reduce the model’s confidence.
+- **ZIP scoring** — Rustroller takes the four distinct pages with the smallest ZIPs from the initial search and tests 33 rANS terminal states per model. It scores all 132 pages with 100 iterations of [customized Zopfli](vendor/zopfli/README.md), then runs 2,000 iterations on the first candidate and all tied winners. It keeps the smallest ZIP across both passes. Saved parameters need just one 2,000-iteration pass.
 - **Memory** — Roadroller defaults to 150 MiB and Rustroller to 1024 MB. During packing, Rustroller allocates contexts in 32-entry pages and shares a log-odds table across predictions.
 
 ## Development
+
+In Rust, `PackOptions` holds the build options and `Packed.params` returns the chosen `CompressionParams`. Set `PackOptions.params` to `Some(previous.params)` to reuse a previous build’s parameters or `None` for a fresh search.
 
 Install [Rust](https://rust-lang.org/tools/install/), [Cargo](https://doc.rust-lang.org/cargo/getting-started/installation.html) and [Node.js 26+](https://nodejs.org/en/download), then run these commands from the repository root.
 
@@ -119,6 +127,21 @@ npm test
 `npm test` checks TypeScript types, runs the Rust tests and verifies the decoder against JavaScript edge cases and all three games. For Rust formatting and lint checks, run `cargo fmt --all --check` and `cargo clippy --workspace --all-targets --locked -- -D warnings`.
 
 See the [benchmark guide](benchmark/README.md) to compare local builds.
+
+### Browser site
+
+After `npm ci`, build and test the Pages site from the repository root.
+
+```sh
+rustup target add wasm32-unknown-unknown
+npm run site
+npx playwright-core install chromium --only-shell
+npm run test:site
+```
+
+To preview the site after building, open `site/index.html` directly or serve `target/site/` over HTTP. The browser test uses Chromium to pack HTML, download the ZIP and run an event handler in the extracted page. Set `CHROMIUM` to use an existing browser executable.
+
+The GitHub Pages workflow tests pull requests and deploys the tested site on pushes to `main`. The project inherits the account’s `burnt.io` domain.
 
 ### Building and testing the npm package
 

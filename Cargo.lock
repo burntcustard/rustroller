@@ -70,7 +70,7 @@ dependencies = [
 
 [[package]]
 name = "rustroller"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "crc32fast",
  "html5gum",
@@ -79,6 +79,15 @@ dependencies = [
  "serde_json",
  "unicode-id-start",
  "zopfli",
+]
+
+[[package]]
+name = "rustroller-web"
+version = "0.0.0"
+dependencies = [
+ "rustroller",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

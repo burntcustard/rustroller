@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Rustroller - HTML &amp; JavaScript packer</title>
+  <meta name="description" content="Pack HTML and JavaScript into a tiny ZIP for js13kGames. Rustroller runs locally in your browser using WebAssembly.">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="../target/site/main.js"></script>
+</head>
+<body>
+  <nav>
+    <a href="https://burnt.io/">burnt.io</a>
+    <a href="https://github.com/burntcustard/rustroller#usage">Docs on GitHub</a>
+  </nav>
+  <main>
+    <header>
+      <h1>Rustroller</h1>
+      <a id="version" href="../target/site/licenses.txt" title="Licences"><!--version--></a>
+      <p>Pack HTML and JavaScript into a tiny ZIP.</p>
+    </header>
+    <noscript>Enable JavaScript to run Rustroller.</noscript>
+    <div class="fields">
+      <section>
+        <div class="toolbar">
+          <label for="input">Input HTML</label>
+          <span id="input-size">0 bytes</span>
+          <button id="example" class="link">Load example</button>
+        </div>
+        <textarea id="input" spellcheck="false" autocapitalize="off" autocomplete="off" required
+          placeholder="Paste HTML or drop an HTML file with one inline &lt;script&gt; here…"></textarea>
+      </section>
+      <section class="options">
+        <h2>Build options</h2>
+        <div class="memory">
+          <label for="memory">Decoder memory (MB)</label>
+          <input id="memory" type="number" min="1" max="4294967295" placeholder="1024">
+        </div>
+        <label for="params">Compression parameters</label>
+        <textarea id="params" rows="4" spellcheck="false" autocapitalize="off"
+          placeholder="Paste rustroller.json or leave blank to search."></textarea>
+        <div class="links">
+          <button id="reuse" class="link" disabled>Use last parameters</button>
+          <button id="clear" class="link">Clear parameters</button>
+        </div>
+      </section>
+    </div>
+    <div class="actions">
+      <button id="pack" class="primary" disabled>Pack HTML</button>
+      <span id="status" role="status"></span>
+      <a id="download" download="packed.zip" aria-disabled="true">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v13m-6-6 6 6 6-6M3 16v5h18v-5"/></svg>
+        Download ZIP
+      </a>
+    </div>
+    <p id="error" role="alert"></p>
+    <section class="usage">
+      <h2>Command-line Usage and API</h2>
+      <p>Run the <a href="https://www.npmjs.com/package/rustroller">Rustroller npm package</a> to pack <code>index.html</code> into <code>packed.zip</code>.</p>
+      <pre class="shell"><code>npx rustroller index.html</code></pre>
+      <p>Add <code>-o release.zip</code> to change the ZIP filename.</p>
+    </section>
+    <section class="usage">
+      <h2>Build scripts</h2>
+      <p>Install Rustroller as a development dependency and call <code>pack()</code> after bundling and minifying your JavaScript.</p>
+      <pre class="shell"><code>npm i -D rustroller</code></pre>
+      <p>In the same directory as <code>index.html</code>, save this as <code>build.mjs</code> and run <code>node build.mjs</code>.</p>
+      <pre><code>import { pack } from 'rustroller'
+import { readFile, writeFile } from 'node:fs/promises'
+
+const page = await readFile('index.html')
+const { zip, stats } = await pack(page, { threads: 4 })
+await writeFile('packed.zip', zip)
+console.log(stats.zipBytes, 'bytes')</code></pre>
+      <p><code>pack(page, options)</code> accepts HTML as a string or UTF-8 bytes. It returns <code>html</code>, <code>zip</code> and <code>stats</code> in memory, so you choose what to save.</p>
+    </section>
+    <section class="usage">
+      <h2>Build options</h2>
+      <p>Pass these options as the second argument to <code>pack()</code>, or omit it to use the defaults.</p>
+      <dl>
+        <dt>memory <small>(CLI --memory)</small></dt>
+        <dd>Limits the decoder’s two context arrays in whole MB (default 1024 MB). Rustroller recalculates the context width from this limit on every build, even when reusing compression parameters.</dd>
+        <dt>threads <small>(CLI --threads)</small></dt>
+        <dd>Limits compression to 1–256 threads. The default of <code>0</code> automatically selects up to 16.</dd>
+        <dt>signal</dt>
+        <dd>Pass an <code>AbortSignal</code> to cancel a build from JavaScript.</dd>
+      </dl>
+    </section>
+    <section class="usage">
+      <h2>Compression parameters</h2>
+      <p>On the first build, Rustroller searches for parameters that make the ZIP smaller. The CLI saves them in <code>rustroller.json</code> beside the HTML file. The API uses the working directory. Later builds reuse the parameters to save time. Delete the file to search again.</p>
+      <p>After a successful build, the browser fills in <strong>Compression parameters</strong> for faster rebuilds. Select <strong>Clear parameters</strong> to search again or <strong>Use last parameters</strong> to restore the previous values.</p>
+      <p>For more info, see the <a href="https://github.com/burntcustard/rustroller#readme">README on GitHub</a>.</p>
+    </section>
+  </main>
+</body>
+</html>

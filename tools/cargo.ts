@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process'
-import { dirname } from 'node:path'
+import { readFileSync, readdirSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 
 export const root = dirname(import.meta.dirname)
 
@@ -29,5 +30,17 @@ export function metadata() {
     JSON.parse(cargo('metadata', '--locked', '--format-version', '1'))
   const crate = packages.find(pkg => pkg.id === resolve.root)
   if (!crate) throw new Error('Missing root Cargo package')
-  return { crate, dependencies: packages.filter(pkg => pkg !== crate) }
+  return { crate, dependencies: packages.filter(pkg => pkg !== crate && pkg.name !== 'rustroller-web') }
+}
+
+export function notices(dependencies: CargoPackage[]) {
+  const notices: string[] = []
+  for (const pkg of dependencies) {
+    const dir = dirname(pkg.manifest_path)
+    const names = readdirSync(dir).filter(f => /^(LICENSE|UNLICENSE|COPYING|NOTICE|CONTRIBUTORS)/i.test(f)).sort()
+    if (!names.length) throw new Error('Check notices for ' + pkg.name)
+    notices.push(pkg.name + ' ' + pkg.version + ' (' + pkg.license + ')')
+    for (const f of names) notices.push(f, readFileSync(join(dir, f), 'utf8'))
+  }
+  return notices.join('\n\n')
 }

@@ -75,8 +75,8 @@ impl<'a> Store<'a> {
         let mut prev = 0;
         let mut curvature = Vec::with_capacity(self.data.len() * 7);
         let mut result = Vec::with_capacity(self.data.len() * 7);
-        let mut sse = vec![0f32; 129 * 1024];
 
+        let inputs: Vec<_> = cols.iter().map(|&c| self.matrix[c].as_slice()).collect();
         for (i, &b) in self.data.iter().enumerate() {
             let by = 1 + prev;
             let pair = 129 + prev * 128 + older;
@@ -86,16 +86,12 @@ impl<'a> Store<'a> {
                 let pr = 129 + 128 * 128 + prefix;
                 let mut score = 0.;
                 let mut xs = [0f32; MAX_COLUMNS];
-                for (k, &c) in cols.iter().enumerate() {
-                    let x = self.matrix[c][i * 7 + t] as f32 / SCALE;
+                for (k, col) in inputs.iter().enumerate() {
+                    let x = col[i * 7 + t] as f32 / SCALE;
                     xs[k] = x;
                     score += x * (w[0][k] + w[by][k] + w[pair][k] + w[pr][k]);
                 }
 
-                let sign = if b >> (6 - t) & 1 == 0 { 1. } else { -1. };
-                let a = prefix * 6 + (((score * sign / 3. + 4.) as i32 & 7) as usize);
-                let bb = a + by * 1024;
-                score -= (sse[a] + sse[bb]) * sign;
                 let q = 1. / (1. + score.exp());
                 result.push((q * 100.).round() as i8);
                 curvature.push((q * (1. - q) * 100.).round() as i8);
@@ -107,8 +103,6 @@ impl<'a> Store<'a> {
                     w[pair][k] += x * (q / 500.);
                     w[pr][k] += x * delta;
                 }
-                sse[a] -= sign * q / 32.;
-                sse[bb] -= sign * q / 16.;
             }
             older = prev;
             prev = b as usize;
@@ -138,9 +132,10 @@ impl<'a> Store<'a> {
                     let mut gradient = 0i32;
                     let mut curvature = 0i32;
                     for ((&x, &q), &h) in x.iter().zip(q).zip(a) {
-                        let x = x as i32;
-                        gradient += x * q as i32;
-                        curvature += x * x * h as i32;
+                        // Squaring a signed byte fits i16, allowing packed multiply-adds.
+                        let x = x as i16;
+                        gradient += x as i32 * q as i32;
+                        curvature += (x * x) as i32 * h as i32;
                     }
                     g += gradient as i64;
                     h += curvature as i64;

@@ -52,7 +52,7 @@ const before = values.compare === undefined ? undefined : loadSnapshot(snapshot(
 const exe = buildCLI()
 
 function trial(test: { title: string, html: string, source: string }) {
-  // An empty working directory exercises normal discovery without a saved model.
+  // An empty working directory starts a fresh search without saved parameters.
   const cwd = mkdtempSync(join(tmpdir(), 'rustroller-'))
   try {
     writeFileSync(join(cwd, 'input.js'), test.source)
@@ -65,11 +65,11 @@ function trial(test: { title: string, html: string, source: string }) {
     assert.equal(result.status, 0, test.title + ' failed: ' + (result.stderr.toString() || result.signal))
 
     const stats: PackResult['stats'] = JSON.parse(result.stderr.toString())
-    const zip = readFileSync(join(cwd, 'game.zip'))
+    const zip = readFileSync(join(cwd, 'packed.zip'))
     const page = readPage(zip)
     assert(page.equals(result.stdout), test.title + ' ZIP and HTML differ')
     assert.equal(stats.zipBytes, zip.length)
-    assert(stats.probes > 0, test.title + ' skipped model discovery')
+    assert(stats.probes > 0, test.title + ' skipped the parameter search')
     assert.equal(stats.candidates, 132)
     assert.equal(stats.memoryMB, Number(values.memory ?? 1024))
     assert(stats.contextBytes > 0 && stats.contextBytes <= stats.memoryMB * 1_000_000)

@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1216" height="1000" viewBox="0 0 1216 1000" role="img" aria-labelledby="title desc">
   <title id="title">ZIP size &amp; build time</title>
-  <desc id="desc">Unicorn Mining Co. Smaller, faster builds are at the lower left. The time axis omits 128 seconds between 26 and 154 seconds, then 134 seconds between 162 and 296 seconds. Each visible second has the same width. The three unconnected Optimized points use saved parameters without searching. Roadroller and its fork use 10 advzip iterations for regular builds and the baseline without packing. With 8,000 advzip iterations, Roadroller took 11.83 seconds for 13,982 bytes and its fork took 12.93 seconds for 13,311 bytes. Rustroller produced 12,952 bytes in 1.41 seconds by default or 0.18 seconds with saved parameters. The saved build used one 2,000-iteration Zopfli pass.</desc>
+  <desc id="desc">Unicorn Mining Co. Smaller, faster builds are at the lower left. The time axis omits 128 seconds between 26 and 154 seconds, then 134 seconds between 162 and 296 seconds. Each visible second has the same width. The three unconnected Optimized points use saved parameters without searching. Roadroller and its fork use 10 advzip iterations for regular builds and the baseline without packing. With 8,000 advzip iterations, Roadroller took 11.83 seconds for 13,982 bytes and its fork took 12.93 seconds for 13,311 bytes. Rustroller produced 12,929 bytes in 1.39 seconds by default or 0.19 seconds with saved parameters. The saved build used one 2,000-iteration Zopfli pass.</desc>
   <style>
     text { font: 18px Arial, Helvetica, sans-serif; fill: #515966; font-variant-numeric: tabular-nums }
     .heading { font-size: 38px; font-weight: bold; fill: #1b2027 }
@@ -79,8 +79,8 @@
     <path d="M582.48 503.46L635 503.71M736 515.66L821.71 516.06L896 516.73M997 540.84L1090.47 541.68" class="fork-line"/>
     <path d="M124.88 239.7L158 182H168" class="leader" stroke="#415aa6"/>
     <path d="M171.89 268.68L243 209H263" class="leader" stroke="#415aa6"/>
-    <path d="M118.60 749.16L155 783H196" class="leader" stroke="#D34516"/>
-    <path d="M143.20 749.16L188 698H196" class="leader" stroke="#D34516"/>
+    <path d="M118.80 758.82L155 783H196" class="leader" stroke="#D34516"/>
+    <path d="M142.80 758.82L188 698H196" class="leader" stroke="#D34516"/>
 
     <use xlink:href="#stock" x="124.88" y="239.7"/>
     <use xlink:href="#stock" x="171.89" y="268.68"/>
@@ -91,8 +91,8 @@
     <use xlink:href="#fork" x="582.48" y="503.46"/>
     <use xlink:href="#fork" x="821.71" y="516.06"/>
     <use xlink:href="#fork" x="1090.47" y="541.68"/>
-    <use xlink:href="#rust" x="118.60" y="749.16"/>
-    <use xlink:href="#rust" x="143.20" y="749.16"/>
+    <use xlink:href="#rust" x="118.80" y="758.82"/>
+    <use xlink:href="#rust" x="142.80" y="758.82"/>
 
     <text x="178" y="188" class="label"><tspan class="stock">-O0</tspan><tspan dx="6"> 14,165 B</tspan><tspan dx="6"> 0.49 s</tspan></text>
     <text x="273" y="215" class="label"><tspan class="stock">-O1</tspan><tspan dx="6"> 14,096 B</tspan><tspan dx="6"> 2.84 s</tspan></text>
@@ -103,8 +103,8 @@
     <text x="535" y="470" class="label" text-anchor="middle"><tspan class="fork">-O1</tspan><tspan dx="6"> 13,537 B</tspan><tspan dx="6"> 23.37 s</tspan></text>
     <text x="816" y="486" class="label" text-anchor="middle"><tspan class="fork">-O2</tspan><tspan dx="6"> 13,507 B</tspan><tspan dx="6"> 158 s</tspan></text>
     <text x="1090.47" y="515.68" class="label" text-anchor="middle"><tspan class="fork">-OO</tspan><tspan dx="6"> 13,446 B</tspan><tspan dx="6"> 301 s</tspan></text>
-    <text x="206" y="789" class="label"><tspan class="rust">Optimized*</tspan><tspan dx="6"> 12,952 B</tspan><tspan dx="6"> 0.18 s</tspan></text>
-    <text x="206" y="704" class="label"><tspan class="rust">Default</tspan><tspan dx="6"> 12,952 B</tspan><tspan dx="6"> 1.41 s</tspan></text>
+    <text x="206" y="789" class="label"><tspan class="rust">Optimized*</tspan><tspan dx="6"> 12,929 B</tspan><tspan dx="6"> 0.19 s</tspan></text>
+    <text x="206" y="704" class="label"><tspan class="rust">Default</tspan><tspan dx="6"> 12,929 B</tspan><tspan dx="6"> 1.39 s</tspan></text>
 
     <text x="43" y="931">* Optimized uses the best parameters found for each tool, without searching. The Roadroller fork’s parameters were tuned with AI assistance.</text>
     <text x="58" y="957">Roadroller and its fork use 10 advzip iterations (8,000 for Optimized). Rustroller’s Optimized build uses one 2,000-iteration Zopfli pass.</text>

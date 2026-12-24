@@ -47,9 +47,9 @@ pub fn encode(masses: &[i32], precision: u8, offset: u32) -> String {
 fn fork_vectors() {
     // Captured with AnsEncoder.writeBit/finish from fork 85f46f2.
     let plain = [1, -1, -3, 3, 1, -1, 1, -1, -1, -1];
-    let sse = [65535, -65535, 1, -1, -131071, 131071, 13, -19, 321, -901];
+    let wide = [65535, -65535, 1, -1, -131071, 131071, 13, -19, 321, -901];
     assert_eq!(encode(&plain, 1, 0), "GGGG\x1csO");
-    assert_eq!(encode(&sse, 16, 917_503), "R@PvA_??AR_??DDB?");
+    assert_eq!(encode(&wide, 16, 917_503), "R@PvA_??AR_??DDB?");
     assert_eq!(encode(&[], 1, 0), "P@@@");
     assert_eq!(encode(&[], 13, 1855), "P@\x1c?");
     assert!((0..64).map(digit).all(|c| c.is_ascii() && !b"\\'\n\r\x7f".contains(&c)));

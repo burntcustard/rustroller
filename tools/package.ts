@@ -1,13 +1,13 @@
 // Build the native CLI and create a release archive entirely in a temporary
 // staging area. --binary can be repeated to assemble a multi-target archive.
 import { execFileSync, execSync } from 'node:child_process'
-import { mkdirSync, copyFileSync, chmodSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, copyFileSync, chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import project from '../package.json' with { type: 'json' }
 import template from '../npm/package.json' with { type: 'json' }
-import { buildCLI, metadata, root } from './cargo.ts'
+import { buildCLI, metadata, notices, root } from './cargo.ts'
 
 const src = join(root, 'npm')
 const { values } = parseArgs({ options: {
@@ -121,15 +121,6 @@ for (const os of manifest.os) {
 const label = targets.length === 1 ? targets[0] : 'multi'
 const filename = manifest.name + '-' + manifest.version + '-' + label + '.tgz'
 
-const notices: string[] = []
-for (const pkg of dependencies) {
-  const dir = dirname(pkg.manifest_path)
-  const names = readdirSync(dir).filter(f => /^(LICENSE|UNLICENSE|COPYING|NOTICE|CONTRIBUTORS)/i.test(f)).sort()
-  if (!names.length) throw new Error('Check notices for ' + pkg.name)
-  notices.push(pkg.name + ' ' + pkg.version + ' (' + pkg.license + ')')
-  for (const f of names) notices.push(f, readFileSync(join(dir, f), 'utf8'))
-}
-
 const stage = mkdtempSync(join(tmpdir(), 'rustroller-pack-'))
 try {
   // Emit CommonJS and declarations directly into the tarball staging area.
@@ -162,7 +153,7 @@ try {
     manifest.files.push(file)
   }
 
-  writeFileSync(join(stage, 'THIRD_PARTY_NOTICES.txt'), notices.join('\n\n'))
+  writeFileSync(join(stage, 'THIRD_PARTY_NOTICES.txt'), notices(dependencies))
   writeFileSync(join(stage, 'package.json'), JSON.stringify(manifest, null, 2) + '\n')
 
   for (const [target, file] of binaries) {

@@ -24,7 +24,7 @@ export const executable = join(__dirname, 'native', target, process.platform ===
 export interface PackOptions {
   /** Worker thread limit per call. The default of 0 selects up to 16 automatically. */
   threads?: number
-  /** Positive whole-number context budget in decimal MB. Defaults to the saved limit or 1024. */
+  /** Positive whole-number context budget in decimal MB for this build. Defaults to 1024. */
   memory?: number
   signal?: AbortSignal
 }
@@ -50,9 +50,6 @@ export interface PackResult {
     threads: number
     probes: number
     finalists: number
-    sse: boolean
-    sseLogitDivisor: number
-    ssePrefixStride: number
     ansOffset: number
     /** True when the 100-iteration result produced the winning ZIP. */
     keptFirst: boolean
@@ -106,7 +103,7 @@ export async function pack(html: string | Uint8Array, options: PackOptions = {})
   const cwd = process.cwd()
   const temp = await mkdtemp(resolve(tmpdir(), 'rustroller-'))
   try {
-    const archive = join(temp, 'game.zip')
+    const archive = join(temp, 'packed.zip')
     const result = await run(['-', '-o', archive, ...args], html, cwd, signal)
     const zip = await readFile(archive)
     if (result.stats.zipBytes !== zip.length) throw new Error('Rustroller ZIP length mismatch')

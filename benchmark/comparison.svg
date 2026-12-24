@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1216" height="378" viewBox="0 0 1216 378" role="img" aria-labelledby="title desc">
-  <title id="title">ZIP size and build time with default parameters</title>
+  <title id="title">ZIP size and build time with default build options</title>
   <desc id="desc">Compare Roadroller + advzip, Roadroller fork + advzip and Rustroller down each game’s column. Both Roadroller builds use 10 advzip iterations. The solid upper bar shows ZIP size in bytes and the lighter lower bar shows build time in seconds.</desc>
   <style>
     text { font: 18px Arial, Helvetica, sans-serif; fill: #1e2c40; font-variant-numeric: tabular-nums }
@@ -27,8 +27,8 @@
     <path class="stock time" d="M0 156h71.57"/><text x="79.57" y="162">3.01 s</text>
     <path class="fork" d="M0 219h194.78"/><text x="202.78" y="225">13,653 B</text>
     <path class="fork time" d="M0 245h141.72"/><text x="149.72" y="251">5.96 s</text>
-    <path class="rust" d="M0 308h184.78"/><text x="192.78" y="314">12,952 B</text>
-    <path class="rust time" d="M0 334h34.48"/><text x="42.48" y="340">1.45 s</text>
+    <path class="rust" d="M0 308h184.45"/><text x="192.45" y="314">12,929 B</text>
+    <path class="rust time" d="M0 334h33.05"/><text x="41.05" y="340">1.39 s</text>
   </g>
   <g transform="translate(592 12)">
     <text class="game" x="141" y="90">Tiny Yurts</text>
@@ -36,8 +36,8 @@
     <path class="stock time" d="M0 156h92.26"/><text x="100.26" y="162">3.88 s</text>
     <path class="fork" d="M0 219h183.20"/><text x="191.20" y="225">12,841 B</text>
     <path class="fork time" d="M0 245h197.12"/><text x="205.12" y="251">8.29 s</text>
-    <path class="rust" d="M0 308h170.33"/><text x="178.33" y="314">11,939 B</text>
-    <path class="rust time" d="M0 334h41.14"/><text x="49.14" y="340">1.73 s</text>
+    <path class="rust" d="M0 308h170.06"/><text x="178.06" y="314">11,920 B</text>
+    <path class="rust time" d="M0 334h38.76"/><text x="46.76" y="340">1.63 s</text>
   </g>
   <g transform="translate(908 12)">
     <text class="game" x="141" y="90">20461 Dioretsa</text>
@@ -45,7 +45,7 @@
     <path class="stock time" d="M0 156h60.16"/><text x="68.16" y="162">2.53 s</text>
     <path class="fork" d="M0 219h150.44"/><text x="158.44" y="225">10,545 B</text>
     <path class="fork time" d="M0 245h119.36"/><text x="127.36" y="251">5.02 s</text>
-    <path class="rust" d="M0 308h142.37"/><text x="150.37" y="314">9,979 B</text>
-    <path class="rust time" d="M0 334h31.15"/><text x="39.15" y="340">1.31 s</text>
+    <path class="rust" d="M0 308h142.05"/><text x="150.05" y="314">9,957 B</text>
+    <path class="rust time" d="M0 334h27.11"/><text x="35.11" y="340">1.14 s</text>
   </g>
 </svg>

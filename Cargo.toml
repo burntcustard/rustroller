@@ -1,6 +1,6 @@
 [package]
 name = "rustroller"
-version = "0.6.0"
+version = "0.7.0"
 edition = "2024"
 authors = [
     "John Evans <burntcustard@gmail.com>",
@@ -12,12 +12,15 @@ repository = "https://github.com/burntcustard/rustroller"
 license = "MIT"
 
 [workspace]
-members = ["vendor/zopfli"]
+members = ["vendor/zopfli", "wasm"]
 default-members = [".", "vendor/zopfli"]
 
 [profile.release]
 lto = "thin"
 codegen-units = 1
+
+[profile.release.package.rustroller-web]
+strip = "symbols"
 
 [dependencies]
 zopfli = { path = "vendor/zopfli" }

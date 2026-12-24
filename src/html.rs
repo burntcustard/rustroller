@@ -113,6 +113,15 @@ impl<'a> Page<'a> {
 
     /// Select one inline or local script. Resolve local files relative to `dir`.
     pub fn parse(html: &'a str, dir: &Path) -> Result<Self, String> {
+        Self::parse_with_dir(html, Some(dir))
+    }
+
+    /// Parse pasted HTML without resolving URLs or reading files.
+    pub fn parse_inline(html: &'a str) -> Result<Self, String> {
+        Self::parse_with_dir(html, None)
+    }
+
+    fn parse_with_dir(html: &'a str, dir: Option<&Path>) -> Result<Self, String> {
         let mut emitter = DefaultEmitter::<usize>::new_with_span();
         emitter.naively_switch_states(true);
         let mut templates = 0usize;
@@ -146,7 +155,8 @@ impl<'a> Page<'a> {
                         continue;
                     }
                     if found.is_some() {
-                        return Err("multiple scripts: bundle the JavaScript into one inline or local script".into());
+                        let kind = if dir.is_some() { "inline or local" } else { "inline" };
+                        return Err(format!("multiple scripts: bundle the JavaScript into one {kind} script"));
                     }
                     found = Some((start, tag.span.start, base));
                 }
@@ -158,7 +168,11 @@ impl<'a> Page<'a> {
             return Err("missing </script> for JavaScript".into());
         }
 
-        let (tag, end, base) = found.ok_or("expected one inline script or a local <script src=...></script>")?;
+        let (tag, end, base) = found.ok_or(if dir.is_some() {
+            "expected one inline script or a local <script src=...></script>"
+        } else {
+            "expected one inline <script> containing JavaScript"
+        })?;
         let prefix = &html[..tag.span.end];
         let suffix = &html[end..];
         let attr = |key: &[u8]| tag.attributes.get(key);
@@ -172,6 +186,7 @@ impl<'a> Page<'a> {
             return Ok(Self { prefix: prefix.into(), suffix, source, path: None, execution });
         };
 
+        let dir = dir.ok_or("paste the JavaScript inside <script> instead of using a src attribute")?;
         if base {
             return Err("remove <base href> and use a script path relative to the HTML file".into());
         }
