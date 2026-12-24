@@ -83,7 +83,6 @@ fn cli_discovery_is_deterministic_and_replayable() {
     assert!(stats["contextBytes"].as_u64().unwrap() <= 1_000_000);
     let winner = fs::read(&config).unwrap();
     let parameters = json("game/rustroller.json");
-    assert!(parameters.get("allowFreeVars").is_none());
     assert!(parameters.get("maxMemoryMB").is_none());
     assert!(parameters.get("contextBits").is_none());
 
@@ -101,7 +100,7 @@ fn cli_discovery_is_deterministic_and_replayable() {
     assert_eq!(stats["candidates"], 1);
 
     // Reuse the same parameters at the default budget without a new search.
-    let (default_html, stats) = run(&[]);
+    let (_, stats) = run(&[]);
     assert_eq!(stats["memoryMB"], 1024);
     assert!((1_000_001..=1_024_000_000).contains(&stats["contextBytes"].as_u64().unwrap()));
     assert_eq!(stats["probes"], 0);
@@ -150,17 +149,19 @@ fn cli_discovery_is_deterministic_and_replayable() {
         assert_eq!(fs::read(&config).unwrap(), winner);
     }
 
-    let mut legacy = parameters;
-    legacy["allowFreeVars"] = true.into();
-    legacy["maxMemoryMB"] = 1.into();
-    legacy["contextBits"] = 10.into();
-    fs::write(&config, legacy.to_string()).unwrap();
-    assert_eq!(run(&[]).0, default_html);
-    assert_eq!(run(&["--memory=1"]).0, original);
-    assert_eq!(json("game/rustroller.json"), legacy);
     assert_eq!(read("rustroller.json"), b"unrelated settings");
 
-    for invalid in ["{", "[]", r#"{"unknown": true}"#, r#"{"precision": 22}"#, r#"{"ansOffset": 4194304}"#] {
+    for invalid in [
+        "{",
+        "[]",
+        r#"{"unknown": true}"#,
+        r#"{"maxMemoryMB": 1}"#,
+        r#"{"contextBits": 10}"#,
+        r#"{"allowFreeVars": true}"#,
+        r#"{"compactDecoder": true}"#,
+        r#"{"precision": 22}"#,
+        r#"{"ansOffset": 4194304}"#,
+    ] {
         fs::write(&config, invalid).unwrap();
         let out = cli(&[]);
         assert!(!out.status.success());

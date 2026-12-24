@@ -10,8 +10,7 @@ pub const DEFAULT_MEMORY_MB: u32 = 1024;
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct Settings {
     pub sparse_selectors: Vec<u32>,
-    // Accept a custom width, but don't pin future builds to a derived width.
-    #[serde(skip_serializing)]
+    #[serde(skip)]
     pub context_bits: u8,
     #[serde(skip)]
     pub max_memory_mb: u32,
@@ -91,20 +90,8 @@ impl Settings {
         if text.trim().is_empty() {
             return Ok(None);
         }
-        let mut value: serde_json::Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
-        let obj = value.as_object_mut().ok_or("expected a JSON object containing compression parameters")?;
-
-        // Older builds saved the memory budget and the width computed from it.
-        if obj.remove("maxMemoryMB").is_some() {
-            obj.remove("contextBits");
-        }
-
-        // Older parameter files also selected the decoder scope and layout.
-        for name in ["allowFreeVars", "compactDecoder"] {
-            if obj.get(name).is_some_and(serde_json::Value::is_boolean) {
-                obj.remove(name);
-            }
-        }
+        let value: serde_json::Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+        let obj = value.as_object().ok_or("expected a JSON object containing compression parameters")?;
         if obj.is_empty() {
             return Ok(None);
         }

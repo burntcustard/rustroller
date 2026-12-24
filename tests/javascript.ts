@@ -28,20 +28,20 @@ const cases = {
 
 const cwd = mkdtempSync(join(tmpdir(), 'rustroller-js-'))
 try {
-  writeFileSync(join(cwd, 'rustroller.json'), '{"contextBits":10,"numAbbreviations":110,"sse":true,"compactDecoder":true}')
+  writeFileSync(join(cwd, 'rustroller.json'), '{"numAbbreviations":110,"sse":true}')
   const html = '<body>' + gameScript
   writeFileSync(join(cwd, 'index.html'), html)
 
   const pack = (input: string) => {
     writeFileSync(join(cwd, 'input.js'), input)
-    return readScript(html, execFileSync(exe, ['index.html'], { cwd, stdio: 'pipe' }))
+    return readScript(html, execFileSync(exe, ['index.html', '--memory=1'], { cwd, stdio: 'pipe' }))
   }
 
   for (const [name, input] of Object.entries(cases)) validate(name, input, pack(input))
 
   // Exercise long lags, a named canvas, a lexical binding and a dynamic global lookup.
   writeFileSync(join(cwd, 'rustroller.json'), JSON.stringify({
-    contextBits: 10, sparseSelectors: [0, 1, 513], sse: true, extendedContexts: true
+    sparseSelectors: [0, 1, 513], sse: true, extendedContexts: true
   }))
   const page = { c: { width: 7 }, key: 'j', j: 13 }
   const code = pack('globalThis.answer=c.width*g;globalThis.other=globalThis[key]')

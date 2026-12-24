@@ -58,7 +58,7 @@ Use `-` to read HTML from stdin or `--` before a filename starting with a dash. 
 
 The CLI sends the finished HTML to stdout unless saved separately, and a JSON build summary to stderr.
 
-Set `--memory` on each build that needs a different limit. Rustroller recalculates the decoder’s context width for the current budget, even when reusing parameters. Older files still work. Rustroller ignores their saved `maxMemoryMB` and associated `contextBits`.
+Set `--memory` on each build that needs a different limit. Rustroller recalculates the decoder’s context width for the current budget, even when reusing parameters.
 
 ## JavaScript API
 
