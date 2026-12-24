@@ -99,7 +99,7 @@ For CommonJS, use `const { pack } = require('rustroller')`. The package also exp
 
 ![ZIP size & build time for Unicorn Mining Co. Rustroller produced a 12,710-byte ZIP in 1.32 s on the first build and 0.15 s with saved parameters.](benchmark/unicorn-mining-co.svg)
 
-Roadroller and Roadroller+ used 10 advzip iterations (8,000 for Optimized). Rustroller’s Optimized build used one 2,000-iteration Zopfli pass. We stopped the open-ended `-OO` searches in Roadroller and Roadroller+ after five minutes. The Optimized points show rebuilds with [saved parameters](benchmark/README.md#roadroller-comparisons).
+Roadroller and Roadroller+ used [10 advzip iterations](benchmark/README.md#roadroller-comparisons) (8,000 for Optimized). Rustroller’s Optimized build used one 2,000-iteration Zopfli pass. We stopped the open-ended `-OO` searches in Roadroller and Roadroller+ after five minutes.
 
 ### Default builds
 
