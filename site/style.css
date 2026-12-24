@@ -37,7 +37,7 @@ button, a[href] { cursor: pointer }
 button:disabled, [aria-disabled=true] { color: #999; cursor: default }
 svg { width: 1.2em; height: 1.2em; fill: none; stroke: currentColor; stroke-width: 2 }
 
-nav, .toolbar, .actions, .memory, .links, footer, footer span {
+nav, .toolbar, .actions, .memory, .links {
   display: flex;
   align-items: center;
   gap: .5rem;
@@ -61,8 +61,9 @@ nav a {
 }
 
 nav a:hover { border-image: none; color: white }
+main { padding-bottom: 2rem }
 header { margin: clamp(2rem, 5vh, 4rem) 0 }
-h1 { margin: 0; font-size: clamp(2.15rem, 6vw, 4.5rem); line-height: 1.15; color: var(--yellow) }
+h1 { display: inline; margin: 0; font-size: clamp(2.15rem, 6vw, 4.5rem); line-height: 1.15; color: var(--yellow) }
 p { margin: .75rem 0 0 }
 header p { font-size: clamp(1rem, 1.8vw, 1.25rem); text-wrap: balance }
 
@@ -76,7 +77,7 @@ h2 { margin: 0 0 .75rem }
 .links { justify-content: space-between; flex-wrap: wrap }
 .toolbar { margin-bottom: .75rem; flex-wrap: wrap; gap: .25rem .9rem }
 .toolbar label, h2 { font: bold 1.5rem/1.25 'Fira Sans', sans-serif; letter-spacing: .03em }
-#input-size, footer { color: #bbb; font-size: .9rem }
+#input-size, #version { color: #bbb; font-size: .9rem }
 .link {
   background: none;
   padding: .2em 0;
@@ -86,8 +87,8 @@ h2 { margin: 0 0 .75rem }
 }
 
 .toolbar button { margin-left: auto }
-.link:enabled, footer a { text-decoration: underline; text-underline-offset: .2em }
-.link:enabled:hover, footer a:hover { color: white }
+.link:enabled, #version:hover { text-decoration: underline; text-underline-offset: .2em }
+.link:enabled:hover, #version:hover { color: white }
 textarea, input {
   display: block;
   background: #181818;
@@ -114,8 +115,6 @@ textarea:focus, input:focus { outline: 2px solid var(--yellow); outline-offset: 
 #error { color: #ffad96; overflow-wrap: anywhere }
 #error:empty { margin: 0 }
 
-footer { justify-content: space-between; flex-wrap: wrap; margin: 3rem 0 2rem; padding-top: 1rem; border-top: 1px solid #555 }
-
 @media (max-width: 850px) {
   .fields { grid-template-columns: minmax(0, 1fr); gap: 1.5rem }
   #input { height: 12rem }
@@ -129,9 +128,8 @@ footer { justify-content: space-between; flex-wrap: wrap; margin: 3rem 0 2rem; p
   header { margin: 1.5rem 0 }
   .toolbar label, h2 { font-size: 1.25rem }
   .toolbar, .actions { gap: .5rem }
-  #input-size, .link, footer { font-size: .8125rem }
+  #input-size, .link, #version { font-size: .8125rem }
   #pack, #download { padding: .6em .5em; gap: .4em; font-size: .9375rem }
   #status:not(:empty) { order: 1; width: 100% }
   #status:empty { display: none }
-  footer { margin-top: 2rem }
 }

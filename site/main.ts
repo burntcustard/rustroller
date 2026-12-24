@@ -141,7 +141,7 @@ pack.onclick = () => worker ? stop() : start()
 reset()
 
 function startLocal(source: string, version: string) {
-  document.querySelector('footer a')!.textContent = 'Rustroller' + version
+  document.querySelector('#version')!.textContent = version
   workerURL = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }))
   pack.disabled = false
 }

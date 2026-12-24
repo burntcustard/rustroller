@@ -10,7 +10,7 @@ execFileSync('cargo', ['build', '--release', '--locked', '-p', 'rustroller-web',
 
 const { crate, dependencies } = metadata()
 const out = join(root, 'target/site')
-const version = ' v' + crate.version
+const version = 'v' + crate.version
 const html = readFileSync(join(root, 'site/index.html'), 'utf8').replace('<!--version-->', version)
 writeFileSync(join(out, 'index.html'), html.replaceAll('../target/site/', ''))
 copyFileSync(join(root, 'site/style.css'), join(out, 'style.css'))

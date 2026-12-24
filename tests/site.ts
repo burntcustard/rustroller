@@ -22,8 +22,8 @@ try {
   const settings = page.locator('#settings')
   const pack = page.locator('#pack')
   const download = page.locator('#download')
-  const version = 'Rustroller v' + metadata().crate.version
-  assert.equal(await page.locator('footer a').innerText(), version)
+  const version = 'v' + metadata().crate.version
+  assert.equal(await page.locator('h1 + #version').innerText(), version)
   assert.ok(await memory.isVisible())
   assert.ok(await settings.isVisible())
 
@@ -82,7 +82,7 @@ try {
   await dropHtml(html)
   await memory.fill('16')
   assert.deepEqual(await packAndDownload(), zip)
-  assert.equal(await page.locator('footer a').innerText(), version)
+  assert.equal(await page.locator('h1 + #version').innerText(), version)
 } finally {
   await browser.close()
 }
