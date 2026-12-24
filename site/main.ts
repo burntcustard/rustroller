@@ -32,7 +32,7 @@ function stop() {
   worker?.terminate()
   worker = undefined
   clearInterval(timer)
-  pack.querySelector('span')!.textContent = 'Pack & ZIP'
+  pack.textContent = 'Pack HTML'
   pack.classList.add('primary')
   input.readOnly = settings.readOnly = memory.readOnly = false
   clear.disabled = false
@@ -54,7 +54,7 @@ function start() {
   timer = window.setInterval(() => { clock.textContent = ' ' + elapsed() }, 500)
   input.readOnly = settings.readOnly = memory.readOnly = true
   clear.disabled = reuse.disabled = true
-  pack.querySelector('span')!.textContent = 'Cancel'
+  pack.textContent = 'Cancel'
   pack.classList.remove('primary')
   worker.onerror = () => {
     stop()
