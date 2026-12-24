@@ -32,17 +32,17 @@
           placeholder="Paste HTML or drop an HTML file with one inline &lt;script&gt; here…"></textarea>
       </section>
       <section class="options">
-        <h2>Options</h2>
+        <h2>Build options</h2>
         <div class="memory">
           <label for="memory">Decoder memory (MB)</label>
           <input id="memory" type="number" min="1" max="4294967295" placeholder="1024">
         </div>
-        <label for="settings">rustroller.json</label>
+        <label for="settings">Compression parameters</label>
         <textarea id="settings" rows="4" spellcheck="false" autocapitalize="off"
-          placeholder="Leave blank to search for the best settings."></textarea>
+          placeholder="Paste rustroller.json or leave blank to search."></textarea>
         <div class="links">
-          <button id="reuse" class="link" disabled>Use last settings</button>
-          <button id="clear" class="link">Clear settings</button>
+          <button id="reuse" class="link" disabled>Use last parameters</button>
+          <button id="clear" class="link">Clear parameters</button>
         </div>
       </section>
     </div>
@@ -74,7 +74,8 @@ await writeFile('game.zip', zip)
 console.log(stats.zipBytes, 'bytes')</code></pre>
       <p><code>pack(page, options)</code> accepts HTML as a string or UTF-8 bytes. It returns <code>html</code>, <code>zip</code> and <code>stats</code> in memory, so you choose what to save.</p>
 
-      <h3>Optional parameters</h3>
+      <h3>Build options</h3>
+      <p>Pass these options as the second argument to <code>pack()</code>, or omit it to use the defaults.</p>
       <dl>
         <dt>memory <small>(CLI --memory)</small></dt>
         <dd>Limits the decoder’s two context arrays in whole MB. Defaults to the saved limit or 1024 MB.</dd>
@@ -83,7 +84,9 @@ console.log(stats.zipBytes, 'bytes')</code></pre>
         <dt>signal</dt>
         <dd>Pass an <code>AbortSignal</code> to cancel a build from JavaScript.</dd>
       </dl>
-      <p>Rustroller saves settings in <code>rustroller.json</code> for faster rebuilds. The CLI saves it beside the HTML file and the API uses the working directory. Delete it to search again.</p>
+      <h3>Compression parameters</h3>
+      <p>On the first build, Rustroller searches for parameters that make the ZIP smaller. The CLI saves them in <code>rustroller.json</code> beside the HTML file. The API uses the working directory. Later builds reuse the parameters to save time. Delete the file to search again.</p>
+      <p>In the browser, select <strong>Use last parameters</strong> for a faster rebuild or <strong>Clear parameters</strong> for a fresh search.</p>
       <p>For more info, see the <a href="https://github.com/burntcustard/rustroller#readme">README on GitHub</a>.</p>
     </section>
   </main>

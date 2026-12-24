@@ -19,13 +19,13 @@ try {
 
   const input = page.locator('#input')
   const memory = page.locator('#memory')
-  const settings = page.locator('#settings')
+  const parameters = page.getByLabel('Compression parameters')
   const pack = page.locator('#pack')
   const download = page.locator('#download')
   const version = 'v' + metadata().crate.version
   assert.equal(await page.locator('h1 + #version').innerText(), version)
   assert.ok(await memory.isVisible())
-  assert.ok(await settings.isVisible())
+  assert.ok(await parameters.isVisible())
 
   async function dropHtml(text: string) {
     const buffer = Buffer.from(text)
@@ -61,17 +61,17 @@ try {
   await button.click()
   assert.equal(await button.textContent(), '🚀')
 
-  await page.locator('#reuse').click()
-  assert.equal(JSON.parse(await settings.inputValue()).maxMemoryMB, 16)
+  await page.getByRole('button', { name: 'Use last parameters' }).click()
+  assert.equal(JSON.parse(await parameters.inputValue()).maxMemoryMB, 16)
   assert.deepEqual(await packAndDownload(), zip)
 
   await dropHtml('<!doctype html>\n' + html + '\n')
   assert.equal(await download.getAttribute('href'), null)
-  await settings.fill('null')
+  await parameters.fill('null')
   await pack.click()
   await page.locator('#error').filter({ hasText: 'rustroller.json' }).waitFor()
-  await page.locator('#clear').click()
-  assert.equal(await settings.inputValue(), '')
+  await page.getByRole('button', { name: 'Clear parameters' }).click()
+  assert.equal(await parameters.inputValue(), '')
   await pack.click()
   await pack.filter({ hasText: /cancel/i }).click()
   assert.equal(await input.isEditable(), true)

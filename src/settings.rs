@@ -90,7 +90,7 @@ impl Settings {
             return Ok(None);
         }
         let mut value: serde_json::Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
-        let obj = value.as_object_mut().ok_or("expected a JSON settings object")?;
+        let obj = value.as_object_mut().ok_or("expected a JSON object containing compression parameters")?;
 
         // Older parameter files also selected the decoder scope and layout.
         for name in ["allowFreeVars", "compactDecoder"] {
@@ -185,7 +185,7 @@ impl Settings {
             || (self.history != 0 || self.extended_contexts) && !self.sse
             || self.surprise && self.miss_cap == 0
         {
-            return Err("invalid mixer or context settings".into());
+            return Err("invalid mixer or context parameters".into());
         }
         Ok(())
     }
