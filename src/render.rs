@@ -23,17 +23,24 @@ fn ratio(n: u32, d: u32) -> String {
     if x < 1e-6 { format!("{x:e}") } else { x.to_string() }
 }
 
-// Single-digit lags can share a string with 0 as the separator.
+// Single-digit lags can share a string with 0 as the separator. With just
+// a few models, literal arrays save the cost of parsing that string.
 fn selectors(o: &Settings) -> String {
-    let short = o.sparse_selectors.iter().all(|&s| s < 512);
+    let short = o.columns() > 4 && o.sparse_selectors.iter().all(|&s| s < 512);
     let (start, separator, word, end) =
         if short { ("'", "0", "w", "'.split(0).map(δ=>[...δ])") } else { ("[[", "],[", "'w'", "]]") };
     let mut code = String::from(start);
 
     // Two class masks (3 and 15) followed by the byte and pair successors.
     // Space coerces to lag zero, "s" selects the pair and "w" reads ο.NaN.
-    if o.extended_contexts {
-        code.push_str(if short { "21043210 0s0" } else { "2,1],[4,3,2,1],[0],['s'],[" });
+    if o.class_models {
+        code.push_str(if short { "21043210" } else { "2,1],[4,3,2,1],[" });
+    }
+    if o.byte_successor {
+        code.push_str(if short { " 0" } else { "0],[" });
+    }
+    if o.pair_successor {
+        code.push_str(if short { "s0" } else { "'s'],[" });
     }
 
     let mut between = "";
@@ -48,7 +55,7 @@ fn selectors(o: &Settings) -> String {
         }
     }
 
-    if o.sse {
+    if o.word_model {
         code.push_str(between);
         code.push_str(word);
     }
@@ -150,44 +157,35 @@ fn update_count(o: &Settings) -> String {
 }
 
 // Preserve the order of the encoder's floating-point operations.
-fn decoder(o: &Settings, n: usize, len: usize, quotes: &[u8], offset: usize) -> String {
+fn decoder(o: &Settings, n: usize, len: usize, quotes: &[u8]) -> String {
     // Marker bits keep the prefix, history and pair rows disjoint.
-    let pair = if o.extended_contexts { format!("j*{n}+τ") } else { format!("(μ<<7|ο[λ-2])*{n}+τ") };
-    let calibrate = if o.sse {
-        let (divisor, stride) = (o.sse_logit_divisor, o.sse_prefix_stride);
-        format!("Σ-=ω[δ={offset}e5+{stride}*ν+(Σ/{divisor}+4&7)]+ω[l=δ+(μ<<10)],")
-    } else {
-        String::new()
-    };
-
     let shared = match o.history {
         0 => "ω[τ]".to_owned(),
         lag => format!("ω[(256|ο[λ-{lag}])*{n}+τ]"),
     };
-    let (transition, learn) = if o.extended_contexts {
-        (
-            format!("+(ω[(μ<<8|ν)*{n}+τ]+ω[(512|ο[λ-3])*{n}+τ])"),
-            format!(",ω[(μ<<8|ν)*{n}+τ]+=α*2,ω[(512|ο[λ-3])*{n}+τ]+=α/2"),
-        )
-    } else {
-        (String::new(), String::new())
+    let transition = format!("ω[(μ<<8|ν)*{n}+τ]");
+    let lag3 = format!("ω[(512|ο[λ-3])*{n}+τ]");
+    let (extra, learn) = match (o.transition_model, o.lag3_model) {
+        (true, true) => (format!("+({transition}+{lag3})"), format!(",{transition}+=α*2,{lag3}+=α/2")),
+        (true, false) => (format!("+{transition}"), format!(",{transition}+=α*2")),
+        (false, true) => (format!("+{lag3}"), format!(",{lag3}+=α/2")),
+        (false, false) => (String::new(), String::new()),
     };
 
     let init = format!("ο=[τ=ρ=λ={}0]", if quotes.is_empty() { "" } else { "χ=" });
     let emit = match quotes {
-        [] if o.sse => "ο[λ++]=ν-=128".to_owned(),
+        [] if o.word_model || o.byte_successor || o.pair_successor => "ο[λ++]=ν-=128".to_owned(),
         [] => "ο[λ++]=ν-128".to_owned(),
         _ => format!("ο[λ++]=ν-=128,χ=χ?ν-χ&&χ:{}", quote_start(quotes)),
     };
-    let word = if o.sse { ",ο.NaN=ν>64&ν<123&&(ο.NaN|0)*997+ν|0" } else { "" };
+    let word = if o.word_model { ",ο.NaN=ν>64&ν<123&&(ο.NaN|0)*997+ν|0" } else { "" };
 
     // Complementing the marked byte and pair gives disjoint negative
     // indices below -128. Missing lags can only access -31 through -1.
-    let marker =
-        if o.extended_contexts { "μ=128|ο[λ-1],j=μ<<7|ο[λ-2],ο[λ]=ο[~μ]," } else { "μ=128|ο[λ-1]," };
-    let remember = if o.extended_contexts { ",ο[~μ]=ο[~μ]<<12|ν,ο[~j]=ν" } else { "" };
+    let (load, remember) = if o.byte_successor { ("ο[λ]=ο[~μ],", ",ο[~μ]=ο[~μ]<<12|ν") } else { ("", "") };
+    let remember_pair = if o.pair_successor { ",ο[~j]=ν" } else { "" };
 
-    let bias = if o.sse { ".1+" } else { "" };
+    let bias = if o.mixer_bias { ".1+" } else { "" };
     let rate = o.recip_learning_rate;
     let factor = if rate == o.pair_recip_learning_rate {
         String::new()
@@ -207,25 +205,28 @@ fn decoder(o: &Settings, n: usize, len: usize, quotes: &[u8], offset: usize) -> 
         10 => ".1".to_owned(),
         other => format!("1/{other}"),
     };
-    let correct = if o.sse { "ω[δ]+=α=(β-Σ/θ)/32,ω[l]+=α*2," } else { "" };
-
     let selectors = selectors(o);
     let table = power(o.context_bits, precision);
-    let symbol = if o.extended_contexts { "((δ=ο[δ=='s'?~j:λ-δ])>63&&τ<2?δ&96:δ)" } else { "ο[λ-δ]" };
+    let symbol = if o.pair_successor { "ο[δ=='s'?~j:λ-δ]" } else { "ο[λ-δ]" };
+    let (params, symbol) = if o.class_models {
+        ("(δ,τ)", format!("((δ={symbol})>63&&τ<2?δ&96:δ)"))
+    } else {
+        ("δ", symbol.to_owned())
+    };
     let salt = if quotes.is_empty() { "" } else { "+(χ&&129)" };
     let lower_bound = power(22, precision);
 
     // Parse selectors (v) once and hash history (b) once per byte.
     // Only the prefix and the resulting model addresses change per bit.
     format!(
-        "for({init},v={selectors};λ<{len};{emit}{word}{remember})\
-        for({marker}ν=1,b=v.map((δ,τ)=>(α=0,δ.map(δ=>α=α*997+{symbol}|0),α*997{salt}));ν<128;ε=φ.map((δ,τ)=>(α=π[δ]+.5,α=Math.log(α/(θ/2-α)),\
-        Σ-=({shared}+{bias}ω[μ*{n}+τ]+ω[{pair}]+ω[ν*{n}+τ]{transition})*α,α/{rate})),\
-        {calibrate}Σ=~-θ/(1+Math.exp(Σ))|1,β=τ%θ<Σ,\
+        "for({init},v={selectors};λ<{len};{emit}{word}{remember}{remember_pair})\
+        for(μ=128|ο[λ-1],j=μ<<7|ο[λ-2],{load}ν=1,b=v.map({params}=>(α=0,δ.map(δ=>α=α*997+{symbol}|0),α*997{salt}));ν<128;ε=φ.map((δ,τ)=>(α=π[δ]+.5,α=Math.log(α/(θ/2-α)),\
+        Σ-=({shared}+{bias}ω[μ*{n}+τ]+ω[j*{n}+τ]+ω[ν*{n}+τ]{extra})*α,α/{rate})),\
+        Σ=~-θ/(1+Math.exp(Σ))|1,β=τ%θ<Σ,\
         τ=τ%θ+(β?Σ:θ-Σ)*(τ>>{width})-!β*Σ,\
         φ.map((δ,τ)=>(α=π[δ]+=(β*{scale}-π[δ]<<{shift})/(({update})+{base})>>{shift},\
-        α=(β-Σ/θ)*ε[τ],{shared}+=α,ω[μ*{n}+τ]+=α,ω[{pair}]+=α{factor},ω[ν*{n}+τ]+=α{learn})),\
-        {correct}ν+=ν+β)\
+        α=(β-Σ/θ)*ε[τ],{shared}+=α,ω[μ*{n}+τ]+=α,ω[j*{n}+τ]+=α{factor},ω[ν*{n}+τ]+=α{learn})),\
+        ν+=ν+β)\
         for(Σ=0,φ=b.map((δ,τ)=>({table}-1&δ+ν)*{n}+τ);τ<{lower_bound};τ=τ*64|ι.charCodeAt(ρ++)&63);"
     )
 }
@@ -238,9 +239,7 @@ pub fn render(p: &Prepared, o: &Settings, payload: &str, quotes: &[u8]) -> Resul
     }
 
     let n = o.columns();
-    // SSE uses a separate region after the mixer rows, in units of 100,000.
-    let offset = (n * if o.extended_contexts { 65536 } else { 32768 }).div_ceil(100000);
-    let mut body = decoder(o, n, p.code.len(), quotes, offset);
+    let mut body = decoder(o, n, p.code.len(), quotes);
     let mut output = dictionary(p, &mut body);
 
     // Restore the original UTF-16 units only after expanding the dictionary.
@@ -252,7 +251,8 @@ pub fn render(p: &Prepared, o: &Settings, payload: &str, quotes: &[u8]) -> Resul
     let bits = o.precision.next_power_of_two().max(8);
     let count_bits = if o.model_max_count < 128 { 8 } else { 16 };
     let width = o.precision + 1;
-    let weights = format!("Array({}e5).fill(0)", offset + if o.sse { 3 } else { 0 });
+    let rows = if o.transition_model { 65536 } else { 32768 };
+    let weights = format!("Array({}e5).fill(0)", (n * rows).div_ceil(100000));
     let predictions = format!("new Uint{bits}Array({mant}e{exp}).fill(1<<{})", o.precision - 1);
     let counts = format!("new Uint{count_bits}Array({mant}e{exp})");
 
@@ -260,27 +260,19 @@ pub fn render(p: &Prepared, o: &Settings, payload: &str, quotes: &[u8]) -> Resul
     // the page's scope, after all decoder temporaries have gone out of scope.
     let order = "ιθωπκΣαβδελμνορτφχ";
     let names = if quotes.is_empty() { "gnoCpfamMAdhtiNrs" } else { "gnoCpfamMAdhtiNrse" };
+    let mut script = format!("eval(((ι,θ=1<<{width},ω={weights},π={predictions},κ={counts}");
     let mut ids = [None; 128];
     for (c, id) in order.chars().zip(names.chars()) {
         ids[c as usize & 127] = Some(id);
+        // The first five have initializers above. δ is local to map callbacks.
+        if !"ιθωπκδ".contains(c) {
+            script.push(',');
+            script.push(id);
+        }
     }
+    write!(script, ",b,v,j)=>{{{body}return {output}}})('").unwrap();
 
-    let mut result = String::with_capacity(payload.len() + body.len() + 300);
-
-    let mut script = format!("eval(((ι,θ=1<<{width},ω={weights},π={predictions},κ={counts}");
-    for name in names[5..].chars() {
-        script.push(',');
-        script.push(name);
-    }
-    if o.sse {
-        script.push_str(",l");
-    }
-    script.push_str(",b,v");
-    if o.extended_contexts {
-        script.push_str(",j");
-    }
-    write!(script, ")=>{{{body}return {output}}})('").unwrap();
-
+    let mut result = String::with_capacity(payload.len() + script.len() + 3);
     for c in script.chars() {
         let id = if c.is_ascii() { Some(c) } else { ids[c as usize & 127] };
         result.push(id.ok_or_else(|| format!("unbound decoder variable {c}"))?);
@@ -295,10 +287,18 @@ mod tests {
 
     #[test]
     fn context_offsets_use_single_digit_form_only_when_possible() {
-        let mut o = Settings { sse: true, sparse_selectors: vec![0, 1, 5, 256], ..Settings::default() };
+        let mut o = Settings { word_model: true, sparse_selectors: vec![0, 1, 5, 256], ..Settings::default() };
         assert_eq!(selectors(&o), "'01031090w'.split(0).map(δ=>[...δ])");
+        o.class_models = true;
+        o.byte_successor = true;
+        assert_eq!(selectors(&o), "'21043210 001031090w'.split(0).map(δ=>[...δ])");
         o.sparse_selectors.push(513);
-        assert_eq!(selectors(&o), "[[],[1],[3,1],[9],[10,1],['w']]");
+        o.pair_successor = true;
+        assert_eq!(selectors(&o), "[[2,1],[4,3,2,1],[0],['s'],[],[1],[3,1],[9],[10,1],['w']]");
+        o.class_models = false;
+        o.byte_successor = false;
+        o.word_model = false;
+        assert_eq!(selectors(&o), "[['s'],[],[1],[3,1],[9],[10,1]]");
 
         assert_eq!(quote_start(&[96, 34]), "ν%62==34&&ν");
         assert_eq!(ratio(1, 1_000_000), "0.000001");
@@ -310,9 +310,9 @@ mod tests {
         let mut input = crate::prepare::prepare("var key=1;var key=2", true, 2).unwrap();
         let limit = TEXT_DECODER_THRESHOLD;
 
-        for (sse, len) in [(false, 7), (true, limit - 1), (true, limit)] {
+        for (word_model, len) in [(false, 7), (true, limit - 1), (true, limit)] {
             input.code = "x".repeat(len);
-            let opts = Settings { sse, context_bits: 10, ..Settings::default() };
+            let opts = Settings { word_model, context_bits: 10, ..Settings::default() };
             for quotes in [&[][..], &[34, 39, 96]] {
                 let script = render(&input, &opts, "ABC", quotes).unwrap();
                 assert!(script.is_ascii() && !script.contains('\0'));

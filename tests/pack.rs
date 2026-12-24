@@ -9,7 +9,7 @@ const INLINE: &str = "<body><script></script>";
 fn context_budgets() {
     let limits = [500, 512, 1000, 1024, 2000, 2048];
 
-    // Four extended contexts and one word model bring these to 16 and 20 columns.
+    // Two class models, two successor models and the word model add five columns.
     for (width, expected_mb) in [(11, [420, 420, 810, 810, 1620, 1620]), (15, [252, 510, 510, 1020, 1020, 2040])] {
         for (limit, mb) in limits.into_iter().zip(expected_mb) {
             let mut s = Settings::initial_search(limit);
@@ -77,7 +77,15 @@ fn cli_discovery_is_deterministic_and_replayable() {
     let zip = read("game.zip");
     assert_eq!(stats["zipBytes"], zip.len());
     assert_eq!(stats["threads"], 1);
-    assert_eq!(serial["rounds"].as_array().unwrap().len(), 6);
+    let rounds = serial["rounds"].as_array().unwrap();
+    let predictors = rounds.iter().find(|r| r["phase"] == "predictors").unwrap();
+    for field in
+        ["wordModel", "classModels", "byteSuccessor", "pairSuccessor", "mixerBias", "transitionModel", "lag3Model"]
+    {
+        for enabled in [true, false] {
+            assert!(predictors["models"].as_array().unwrap().iter().any(|m| m[field] == enabled), "{field}");
+        }
+    }
     assert_eq!(stats["candidates"], 132);
     assert!(stats["probes"].as_u64().unwrap() > 0);
     assert!(stats["contextBytes"].as_u64().unwrap() <= 1_000_000);
@@ -151,17 +159,7 @@ fn cli_discovery_is_deterministic_and_replayable() {
 
     assert_eq!(read("rustroller.json"), b"unrelated settings");
 
-    for invalid in [
-        "{",
-        "[]",
-        r#"{"unknown": true}"#,
-        r#"{"maxMemoryMB": 1}"#,
-        r#"{"contextBits": 10}"#,
-        r#"{"allowFreeVars": true}"#,
-        r#"{"compactDecoder": true}"#,
-        r#"{"precision": 22}"#,
-        r#"{"ansOffset": 4194304}"#,
-    ] {
+    for invalid in ["{", "[]", r#"{"unknown": true}"#, r#"{"precision": 22}"#, r#"{"ansOffset": 4194304}"#] {
         fs::write(&config, invalid).unwrap();
         let out = cli(&[]);
         assert!(!out.status.success());

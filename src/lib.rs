@@ -18,4 +18,4 @@ pub use html::Page;
 pub use optimize::{Phase, Round};
 pub use pack::{PackOptions, Packed, Scores, pack_html};
 pub use score::Pass;
-pub use settings::{DEFAULT_MEMORY_MB, DEFAULT_SSE_OFFSET, Settings};
+pub use settings::{DEFAULT_MEMORY_MB, Settings};

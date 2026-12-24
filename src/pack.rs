@@ -3,11 +3,11 @@ use crate::{
     archive::archive,
     html::{Execution, Page},
     model::Predictor,
-    optimize::{Round, discover},
+    optimize::{Finalist, Round, Search, discover},
     prepare::{Prepared, prepare},
     rans::encode,
     render::render,
-    score::{LEVELS, Pass, parallel, score},
+    score::{LEVELS, Pass, score},
 };
 use serde::Serialize;
 
@@ -107,7 +107,7 @@ impl Page<'_> {
         };
 
         let memory = opts.max_memory_mb.unwrap_or(DEFAULT_MEMORY_MB);
-        let (base, input, rounds) = if let Some(mut base) = opts.settings.clone() {
+        let Search { finalists, rounds } = if let Some(mut base) = opts.settings.clone() {
             // In-memory Rust callers can also pass a previously resolved model.
             if memory != base.max_memory_mb {
                 base.max_memory_mb = memory;
@@ -120,30 +120,25 @@ impl Page<'_> {
             } else {
                 prepare(source, base.dynamic_models != 0, base.num_abbreviations)?
             };
-            (base, input, vec![])
+            let f = Predictor::default().features(&base, input.code.as_bytes())?;
+            let masses = f.mix(&base);
+            let saved = Finalist { model: base, masses, quotes: f.quotes, input };
+            Search { finalists: vec![saved], rounds: vec![] }
         } else {
             let initial = Settings::initial_search(memory);
             discover(source, self, initial, thread_limit)?
         };
 
-        // Offsets share a prediction stream. Render pages on demand so the HTML
-        // surrounding the script isn't copied into 132 simultaneous buffers.
-        let (pairs, states): (&[_], Vec<_>) = if opts.settings.is_some() {
-            (&[(base.sse_logit_divisor, base.sse_prefix_stride)], vec![base.ans_offset])
-        } else {
-            (&[(3, 6), (3, 8), (4, 6), (4, 8)], offsets(base.ans_offset).collect())
+        // Each model's terminal states share its prediction stream.
+        let initial = finalists[0].model.ans_offset;
+        let states: Vec<_> = if rounds.is_empty() { vec![initial] } else { offsets(initial).collect() };
+        let candidate =
+            |i: usize| Settings { ans_offset: states[i % states.len()], ..finalists[i / states.len()].model.clone() };
+        let render = |i: usize| {
+            let model = &finalists[i / states.len()];
+            self.render(&model.input, &candidate(i), &model.masses, &model.quotes)
         };
-        let candidate = |i: usize| {
-            let (sse_logit_divisor, sse_prefix_stride) = pairs[i / states.len()];
-            Settings { sse_logit_divisor, sse_prefix_stride, ans_offset: states[i % states.len()], ..base.clone() }
-        };
-        let (masses, quotes) = {
-            let features = Predictor::default().features(&base, input.code.as_bytes())?;
-            let masses = parallel(pairs.len(), thread_limit, |i| Ok(features.mix(&candidate(i * states.len()))))?;
-            (masses, features.quotes)
-        };
-        let render = |i: usize| self.render(&input, &candidate(i), &masses[i / states.len()], &quotes);
-        let total = pairs.len() * states.len();
+        let total = finalists.len() * states.len();
         let mut ids: Vec<_> = (0..total).collect();
         let score = |ids: &[usize], levels: &[u64]| score(total, ids, thread_limit, levels, render);
 

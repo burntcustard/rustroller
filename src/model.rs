@@ -209,10 +209,12 @@ impl Settings {
         let shift = 29 - self.precision;
         let mask = (1usize << self.context_bits) - 1;
 
-        let mut predict = |col: usize, hashes: &mut dyn Iterator<Item = u32>| {
+        let mut col = 0;
+        let mut predict = |hashes: &mut dyn Iterator<Item = u32>| {
             let mut next = 0;
             let owner = first + col as u16 + 1;
             let mut index = col;
+            col += 1;
 
             for (&byte, h) in contexts.data.iter().zip(hashes) {
                 let mut prefix = 1;
@@ -254,19 +256,24 @@ impl Settings {
             }
         };
 
-        // The decoder uses the same four leading columns. Coarsen the last
-        // two and four bytes, keeping punctuation below ASCII 64 intact.
-        if self.extended_contexts {
-            predict(0, &mut contexts.history(Some(3), true));
-            predict(1, &mut contexts.history(Some(15), true));
-            predict(2, &mut contexts.successors(false));
-            predict(3, &mut contexts.successors(true));
+        // Keep the same column order as the decoder's selector list.
+        if self.class_models {
+            predict(&mut contexts.history(Some(3), true));
+            predict(&mut contexts.history(Some(15), true));
         }
-
-        let start = self.history_start();
-        for col in start..columns {
-            predict(col, &mut contexts.hashes(self.sparse_selectors.get(col - start).copied()));
+        if self.byte_successor {
+            predict(&mut contexts.successors(false));
         }
+        if self.pair_successor {
+            predict(&mut contexts.successors(true));
+        }
+        for &mask in &self.sparse_selectors {
+            predict(&mut contexts.hashes(Some(mask)));
+        }
+        if self.word_model {
+            predict(&mut contexts.hashes(None));
+        }
+        debug_assert_eq!(col, columns);
     }
 }
 
@@ -286,16 +293,15 @@ impl Features<'_> {
         let mut chars = vec![0.; 128 * m];
         let mut pairs = vec![0.; 128 * 128 * m];
         let mut lag3 = vec![0.; 128 * m];
-        let mut transitions = vec![0.; if s.extended_contexts { 128 * 128 * m } else { m }];
+        let mut transitions = vec![0.; if s.transition_model { 128 * 128 * m } else { m }];
         let mut prefixes = vec![0.; 128 * m];
         let mut contextual = vec![0.; if s.history > 0 { 128 * m } else { m }];
-        let mut correction = if s.sse { vec![0.; 129 * 1024] } else { Vec::new() };
         let mut output = Vec::with_capacity(self.input.len() * 7);
 
         let theta = 2i32 << s.precision;
         let lr = s.recip_learning_rate as f64;
         let ratio = lr / s.pair_recip_learning_rate as f64;
-        let bias = if s.sse { 0.1 } else { 0. };
+        let bias = if s.mixer_bias { 0.1 } else { 0. };
         let (mut prev, mut older) = (0, 0);
         let mut rows = values.chunks_exact(m);
 
@@ -315,7 +321,7 @@ impl Features<'_> {
             for k in (0..7).rev() {
                 let bit = (byte >> k) & 1;
                 let prefix_row = &mut prefixes[prefix * m..][..m];
-                let start = if s.extended_contexts { (prev * 128 + prefix) * m } else { 0 };
+                let start = if s.transition_model { (prev * 128 + prefix) * m } else { 0 };
                 let transition = &mut transitions[start..start + m];
 
                 let row = rows.next().unwrap();
@@ -327,13 +333,6 @@ impl Features<'_> {
                     logit -= (weight + (transition[i] + lag3_row[i])) * x;
                 }
 
-                let (mut a, mut b) = (0, 0);
-                if s.sse {
-                    let bin = ((logit / s.sse_logit_divisor as f64 + 4.) as i32 & 7) as usize;
-                    a = prefix * s.sse_prefix_stride as usize + bin;
-                    b = a + (prev + 1) * 1024;
-                    logit -= correction[a] + correction[b];
-                }
                 let prob = (((theta - 1) as f64 / (1. + logit.exp())) as i32) | 1;
                 output.push(if bit == 1 { prob } else { prob - theta });
 
@@ -345,14 +344,12 @@ impl Features<'_> {
                     char_row[i] += delta;
                     pair_row[i] += delta * ratio;
                     prefix_row[i] += delta;
-                    if s.extended_contexts {
+                    if s.transition_model {
                         transition[i] += delta * 2.;
+                    }
+                    if s.lag3_model {
                         lag3_row[i] += delta / 2.;
                     }
-                }
-                if s.sse {
-                    correction[a] += error / 32.;
-                    correction[b] += error / 16.;
                 }
                 prefix = prefix * 2 + bit as usize;
             }
@@ -369,7 +366,7 @@ fn paged_predictions_match_dense_across_tag_wrap() {
     let mut predictor = Predictor::default();
 
     for (precision, runs) in [(8, 23), (17, 1)] {
-        let s = Settings { context_bits: 16, precision, ..Settings::default() };
+        let s = Settings { context_bits: 16, precision, ..Settings::initial_search(1) };
         let mut expected = vec![0; input.len() * 7 * s.columns()];
         s.predict(&contexts, &mut vec![Cell::default(); 1 << 16], &mut [], 0, |i, p| expected[i] = p);
 
@@ -379,35 +376,5 @@ fn paged_predictions_match_dense_across_tag_wrap() {
                 Predictions::Wide(v) => assert_eq!(v, expected),
             }
         }
-    }
-}
-
-// Reference streams from the JavaScript fork, with a table small enough to force collisions.
-#[test]
-fn sse_streams() {
-    let mut s = Settings {
-        sparse_selectors: vec![0, 1, 3],
-        context_bits: 6,
-        precision: 8,
-        model_max_count: 4,
-        model_recip_base_count: 38,
-        sse: true,
-        recip_learning_rate: 1113,
-        pair_recip_learning_rate: 557,
-        ..Settings::default()
-    };
-
-    let bytes = b"let a=\"ab\";a+=a;".repeat(10);
-    let f = Predictor::default().features(&s, &bytes).unwrap();
-    assert_eq!(f.quotes, [34]);
-
-    for (divisor, stride, gold) in [
-        (3, 6, "Ap]ZFxcMceAEIgjyyaiQH]APavXzrTy?oREOqGiGNO^dNmKPoNBwRYIYDFgLkqflXHRgCeESiZmcY["),
-        (4, 8, "ARtJjQDiixi^~TaYnfHl}STQhwkpnNdfzbufN]\x1cz_MEf{^jRJTFkFmrJJ[LbBmgMAS]X}@V_BSEZsP"),
-    ] {
-        s.sse_logit_divisor = divisor;
-        s.sse_prefix_stride = stride;
-        let encoded = crate::rans::encode(&f.mix(&s), s.precision, crate::DEFAULT_SSE_OFFSET);
-        assert_eq!(encoded, gold);
     }
 }

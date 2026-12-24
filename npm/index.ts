@@ -50,9 +50,6 @@ export interface PackResult {
     threads: number
     probes: number
     finalists: number
-    sse: boolean
-    sseLogitDivisor: number
-    ssePrefixStride: number
     ansOffset: number
     /** True when the 100-iteration result produced the winning ZIP. */
     keptFirst: boolean

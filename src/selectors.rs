@@ -75,7 +75,6 @@ impl<'a> Store<'a> {
         let mut prev = 0;
         let mut curvature = Vec::with_capacity(self.data.len() * 7);
         let mut result = Vec::with_capacity(self.data.len() * 7);
-        let mut sse = vec![0f32; 129 * 1024];
 
         for (i, &b) in self.data.iter().enumerate() {
             let by = 1 + prev;
@@ -92,10 +91,6 @@ impl<'a> Store<'a> {
                     score += x * (w[0][k] + w[by][k] + w[pair][k] + w[pr][k]);
                 }
 
-                let sign = if b >> (6 - t) & 1 == 0 { 1. } else { -1. };
-                let a = prefix * 6 + (((score * sign / 3. + 4.) as i32 & 7) as usize);
-                let bb = a + by * 1024;
-                score -= (sse[a] + sse[bb]) * sign;
                 let q = 1. / (1. + score.exp());
                 result.push((q * 100.).round() as i8);
                 curvature.push((q * (1. - q) * 100.).round() as i8);
@@ -107,8 +102,6 @@ impl<'a> Store<'a> {
                     w[pair][k] += x * (q / 500.);
                     w[pr][k] += x * delta;
                 }
-                sse[a] -= sign * q / 32.;
-                sse[bb] -= sign * q / 16.;
             }
             older = prev;
             prev = b as usize;

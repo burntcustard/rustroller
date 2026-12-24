@@ -13,6 +13,7 @@ use serde::Serialize;
 use std::{
     collections::{HashMap, HashSet, hash_map::Entry},
     num::NonZeroU64,
+    sync::Mutex,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -24,6 +25,7 @@ pub enum Phase {
     Confidence,
     Refine,
     Neighbours,
+    Predictors,
 }
 
 #[derive(Debug, Serialize)]
@@ -118,27 +120,74 @@ fn variations(
                     models.push(abbr(i));
                 }
             }
+
+            // A different dictionary can change the best prediction count.
+            for model_max_count in [16, 32, 64] {
+                for d in [-1, 1] {
+                    if let Some(i) = k.checked_add_signed(d).filter(|&i| i <= n) {
+                        models.push(Settings { model_max_count, ..abbr(i) });
+                    }
+                }
+            }
+        }
+        Phase::Predictors => {
+            models.extend([
+                Settings { word_model: !base.word_model, ..base.clone() },
+                Settings { class_models: !base.class_models, ..base.clone() },
+                Settings { byte_successor: !base.byte_successor, ..base.clone() },
+                Settings { pair_successor: !base.pair_successor, ..base.clone() },
+                Settings { mixer_bias: !base.mixer_bias, ..base.clone() },
+                Settings { transition_model: !base.transition_model, ..base.clone() },
+                Settings { lag3_model: !base.lag3_model, ..base.clone() },
+                Settings { history: if base.history == 0 { 2 } else { 0 }, ..base.clone() },
+                Settings { miss_cap: if base.miss_cap == 0 { 2 } else { 0 }, surprise: false, ..base.clone() },
+                Settings { dynamic_models: 1 - base.dynamic_models, ..base.clone() },
+                // The initial bias can be less helpful with a shared history row.
+                Settings { mixer_bias: false, history: 0, ..base.clone() },
+                Settings { byte_successor: false, pair_successor: false, ..base.clone() },
+                Settings { transition_model: false, lag3_model: false, ..base.clone() },
+            ]);
+
+            // Small scripts can save more bytes in the decoder than in the payload.
+            for sparse_selectors in [vec![0], vec![0, 1], vec![0, 1, 3]] {
+                models.push(Settings {
+                    sparse_selectors,
+                    num_abbreviations: 0,
+                    dynamic_models: 0,
+                    max_memory_mb: base.max_memory_mb,
+                    ..Settings::default()
+                });
+            }
         }
     }
 
     Ok(models)
 }
 
-pub fn discover(
-    source: &str,
-    html: &Page<'_>,
-    mut best: Settings,
-    threads: usize,
-) -> Result<(Settings, Prepared, Vec<Round>), String> {
+pub struct Finalist {
+    pub model: Settings,
+    pub input: Prepared,
+    pub masses: Vec<i32>,
+    pub quotes: Vec<u8>,
+}
+
+pub struct Search {
+    pub finalists: Vec<Finalist>,
+    pub rounds: Vec<Round>,
+}
+
+pub fn discover(source: &str, html: &Page<'_>, mut best: Settings, threads: usize) -> Result<Search, String> {
     let key = |o: &Settings| (o.dynamic_models, o.num_abbreviations);
-    let mut cost = usize::MAX;
     let mut seen = HashSet::new();
     let mut prepared = HashMap::new();
     let mut rounds = Vec::new();
-    let predictors = std::sync::Mutex::new(Vec::<Predictor>::new());
+    let predictors = Mutex::new(Vec::<Predictor>::new());
+    let mut ranked = Mutex::new(Vec::with_capacity(4));
 
     use Phase::*;
-    for phase in [Proposals, Contexts, Abbreviations, Confidence, Refine, Neighbours] {
+    // Repeat the toggles around an improved model. If nothing changed, the
+    // seen set skips the second round without running any predictors.
+    for phase in [Proposals, Contexts, Abbreviations, Confidence, Refine, Neighbours, Predictors, Predictors] {
         let mut models = variations(phase, &best, prepared.get(&key(&best)), threads)?;
 
         // Different model counts can change how many context bits fit in memory.
@@ -161,17 +210,34 @@ pub fn discover(
             let mut predictor = predictors.lock().unwrap().pop().unwrap_or_default();
             let f = predictor.features(o, input.code.as_bytes())?;
             predictors.lock().unwrap().push(predictor);
-            let page = html.render(input, o, &f.mix(o), &f.quotes)?;
-            Ok(zopfli::compress(NonZeroU64::MIN, page.as_bytes()).len() + OVERHEAD)
+            let masses = f.mix(o);
+            let page = html.render(input, o, &masses, &f.quotes)?;
+            let size = zopfli::compress(NonZeroU64::MIN, page.as_bytes()).len() + OVERHEAD;
+
+            // Different dictionary limits or unused quote models can produce
+            // identical pages. Keep the earliest probe for each distinct page.
+            let rank = (size, rounds.len(), i);
+            let mut ranked = ranked.lock().unwrap();
+            let at = ranked.partition_point(|(key, _, _)| *key < rank);
+            if at < 4 {
+                if let Some(previous) = ranked.iter().position(|(_, _, html)| *html == page) {
+                    if previous < at {
+                        return Ok(size);
+                    }
+                    ranked.remove(previous);
+                }
+                let candidate = Finalist { model: o.clone(), input: input.clone(), masses, quotes: f.quotes };
+                ranked.insert(at, (rank, candidate, page));
+                ranked.truncate(4);
+            }
+            Ok(size)
         })?;
 
         let winner = (0..models.len()).min_by_key(|&i| sizes[i]).unwrap();
-        if sizes[winner] < cost {
-            cost = sizes[winner];
-            best = models[winner].clone();
-        }
+        best = ranked.get_mut().unwrap()[0].1.model.clone();
         rounds.push(Round { phase, models, sizes, winner });
     }
 
-    Ok((best.clone(), prepared.remove(&key(&best)).unwrap(), rounds))
+    let finalists = ranked.into_inner().unwrap().into_iter().map(|(_, model, _)| model).collect();
+    Ok(Search { finalists, rounds })
 }

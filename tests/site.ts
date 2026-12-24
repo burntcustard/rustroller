@@ -75,12 +75,10 @@ try {
 
   await dropHtml('<!doctype html>\n' + html + '\n')
   assert.equal(await download.getAttribute('href'), null)
-  for (const invalid of ['null', '{"maxMemoryMB": 16}']) {
-    await parameters.fill(invalid)
-    await pack.click()
-    await page.locator('#error').filter({ hasText: 'rustroller.json' }).waitFor()
-    assert.equal(await parameters.inputValue(), invalid)
-  }
+  await parameters.fill('null')
+  await pack.click()
+  await page.locator('#error').filter({ hasText: 'rustroller.json' }).waitFor()
+  assert.equal(await parameters.inputValue(), 'null')
   await page.getByRole('button', { name: 'Use last parameters' }).click()
   assert.equal(await parameters.inputValue(), generated)
   await page.getByRole('button', { name: 'Clear parameters' }).click()

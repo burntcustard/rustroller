@@ -1,8 +1,6 @@
 //! Decoder and predictor parameters. A search resolves the context width
 //! separately for each proposal, after choosing its number of models.
 
-pub const DEFAULT_SSE_OFFSET: u32 = 917_503;
-
 /// Default upper bound for the two context arrays emitted in the decoder.
 pub const DEFAULT_MEMORY_MB: u32 = 1024;
 
@@ -21,19 +19,19 @@ pub struct Settings {
     pub pair_recip_learning_rate: u32,
     pub num_abbreviations: usize,
     pub dynamic_models: u8,
-    pub sse_logit_divisor: u8,
-    pub sse_prefix_stride: u8,
     pub ans_offset: u32,
     pub surprise: bool,
-
-    // Fixed during search. Keep these for replaying saved and custom models.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub verbatim: bool,
-    pub sse: bool,
     pub miss_cap: u16,
     pub history: u8,
-    /// Add two class models, two successor models and their mixer rows.
-    pub extended_contexts: bool,
+    pub word_model: bool,
+    pub class_models: bool,
+    pub byte_successor: bool,
+    pub pair_successor: bool,
+    pub mixer_bias: bool,
+    pub transition_model: bool,
+    pub lag3_model: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub verbatim: bool,
 }
 
 impl Default for Settings {
@@ -50,14 +48,17 @@ impl Default for Settings {
             num_abbreviations: 64,
             dynamic_models: 1,
             verbatim: false,
-            sse: false,
-            sse_logit_divisor: 3,
-            sse_prefix_stride: 6,
-            ans_offset: 0,
+            ans_offset: 917_503,
             miss_cap: 0,
             history: 0,
             surprise: false,
-            extended_contexts: false,
+            word_model: false,
+            class_models: false,
+            byte_successor: false,
+            pair_successor: false,
+            mixer_bias: false,
+            transition_model: false,
+            lag3_model: false,
         }
     }
 }
@@ -96,32 +97,31 @@ impl Settings {
             return Ok(None);
         }
 
-        let explicit_offset = obj.contains_key("ansOffset");
-        let mut settings: Self = serde_json::from_value(value).map_err(|e| e.to_string())?;
-        if settings.sse && !explicit_offset {
-            settings.ans_offset = DEFAULT_SSE_OFFSET;
-        }
-        Ok(Some(settings))
+        serde_json::from_value(value).map(Some).map_err(|e| e.to_string())
     }
 
     pub fn initial_search(max_memory_mb: u32) -> Self {
         Self {
             max_memory_mb,
-            sse: true,
-            ans_offset: DEFAULT_SSE_OFFSET,
             miss_cap: 2,
             history: 2,
-            extended_contexts: true,
+            word_model: true,
+            class_models: true,
+            byte_successor: true,
+            pair_successor: true,
+            mixer_bias: true,
+            transition_model: true,
+            lag3_model: true,
             ..Self::default()
         }
     }
 
-    pub(crate) fn history_start(&self) -> usize {
-        if self.extended_contexts { 4 } else { 0 }
-    }
-
     pub(crate) fn columns(&self) -> usize {
-        self.history_start() + self.sparse_selectors.len() + usize::from(self.sse)
+        self.sparse_selectors.len()
+            + 2 * usize::from(self.class_models)
+            + usize::from(self.byte_successor)
+            + usize::from(self.pair_successor)
+            + usize::from(self.word_model)
     }
 
     /// Size of the decoder's context arrays. Unrepresentable sizes saturate at `u64::MAX`.
@@ -169,14 +169,11 @@ impl Settings {
             || !(1..=32767).contains(&self.model_max_count)
             || !(1..=1000).contains(&self.model_recip_base_count)
             || self.miss_cap > self.model_max_count
-            || self.sse_logit_divisor == 0
-            || !(1..=8).contains(&self.sse_prefix_stride)
             || self.recip_learning_rate == 0
             || self.pair_recip_learning_rate == 0
             || self.dynamic_models > 1
             || self.ans_offset >= 1 << 22
             || self.history > 31
-            || (self.history != 0 || self.extended_contexts) && !self.sse
             || self.surprise && self.miss_cap == 0
         {
             return Err("invalid mixer or context parameters".into());

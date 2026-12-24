@@ -276,8 +276,7 @@ fn run() -> Result<()> {
         "finalists":scores.sizes.iter().flatten().count(),"finishMicros":scores.finish_micros,
         "selectedIterations":packed.selected_iterations,"memoryMB":s.max_memory_mb,"contextBytes":s.context_bytes(),
         "probes":scores.rounds.iter().map(|r|r.sizes.len()).sum::<usize>(),
-        "scriptBytes":packed.script_bytes,"zipBytes":packed.zip.len(),"sse":s.sse,
-        "sseLogitDivisor":s.sse_logit_divisor,"ssePrefixStride":s.sse_prefix_stride,
+        "scriptBytes":packed.script_bytes,"zipBytes":packed.zip.len(),
         "ansOffset":s.ans_offset,"keptFirst":scores.release.kept_first
     });
     eprintln!("{summary}");
