@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1216" height="788" viewBox="0 0 1216 788" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1216" height="760" viewBox="0 0 1216 760" role="img" aria-labelledby="title desc">
   <title id="title">Unicorn Mining Co ZIP sizes and build times</title>
   <desc id="desc">Unicorn Mining Co. Smaller, faster builds are at the lower left. The time axis omits 128 seconds between 26 and 154 seconds, then 134 seconds between 162 and 296 seconds. Each visible second has the same width. The three unconnected Optimized points use saved parameters without searching. Roadroller and Roadroller+ use 10 advzip iterations for regular builds and the baseline without packing. With 8,000 advzip iterations, Roadroller took 11.83 seconds for 13,982 bytes and Roadroller+ took 12.93 seconds for 13,311 bytes. Rustroller produced 12,710 bytes in 1.32 seconds by default or 0.15 seconds with saved parameters. The saved build used one 2,000-iteration Zopfli pass.</desc>
   <style>
@@ -101,6 +101,5 @@
   <text x="206" y="615" class="label"><tspan>Optimized*</tspan><tspan dx="4"> 12,710 B</tspan><tspan dx="4"> 0.15 s</tspan></text>
   <text x="206" y="548" class="label"><tspan>Default</tspan><tspan dx="4"> 12,710 B</tspan><tspan dx="4"> 1.32 s</tspan></text>
 
-  <text class="note" x="24" y="732">* Optimized builds reused the best parameters found for each tool.</text>
-  <text class="note" x="24" y="760">Roadroller and Roadroller+ used 10 advzip iterations (8,000 for Optimized). Rustroller’s Optimized build used one 2,000-iteration Zopfli pass.</text>
+  <text class="note" x="24" y="732">* Optimized builds reused the best parameters found for each tool, and the Roadroller+ parameters were tuned with AI assistance.</text>
 </svg>
