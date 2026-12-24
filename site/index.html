@@ -90,7 +90,7 @@ console.log(stats.zipBytes, 'bytes')</code></pre>
     <section class="usage">
       <h2>Compression parameters</h2>
       <p>On the first build, Rustroller searches for parameters that make the ZIP smaller. The CLI saves them in <code>rustroller.json</code> beside the HTML file. The API uses the working directory. Later builds reuse the parameters to save time. Delete the file to search again.</p>
-      <p>In the browser, select <strong>Use last parameters</strong> for a faster rebuild or <strong>Clear parameters</strong> for a fresh search.</p>
+      <p>After a successful build, the browser fills in <strong>Compression parameters</strong> for faster rebuilds. Select <strong>Clear parameters</strong> to search again or <strong>Use last parameters</strong> to restore the previous values.</p>
       <p>For more info, see the <a href="https://github.com/burntcustard/rustroller#readme">README on GitHub</a>.</p>
     </section>
   </main>

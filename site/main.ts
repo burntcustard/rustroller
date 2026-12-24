@@ -26,6 +26,7 @@ function reset() {
   message.textContent = error.textContent = ''
   document.querySelector('#input-size')!.textContent = size(input.value)
   example.disabled = !!input.value
+  reuse.disabled = !lastSettings || settings.value === lastSettings
 }
 
 function stop() {
@@ -36,8 +37,7 @@ function stop() {
   pack.classList.add('primary')
   input.readOnly = settings.readOnly = memory.readOnly = false
   clear.disabled = false
-  reuse.disabled = !lastSettings
-  message.textContent = ''
+  reset()
 }
 
 function start() {
@@ -66,8 +66,9 @@ function start() {
       error.textContent = data.error
       return
     }
-    lastSettings = JSON.stringify(data.settings)
-    reuse.disabled = false
+    lastSettings = JSON.stringify(data.settings, null, 2)
+    settings.value = lastSettings
+    reuse.disabled = true
     download.href = URL.createObjectURL(data.zip)
     download.ariaDisabled = 'false'
     message.textContent = 'ZIP: ' + size(data.zip) + '\nPacked in ' + elapsed()

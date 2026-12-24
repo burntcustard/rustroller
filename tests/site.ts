@@ -61,8 +61,8 @@ try {
   await button.click()
   assert.equal(await button.textContent(), '🚀')
 
-  await page.getByRole('button', { name: 'Use last parameters' }).click()
-  assert.equal(JSON.parse(await parameters.inputValue()).maxMemoryMB, 16)
+  const generated = await parameters.inputValue()
+  assert.equal(JSON.parse(generated).maxMemoryMB, 16)
   assert.deepEqual(await packAndDownload(), zip)
 
   await dropHtml('<!doctype html>\n' + html + '\n')
@@ -70,10 +70,14 @@ try {
   await parameters.fill('null')
   await pack.click()
   await page.locator('#error').filter({ hasText: 'rustroller.json' }).waitFor()
+  assert.equal(await parameters.inputValue(), 'null')
+  await page.getByRole('button', { name: 'Use last parameters' }).click()
+  assert.equal(await parameters.inputValue(), generated)
   await page.getByRole('button', { name: 'Clear parameters' }).click()
   assert.equal(await parameters.inputValue(), '')
   await pack.click()
   await pack.filter({ hasText: /cancel/i }).click()
+  assert.equal(await parameters.inputValue(), '')
   assert.equal(await input.isEditable(), true)
   assert.equal(await download.getAttribute('href'), null)
 
