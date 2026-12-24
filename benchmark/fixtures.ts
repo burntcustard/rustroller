@@ -7,7 +7,10 @@ import { crc32, inflateRawSync } from 'node:zlib'
 const titles: Record<string, string> = {
   'unicorn-mining-co': 'Unicorn Mining Co',
   'tiny-yurts': 'Tiny Yurts',
-  dioretsa: '20461 Dioretsa'
+  dioretsa: '20461 Dioretsa',
+  dante: 'Dante',
+  '13th-floor': '13th Floor',
+  'spectral-horn': 'Spectral Horn'
 }
 
 export const games = Object.keys(titles)

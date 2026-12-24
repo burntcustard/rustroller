@@ -1,6 +1,9 @@
 //! Decoder and predictor parameters. A search resolves the context width
 //! separately for each proposal, after choosing its number of models.
 
+// Contiguous histories of character classes, in decoder order.
+pub(crate) const CLASS_MASKS: [u32; 5] = [1, 3, 7, 31, 255];
+
 /// Default upper bound for the two context arrays emitted in the decoder.
 pub const DEFAULT_MEMORY_MB: u32 = 1024;
 
@@ -21,7 +24,7 @@ pub struct CompressionParams {
     pub context_bits: u8,
     pub dynamic_models: u8,
     pub history: u8,
-    pub lag3_model: bool,
+    pub lag3_pairs: bool,
     #[serde(skip)]
     pub max_memory_mb: u32,
     pub miss_cap: u16,
@@ -36,8 +39,6 @@ pub struct CompressionParams {
     pub sparse_selectors: Vec<u32>,
     pub surprise: bool,
     pub transition_model: bool,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub verbatim: bool,
     pub word_model: bool,
 }
 
@@ -50,7 +51,7 @@ impl Default for CompressionParams {
             context_bits: 0,
             dynamic_models: 1,
             history: 0,
-            lag3_model: false,
+            lag3_pairs: false,
             max_memory_mb: DEFAULT_MEMORY_MB,
             miss_cap: 0,
             mixer_bias: false,
@@ -64,7 +65,6 @@ impl Default for CompressionParams {
             sparse_selectors: vec![0, 1, 2, 3, 6, 7, 13, 21, 25, 42, 50, 57],
             surprise: false,
             transition_model: false,
-            verbatim: false,
             word_model: false,
         }
     }
@@ -94,7 +94,7 @@ pub fn rounded_contexts(n: u64) -> (u64, u32, u64) {
 
 impl CompressionParams {
     /// A blank rustroller.json or an empty object requests a fresh search.
-    pub fn from_config(text: &str) -> Result<Option<Self>, String> {
+    pub fn from_json(text: &str) -> Result<Option<Self>, String> {
         if text.trim().is_empty() {
             return Ok(None);
         }
@@ -112,7 +112,7 @@ impl CompressionParams {
             byte_successor: true,
             class_models: true,
             history: 2,
-            lag3_model: true,
+            lag3_pairs: true,
             max_memory_mb,
             miss_cap: 2,
             mixer_bias: true,
@@ -125,7 +125,7 @@ impl CompressionParams {
 
     pub(crate) fn columns(&self) -> usize {
         self.sparse_selectors.len()
-            + 2 * usize::from(self.class_models)
+            + CLASS_MASKS.len() * usize::from(self.class_models)
             + usize::from(self.byte_successor)
             + usize::from(self.pair_successor)
             + usize::from(self.word_model)

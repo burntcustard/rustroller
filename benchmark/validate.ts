@@ -67,20 +67,39 @@ export async function checkBrowser(pages: Map<string, Buffer>, interactive: Buff
 
     for (const [game, body] of pages) {
       const page = await browser.newPage({ viewport: { width: 960, height: 600 }, offline: true })
+      page.setDefaultTimeout(10_000)
       const errors: string[] = []
       page.on('pageerror', error => errors.push(error.message))
 
       try {
-        // Tiny Yurts needs an origin for localStorage. Serve the page from memory.
+        // Serve from memory with an origin so games can use localStorage.
         const url = 'https://rustroller.test/'
         await page.route(url, route => route.fulfill({ body, contentType: 'text/html; charset=utf-8' }))
         await page.goto(url, { timeout: 60_000 })
 
-        await page.waitForFunction(() => document.querySelector('svg path') ||
-          [...document.querySelectorAll('canvas')].some(canvas => {
-            const { width, height } = canvas
-            return width && height && canvas.getContext('2d')?.getImageData(0, 0, width, height).data.some(v => v)
-          }), null, { timeout: 10_000, polling: 100 })
+        // The WebGL games expose their state through the menu and health bar.
+        if (game === 'dante') {
+          const play = page.getByText('Play', { exact: true })
+          await play.click()
+          await play.waitFor({ state: 'hidden' })
+          await page.keyboard.press('Escape')
+          await play.waitFor()
+        } else if (game === '13th-floor') {
+          await page.getByText('Click to Start', { exact: true }).click()
+          await page.locator('#tmpl').getByText('♥').waitFor({ timeout: 20_000 })
+        } else {
+          await page.waitForFunction(() => document.querySelector('svg path') ||
+            [...document.querySelectorAll('canvas')].some(canvas => {
+              const { width, height } = canvas
+              return width && height && canvas.getContext('2d')?.getImageData(0, 0, width, height).data.some(v => v)
+            }), null, { polling: 100 })
+        }
+
+        if (game === 'spectral-horn') {
+          await page.getByRole('button', { name: /PLAY/ }).click()
+          await page.locator('select').selectOption('1')
+          assert.equal(await page.locator('footer b').textContent(), '2. Prismatic Party')
+        }
       } catch (error) {
         errors.push(String(error))
       } finally {

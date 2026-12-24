@@ -29,7 +29,7 @@ fn minimum(mut start: usize, mut end: usize, mut cost: impl FnMut(usize) -> u64)
 }
 
 // Return internal split points in token coordinates.
-pub fn split(store: &[Token]) -> Vec<usize> {
+pub fn split(store: &[Token], shared: Option<&crate::PrefixCache>) -> Vec<usize> {
     if store.len() < 10 {
         return Vec::new();
     }
@@ -41,12 +41,24 @@ pub fn split(store: &[Token]) -> Vec<usize> {
     let mut done = Vec::new();
     let (mut start, mut end) = (0, store.len());
     while end - start >= 10 && points.len() < 4 {
-        let (cost, pos) = minimum(start + 1, end, |i| score(start, i) + score(i, end));
-        if pos == start + 1 || cost > score(start, end) {
-            done.push(start);
-        } else {
+        let mut decide = || {
+            let (cost, pos) = minimum(start + 1, end, |i| score(start, i) + score(i, end));
+            (pos != start + 1 && cost <= score(start, end)).then_some(pos)
+        };
+        // Short prefixes use the exhaustive splitter. A cached result is
+        // valid only for identical tokens and the same fixed-code policy.
+        let pos = match shared {
+            Some(cache) if start == 0 && end <= 1024 && store.len() > 1000 => {
+                let cell = crate::shared(&cache.splits, &store[..end]);
+                *cell.get_or_init(decide)
+            }
+            _ => decide(),
+        };
+        if let Some(pos) = pos {
             points.push(pos);
             points.sort_unstable();
+        } else {
+            done.push(start);
         }
 
         // Match upstream's search bounds: after the first attempt the
@@ -65,10 +77,10 @@ pub fn split(store: &[Token]) -> Vec<usize> {
 }
 
 // The first split uses a cheap lazy parse, then we optimize each interval.
-pub fn boundaries(bytes: &[u8]) -> Vec<usize> {
+pub fn boundaries(bytes: &[u8], shared: Option<&crate::PrefixCache>) -> Vec<usize> {
     let store = greedy(bytes, 0, &mut Hash::new());
     let mut bounds = vec![0];
-    bounds.extend(split(&store).into_iter().map(|i| store[i].start as usize));
+    bounds.extend(split(&store, shared).into_iter().map(|i| store[i].start as usize));
     bounds.push(bytes.len());
     bounds
 }

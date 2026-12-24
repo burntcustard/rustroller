@@ -1,51 +1,99 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1216" height="378" viewBox="0 0 1216 378" role="img" aria-labelledby="title desc">
-  <title id="title">ZIP size and build time with default build options</title>
-  <desc id="desc">Compare Roadroller + advzip, Roadroller fork + advzip and Rustroller down each game’s column. Both Roadroller builds use 10 advzip iterations. The solid upper bar shows ZIP size in bytes and the lighter lower bar shows build time in seconds.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1216" height="510" viewBox="0 0 1216 510" role="img" aria-labelledby="title desc">
+  <title id="title">Default builds for js13kGames entries</title>
+  <desc id="desc">Each column compares Roadroller, Roadroller+ and Rustroller. Solid bars show median ZIP size in bytes. Lighter bars show median build time in seconds. Each median covers five fresh builds. Shorter bars are better.</desc>
   <style>
     text { font: 18px Arial, Helvetica, sans-serif; fill: #1e2c40; font-variant-numeric: tabular-nums }
-    .key, .game { font-size: 24px }
-    .game { font-weight: bold; text-anchor: middle }
-    .tool { font-size: 20px; font-weight: bold }
+    .heading { font-size: 38px; font-weight: bold }
+    .subtitle { font-size: 20px; fill: #526276 }
+    .key { font-size: 24px }
+    .grid { fill: none; stroke: #dce3eb }
+    .tool, .game { font-weight: bold }
+    .game, .year { text-anchor: middle }
+    .year { fill: #526276 }
     .stock { stroke: #415aa6 }
-    .fork { stroke: #EECC33 }
+    .roadroller-plus { stroke: #EECC33 }
     .rust { stroke: #D34516 }
     .time { stroke-opacity: .42 }
-    g path { stroke-width: 21 }
+    g path { stroke-width: 13 }
   </style>
-  <rect width="1216" height="378" fill="white"/>
-  <rect x="320" y="19" width="38" height="14" fill="#526276"/>
-  <text class="key" x="370" y="34">ZIP size (0-15,000 B)</text>
-  <rect x="660" y="19" width="38" height="14" fill="#526276" opacity=".42"/>
-  <text class="key" x="710" y="34">Build time (0-9 s)</text>
-  <path d="M18 58H1198M18 200H1198M18 289H1198M575 80V368M891 80V368" stroke="#dce3eb"/>
-  <text class="tool" x="18" y="162">Roadroller + advzip</text>
-  <text class="tool" x="18" y="251">Roadroller fork + advzip</text>
-  <text class="tool" x="18" y="340">Rustroller</text>
-  <g transform="translate(276 12)">
-    <text class="game" x="141" y="90">Unicorn Mining Co</text>
-    <path class="stock" d="M0 130h201.50"/><text x="209.50" y="136">14,124 B</text>
-    <path class="stock time" d="M0 156h71.57"/><text x="79.57" y="162">3.01 s</text>
-    <path class="fork" d="M0 219h194.78"/><text x="202.78" y="225">13,653 B</text>
-    <path class="fork time" d="M0 245h141.72"/><text x="149.72" y="251">5.96 s</text>
-    <path class="rust" d="M0 308h184.45"/><text x="192.45" y="314">12,929 B</text>
-    <path class="rust time" d="M0 334h33.05"/><text x="41.05" y="340">1.39 s</text>
+  <defs>
+    <circle id="rust" r="8.5" fill="#D34516" stroke="white" stroke-width="2.2"/>
+    <rect id="stock" x="-7.5" y="-7.5" width="15" height="15" fill="#415aa6" stroke="white" stroke-width="1.5"/>
+    <path id="roadroller-plus" d="M0 -11L11 0 0 11 -11 0Z" fill="#EECC33" stroke="#967609" stroke-width="1.2"/>
+  </defs>
+  <rect width="1216" height="510" fill="white"/>
+  <text class="heading" x="24" y="52">js13kGames entries</text>
+  <text class="subtitle" x="24" y="84">Medians from five fresh builds per game and packer</text>
+  <rect x="640" y="49" width="38" height="13" fill="#526276"/>
+  <text class="key" x="690" y="64">ZIP size (0–15,000 B)</text>
+  <rect x="955" y="49" width="38" height="13" fill="#526276" opacity=".42"/>
+  <text class="key" x="1005" y="64">Build time (0–9 s)</text>
+
+  <path class="grid" d="M24 178H1192M24 285H1192M24 392H1192M171 114V490M343 114V490M515 114V490M687 114V490M859 114V490M1031 114V490"/>
+  <use xlink:href="#stock" x="35" y="232"/>
+  <text class="tool" x="56" y="238">Roadroller</text>
+  <use xlink:href="#roadroller-plus" x="35" y="339"/>
+  <text class="tool" x="56" y="345">Roadroller+</text>
+  <use xlink:href="#rust" x="35" y="446"/>
+  <text class="tool" x="56" y="452">Rustroller</text>
+  <g transform="translate(183 16)">
+    <text class="game" x="74" y="117">Unicorn Mining Co</text>
+    <text class="year" x="74" y="142">(2026 entry)</text>
+    <text y="191">14,124 B</text><path class="stock" d="M0 205h139.36"/>
+    <text y="234">3.01 s</text><path class="stock time" d="M0 248h49.50"/>
+    <text y="298">13,653 B</text><path class="roadroller-plus" d="M0 312h134.71"/>
+    <text y="341">5.96 s</text><path class="roadroller-plus time" d="M0 355h98.01"/>
+    <text y="405">12,710 B</text><path class="rust" d="M0 419h125.41"/>
+    <text y="448">1.32 s</text><path class="rust time" d="M0 462h21.71"/>
   </g>
-  <g transform="translate(592 12)">
-    <text class="game" x="141" y="90">Tiny Yurts</text>
-    <path class="stock" d="M0 130h190.60"/><text x="198.60" y="136">13,360 B</text>
-    <path class="stock time" d="M0 156h92.26"/><text x="100.26" y="162">3.88 s</text>
-    <path class="fork" d="M0 219h183.20"/><text x="191.20" y="225">12,841 B</text>
-    <path class="fork time" d="M0 245h197.12"/><text x="205.12" y="251">8.29 s</text>
-    <path class="rust" d="M0 308h170.06"/><text x="178.06" y="314">11,920 B</text>
-    <path class="rust time" d="M0 334h38.76"/><text x="46.76" y="340">1.63 s</text>
+  <g transform="translate(355 16)">
+    <text class="game" x="74" y="117">Tiny Yurts</text>
+    <text class="year" x="74" y="142">(2023 entry)</text>
+    <text y="191">13,360 B</text><path class="stock" d="M0 205h131.82"/>
+    <text y="234">3.88 s</text><path class="stock time" d="M0 248h63.80"/>
+    <text y="298">12,841 B</text><path class="roadroller-plus" d="M0 312h126.70"/>
+    <text y="341">8.29 s</text><path class="roadroller-plus time" d="M0 355h136.32"/>
+    <text y="405">11,729 B</text><path class="rust" d="M0 419h115.73"/>
+    <text y="448">1.45 s</text><path class="rust time" d="M0 462h23.84"/>
   </g>
-  <g transform="translate(908 12)">
-    <text class="game" x="141" y="90">20461 Dioretsa</text>
-    <path class="stock" d="M0 130h155.51"/><text x="163.51" y="136">10,900 B</text>
-    <path class="stock time" d="M0 156h60.16"/><text x="68.16" y="162">2.53 s</text>
-    <path class="fork" d="M0 219h150.44"/><text x="158.44" y="225">10,545 B</text>
-    <path class="fork time" d="M0 245h119.36"/><text x="127.36" y="251">5.02 s</text>
-    <path class="rust" d="M0 308h142.05"/><text x="150.05" y="314">9,957 B</text>
-    <path class="rust time" d="M0 334h27.11"/><text x="35.11" y="340">1.14 s</text>
+  <g transform="translate(527 16)">
+    <text class="game" x="74" y="117">20461 Dioretsa</text>
+    <text class="year" x="74" y="142">(2019 entry)</text>
+    <text y="191">10,900 B</text><path class="stock" d="M0 205h107.55"/>
+    <text y="234">2.53 s</text><path class="stock time" d="M0 248h41.60"/>
+    <text y="298">10,545 B</text><path class="roadroller-plus" d="M0 312h104.04"/>
+    <text y="341">5.02 s</text><path class="roadroller-plus time" d="M0 355h82.55"/>
+    <text y="405">9,792 B</text><path class="rust" d="M0 419h96.61"/>
+    <text y="448">1.09 s</text><path class="rust time" d="M0 462h17.92"/>
+  </g>
+  <g transform="translate(699 16)">
+    <text class="game" x="74" y="117">Dante</text>
+    <text class="year" x="74" y="142">(2022 winner)</text>
+    <text y="191">12,167 B</text><path class="stock" d="M0 205h120.05"/>
+    <text y="234">2.80 s</text><path class="stock time" d="M0 248h46.04"/>
+    <text y="298">11,862 B</text><path class="roadroller-plus" d="M0 312h117.04"/>
+    <text y="341">5.57 s</text><path class="roadroller-plus time" d="M0 355h91.60"/>
+    <text y="405">11,230 B</text><path class="rust" d="M0 419h110.80"/>
+    <text y="448">1.12 s</text><path class="rust time" d="M0 462h18.42"/>
+  </g>
+  <g transform="translate(871 16)">
+    <text class="game" x="74" y="117">13th Floor</text>
+    <text class="year" x="74" y="142">(2024 winner)</text>
+    <text y="191">13,161 B</text><path class="stock" d="M0 205h129.86"/>
+    <text y="234">3.01 s</text><path class="stock time" d="M0 248h49.50"/>
+    <text y="298">12,762 B</text><path class="roadroller-plus" d="M0 312h125.92"/>
+    <text y="341">5.81 s</text><path class="roadroller-plus time" d="M0 355h95.54"/>
+    <text y="405">11,985 B</text><path class="rust" d="M0 419h118.25"/>
+    <text y="448">1.25 s</text><path class="rust time" d="M0 462h20.56"/>
+  </g>
+  <g transform="translate(1043 16)">
+    <text class="game" x="74" y="117">Spectral Horn</text>
+    <text class="year" x="74" y="142">(2026 winner)</text>
+    <text y="191">12,295 B</text><path class="stock" d="M0 205h121.31"/>
+    <text y="234">2.44 s</text><path class="stock time" d="M0 248h40.12"/>
+    <text y="298">11,959 B</text><path class="roadroller-plus" d="M0 312h118.00"/>
+    <text y="341">4.98 s</text><path class="roadroller-plus time" d="M0 355h81.89"/>
+    <text y="405">11,231 B</text><path class="rust" d="M0 419h110.81"/>
+    <text y="448">1.10 s</text><path class="rust time" d="M0 462h18.09"/>
   </g>
 </svg>

@@ -1,112 +1,106 @@
-<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1216" height="1000" viewBox="0 0 1216 1000" role="img" aria-labelledby="title desc">
-  <title id="title">ZIP size &amp; build time</title>
-  <desc id="desc">Unicorn Mining Co. Smaller, faster builds are at the lower left. The time axis omits 128 seconds between 26 and 154 seconds, then 134 seconds between 162 and 296 seconds. Each visible second has the same width. The three unconnected Optimized points use saved parameters without searching. Roadroller and its fork use 10 advzip iterations for regular builds and the baseline without packing. With 8,000 advzip iterations, Roadroller took 11.83 seconds for 13,982 bytes and its fork took 12.93 seconds for 13,311 bytes. Rustroller produced 12,929 bytes in 1.39 seconds by default or 0.19 seconds with saved parameters. The saved build used one 2,000-iteration Zopfli pass.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1216" height="788" viewBox="0 0 1216 788" role="img" aria-labelledby="title desc">
+  <title id="title">Unicorn Mining Co ZIP sizes and build times</title>
+  <desc id="desc">Unicorn Mining Co. Smaller, faster builds are at the lower left. The time axis omits 128 seconds between 26 and 154 seconds, then 134 seconds between 162 and 296 seconds. Each visible second has the same width. The three unconnected Optimized points use saved parameters without searching. Roadroller and Roadroller+ use 10 advzip iterations for regular builds and the baseline without packing. With 8,000 advzip iterations, Roadroller took 11.83 seconds for 13,982 bytes and Roadroller+ took 12.93 seconds for 13,311 bytes. Rustroller produced 12,710 bytes in 1.32 seconds by default or 0.15 seconds with saved parameters. The saved build used one 2,000-iteration Zopfli pass.</desc>
   <style>
-    text { font: 18px Arial, Helvetica, sans-serif; fill: #515966; font-variant-numeric: tabular-nums }
-    .heading { font-size: 38px; font-weight: bold; fill: #1b2027 }
-    .subtitle, .key { font-size: 24px }
-    .key, .axis { fill: #303947 }
+    text { font: 18px Arial, Helvetica, sans-serif; fill: #1e2c40; font-variant-numeric: tabular-nums }
+    .heading { font-size: 38px; font-weight: bold }
+    .subtitle { font-size: 20px; fill: #526276 }
+    .key { font-size: 24px }
+    .grid { fill: none; stroke: #dce3eb }
     .axis { font-size: 20px }
-    .label { paint-order: stroke; stroke: white; stroke-width: 5; stroke-linejoin: round; fill: #343f4e }
-    .label tspan[class] { font-family: "DejaVu Sans Mono", Consolas, monospace; font-weight: bold; font-variant-numeric: slashed-zero }
-    .stock { fill: #415aa6 }
-    .rust { fill: #D34516 }
-    .fork { fill: #795902 }
+    .tick, .note { fill: #526276 }
+    .label { paint-order: stroke; stroke: white; stroke-width: 5; stroke-linejoin: round }
+    .label tspan:first-child { font-weight: bold }
+    .flag { font-family: "DejaVu Sans Mono", Consolas, monospace; font-variant-numeric: slashed-zero }
     .stock-line { fill: none; stroke: #415aa6; stroke-width: 3 }
-    .fork-line { fill: none; stroke: #EECC33; stroke-width: 4 }
+    .roadroller-plus-line { fill: none; stroke: #EECC33; stroke-width: 3 }
     .leader { fill: none; stroke-width: 1.5; stroke-linejoin: round }
-    .grid { stroke: #dce2e9; fill: none }
-    .axes { stroke: #88929d; stroke-width: 1.5; fill: none }
+    .axes { stroke: #8998aa; stroke-width: 1.5; fill: none }
   </style>
   <defs>
     <circle id="rust" r="8.5" fill="#D34516" stroke="white" stroke-width="2.2"/>
     <rect id="stock" x="-7.5" y="-7.5" width="15" height="15" fill="#415aa6" stroke="white" stroke-width="1.5"/>
-    <path id="fork" d="M0 -11L11 0 0 11 -11 0Z" fill="#EECC33" stroke="#967609" stroke-width="1.2"/>
+    <path id="roadroller-plus" d="M0 -11L11 0 0 11 -11 0Z" fill="#EECC33" stroke="#967609" stroke-width="1.2"/>
   </defs>
-  <rect width="1216" height="1000" fill="white"/>
-  <text x="42" y="48" class="heading">ZIP size &amp; build time</text>
-  <text x="44" y="81" class="subtitle">Unicorn Mining Co (16,849 B without packing)</text>
-  <text x="44" y="111" class="subtitle">Lower ZIP size and lower build times are better.</text>
-  <g transform="translate(620 67)">
-    <g transform="scale(1.25)">
-      <use xlink:href="#rust"/>
-      <use xlink:href="#stock" x="144"/>
-      <use xlink:href="#fork" x="292"/>
-    </g>
-    <text x="25" y="8" class="key">Rustroller</text>
-    <text x="205" y="8" class="key">Roadroller</text>
-    <text x="390" y="8" class="key">Roadroller fork</text>
+  <rect width="1216" height="788" fill="white"/>
+  <text class="heading" x="24" y="52">Unicorn Mining Co</text>
+  <text class="subtitle" x="24" y="84">16,849 B when zipped without packing</text>
+  <use xlink:href="#stock" x="647" y="56"/>
+  <text class="key" x="668" y="64">Roadroller</text>
+  <use xlink:href="#roadroller-plus" x="851" y="56"/>
+  <text class="key" x="872" y="64">Roadroller+</text>
+  <use xlink:href="#rust" x="1066" y="56"/>
+  <text class="key" x="1087" y="64">Rustroller</text>
+
+  <path class="grid" d="M215 120V624 M315 120V624 M415 120V624 M515 120V624 M615 120V624 M756 120V624 M856 120V624 M1077 120V624 M1177 120V624"/>
+  <path class="grid" d="M115 120H635m101 0h160m101 0h180 M115 176H635m101 0h160m101 0h180 M115 232H635m101 0h160m101 0h180 M115 288H635m101 0h160m101 0h180 M115 344H635m101 0h160m101 0h180 M115 400H635m101 0h160m101 0h180 M115 456H635m101 0h160m101 0h180 M115 512H635m101 0h160m101 0h180 M115 568H635m101 0h160m101 0h180"/>
+  <path class="axes" d="M115 120V624H635 M736 624H896 M997 624H1177"/>
+  <g transform="translate(635 0)">
+    <rect y="120" width="101" height="504" fill="#f4f6f9"/>
+    <path d="M0 120V624M101 120V624" stroke="#b4beca" stroke-dasharray="4 5"/>
+    <text class="note" x="50.5" y="510" text-anchor="middle"><tspan font-weight="bold">128 s</tspan><tspan x="50.5" dy="22">omitted</tspan></text>
+    <path d="M38 632l10 -16m5 16 10 -16" fill="none" stroke="#526276" stroke-width="2.6"/>
   </g>
-  <g transform="translate(0 16)">
-    <path d="M215 141V813 M315 141V813 M415 141V813 M515 141V813 M615 141V813 M756 141V813 M856 141V813 M1077 141V813 M1177 141V813" class="grid"/>
-    <path d="M115 141H635m101 0h160m101 0h180 M115 225H635m101 0h160m101 0h180 M115 309H635m101 0h160m101 0h180 M115 393H635m101 0h160m101 0h180 M115 477H635m101 0h160m101 0h180 M115 561H635m101 0h160m101 0h180 M115 645H635m101 0h160m101 0h180 M115 729H635m101 0h160m101 0h180" class="grid"/>
-    <path d="M115 141V813H635 M736 813H896 M997 813H1177" class="axes"/>
-    <g transform="translate(635 0)">
-      <rect x="0" y="141" width="101" height="672" fill="#f4f6f9"/>
-      <path d="M0 141V813M101 141V813" stroke="#b4beca" stroke-dasharray="4 5"/>
-      <text x="50.5" y="663" text-anchor="middle"><tspan font-weight="bold">128 s</tspan><tspan x="50.5" dy="22">omitted</tspan></text>
-      <path d="M38 821l10 -16m5 16 10 -16" fill="none" stroke="#535f6c" stroke-width="2.6"/>
-    </g>
-    <g transform="translate(896 0)">
-      <rect x="0" y="141" width="101" height="672" fill="#f4f6f9"/>
-      <path d="M0 141V813M101 141V813" stroke="#b4beca" stroke-dasharray="4 5"/>
-      <text x="50.5" y="663" text-anchor="middle"><tspan font-weight="bold">134 s</tspan><tspan x="50.5" dy="22">omitted</tspan></text>
-      <path d="M38 821l10 -16m5 16 10 -16" fill="none" stroke="#535f6c" stroke-width="2.6"/>
-    </g>
-    <text x="115" y="844" text-anchor="middle">0</text>
-    <text x="215" y="844" text-anchor="middle">5</text>
-    <text x="315" y="844" text-anchor="middle">10</text>
-    <text x="415" y="844" text-anchor="middle">15</text>
-    <text x="515" y="844" text-anchor="middle">20</text>
-    <text x="615" y="844" text-anchor="middle">25</text>
-    <text x="756" y="844" text-anchor="middle">155</text>
-    <text x="856" y="844" text-anchor="middle">160</text>
-    <text x="1077" y="844" text-anchor="middle">300</text>
-    <text x="1177" y="844" text-anchor="middle">305</text>
-    <text x="99" y="147" text-anchor="end">14,400</text>
-    <text x="99" y="231" text-anchor="end">14,200</text>
-    <text x="99" y="315" text-anchor="end">14,000</text>
-    <text x="99" y="399" text-anchor="end">13,800</text>
-    <text x="99" y="483" text-anchor="end">13,600</text>
-    <text x="99" y="567" text-anchor="end">13,400</text>
-    <text x="99" y="651" text-anchor="end">13,200</text>
-    <text x="99" y="735" text-anchor="end">13,000</text>
-    <text x="99" y="819" text-anchor="end">12,800</text>
-    <text x="646" y="884" class="axis" text-anchor="middle">Build time (seconds)</text>
-    <text transform="translate(31 477) rotate(-90)" class="axis" text-anchor="middle">ZIP size (bytes)</text>
-
-    <path d="M124.88 239.7L171.89 268.68L576.77 289.68L635 289.95M736 301.98L896 302.73M997 315.32L1082.99 315.72" class="stock-line"/>
-    <path d="M582.48 503.46L635 503.71M736 515.66L821.71 516.06L896 516.73M997 540.84L1090.47 541.68" class="fork-line"/>
-    <path d="M124.88 239.7L158 182H168" class="leader" stroke="#415aa6"/>
-    <path d="M171.89 268.68L243 209H263" class="leader" stroke="#415aa6"/>
-    <path d="M118.80 758.82L155 783H196" class="leader" stroke="#D34516"/>
-    <path d="M142.80 758.82L188 698H196" class="leader" stroke="#D34516"/>
-
-    <use xlink:href="#stock" x="124.88" y="239.7"/>
-    <use xlink:href="#stock" x="171.89" y="268.68"/>
-    <use xlink:href="#stock" x="351.65" y="316.56"/>
-    <use xlink:href="#stock" x="576.77" y="289.68"/>
-    <use xlink:href="#stock" x="1082.99" y="315.72"/>
-    <use xlink:href="#fork" x="373.56" y="598.38"/>
-    <use xlink:href="#fork" x="582.48" y="503.46"/>
-    <use xlink:href="#fork" x="821.71" y="516.06"/>
-    <use xlink:href="#fork" x="1090.47" y="541.68"/>
-    <use xlink:href="#rust" x="118.80" y="758.82"/>
-    <use xlink:href="#rust" x="142.80" y="758.82"/>
-
-    <text x="178" y="188" class="label"><tspan class="stock">-O0</tspan><tspan dx="6"> 14,165 B</tspan><tspan dx="6"> 0.49 s</tspan></text>
-    <text x="273" y="215" class="label"><tspan class="stock">-O1</tspan><tspan dx="6"> 14,096 B</tspan><tspan dx="6"> 2.84 s</tspan></text>
-    <text x="351.65" y="355.56" class="label" text-anchor="middle"><tspan class="stock">Optimized*</tspan><tspan dx="6"> 13,982 B</tspan><tspan dx="6"> 11.83 s</tspan></text>
-    <text x="535" y="258" class="label" text-anchor="middle"><tspan class="stock">-O2</tspan><tspan dx="6"> 14,046 B</tspan><tspan dx="6"> 23.09 s</tspan></text>
-    <text x="1082.99" y="287.72" class="label" text-anchor="middle"><tspan class="stock">-OO</tspan><tspan dx="6"> 13,984 B</tspan><tspan dx="6"> 300 s</tspan></text>
-    <text x="373.56" y="637.38" class="label" text-anchor="middle"><tspan class="fork">Optimized*</tspan><tspan dx="6"> 13,311 B</tspan><tspan dx="6"> 12.93 s</tspan></text>
-    <text x="535" y="470" class="label" text-anchor="middle"><tspan class="fork">-O1</tspan><tspan dx="6"> 13,537 B</tspan><tspan dx="6"> 23.37 s</tspan></text>
-    <text x="816" y="486" class="label" text-anchor="middle"><tspan class="fork">-O2</tspan><tspan dx="6"> 13,507 B</tspan><tspan dx="6"> 158 s</tspan></text>
-    <text x="1090.47" y="515.68" class="label" text-anchor="middle"><tspan class="fork">-OO</tspan><tspan dx="6"> 13,446 B</tspan><tspan dx="6"> 301 s</tspan></text>
-    <text x="206" y="789" class="label"><tspan class="rust">Optimized*</tspan><tspan dx="6"> 12,929 B</tspan><tspan dx="6"> 0.19 s</tspan></text>
-    <text x="206" y="704" class="label"><tspan class="rust">Default</tspan><tspan dx="6"> 12,929 B</tspan><tspan dx="6"> 1.39 s</tspan></text>
-
-    <text x="43" y="931">* Optimized uses the best parameters found for each tool, without searching. The Roadroller fork’s parameters were tuned with AI assistance.</text>
-    <text x="58" y="957">Roadroller and its fork use 10 advzip iterations (8,000 for Optimized). Rustroller’s Optimized build uses one 2,000-iteration Zopfli pass.</text>
+  <g transform="translate(896 0)">
+    <rect y="120" width="101" height="504" fill="#f4f6f9"/>
+    <path d="M0 120V624M101 120V624" stroke="#b4beca" stroke-dasharray="4 5"/>
+    <text class="note" x="50.5" y="510" text-anchor="middle"><tspan font-weight="bold">134 s</tspan><tspan x="50.5" dy="22">omitted</tspan></text>
+    <path d="M38 632l10 -16m5 16 10 -16" fill="none" stroke="#526276" stroke-width="2.6"/>
   </g>
+  <text class="tick" x="115" y="655" text-anchor="middle">0</text>
+  <text class="tick" x="215" y="655" text-anchor="middle">5</text>
+  <text class="tick" x="315" y="655" text-anchor="middle">10</text>
+  <text class="tick" x="415" y="655" text-anchor="middle">15</text>
+  <text class="tick" x="515" y="655" text-anchor="middle">20</text>
+  <text class="tick" x="615" y="655" text-anchor="middle">25</text>
+  <text class="tick" x="756" y="655" text-anchor="middle">155</text>
+  <text class="tick" x="856" y="655" text-anchor="middle">160</text>
+  <text class="tick" x="1077" y="655" text-anchor="middle">300</text>
+  <text class="tick" x="1177" y="655" text-anchor="middle">305</text>
+  <text class="tick" x="105" y="126" text-anchor="end">14,400</text>
+  <text class="tick" x="105" y="182" text-anchor="end">14,200</text>
+  <text class="tick" x="105" y="238" text-anchor="end">14,000</text>
+  <text class="tick" x="105" y="294" text-anchor="end">13,800</text>
+  <text class="tick" x="105" y="350" text-anchor="end">13,600</text>
+  <text class="tick" x="105" y="406" text-anchor="end">13,400</text>
+  <text class="tick" x="105" y="462" text-anchor="end">13,200</text>
+  <text class="tick" x="105" y="518" text-anchor="end">13,000</text>
+  <text class="tick" x="105" y="574" text-anchor="end">12,800</text>
+  <text class="tick" x="105" y="630" text-anchor="end">12,600</text>
+  <text class="axis" x="646" y="690" text-anchor="middle">Build time (seconds)</text>
+  <text class="axis" transform="translate(38 372) rotate(-90)" text-anchor="middle">ZIP size (bytes)</text>
+
+  <path d="M124.88 185.8L171.89 205.12L576.77 219.12L635 219.3M736 227.32L896 227.82M997 236.21L1082.99 236.48" class="stock-line"/>
+  <path d="M582.48 361.64L635 361.81M736 369.77L821.71 370.04L896 370.49M997 386.56L1090.47 387.12" class="roadroller-plus-line"/>
+  <path d="M124.88 185.8L158 142H168" class="leader" stroke="#415aa6"/>
+  <path d="M171.89 205.12L243 168H263" class="leader" stroke="#415aa6"/>
+  <path d="M118.00 593.2l15.8 15.8H196" class="leader" stroke="#D34516"/>
+  <path d="M141.40 593.2L188 542H196" class="leader" stroke="#D34516"/>
+
+  <use xlink:href="#stock" x="124.88" y="185.8"/>
+  <use xlink:href="#stock" x="171.89" y="205.12"/>
+  <use xlink:href="#stock" x="351.65" y="237.04"/>
+  <use xlink:href="#stock" x="576.77" y="219.12"/>
+  <use xlink:href="#stock" x="1082.99" y="236.48"/>
+  <use xlink:href="#roadroller-plus" x="373.56" y="424.92"/>
+  <use xlink:href="#roadroller-plus" x="582.48" y="361.64"/>
+  <use xlink:href="#roadroller-plus" x="821.71" y="370.04"/>
+  <use xlink:href="#roadroller-plus" x="1090.47" y="387.12"/>
+  <use xlink:href="#rust" x="118.00" y="593.2"/>
+  <use xlink:href="#rust" x="141.40" y="593.2"/>
+
+  <text x="178" y="148" class="label"><tspan class="flag">-O0</tspan><tspan dx="4"> 14,165 B</tspan><tspan dx="4"> 0.49 s</tspan></text>
+  <text x="273" y="174" class="label"><tspan class="flag">-O1</tspan><tspan dx="4"> 14,096 B</tspan><tspan dx="4"> 2.84 s</tspan></text>
+  <text x="351.65" y="269" class="label" text-anchor="middle"><tspan>Optimized*</tspan><tspan dx="4"> 13,982 B</tspan><tspan dx="4"> 11.83 s</tspan></text>
+  <text x="535" y="199" class="label" text-anchor="middle"><tspan class="flag">-O2</tspan><tspan dx="4"> 14,046 B</tspan><tspan dx="4"> 23.09 s</tspan></text>
+  <text x="1082.99" y="205" class="label" text-anchor="middle"><tspan class="flag">-OO</tspan><tspan dx="4"> 13,984 B</tspan><tspan dx="4"> 300 s</tspan></text>
+  <text x="373.56" y="460" class="label" text-anchor="middle"><tspan>Optimized*</tspan><tspan dx="4"> 13,311 B</tspan><tspan dx="4"> 12.93 s</tspan></text>
+  <text x="535" y="330" class="label" text-anchor="middle"><tspan class="flag">-O1</tspan><tspan dx="4"> 13,537 B</tspan><tspan dx="4"> 23.37 s</tspan></text>
+  <text x="816" y="342" class="label" text-anchor="middle"><tspan class="flag">-O2</tspan><tspan> 13,507 B</tspan><tspan> 158 s</tspan></text>
+  <text x="1090.47" y="360" class="label" text-anchor="middle"><tspan class="flag">-OO</tspan><tspan dx="4"> 13,446 B</tspan><tspan dx="4"> 301 s</tspan></text>
+  <text x="206" y="615" class="label"><tspan>Optimized*</tspan><tspan dx="4"> 12,710 B</tspan><tspan dx="4"> 0.15 s</tspan></text>
+  <text x="206" y="548" class="label"><tspan>Default</tspan><tspan dx="4"> 12,710 B</tspan><tspan dx="4"> 1.32 s</tspan></text>
+
+  <text class="note" x="24" y="732">* Optimized builds reuse the best parameters found for each tool. We tuned the Roadroller+ parameters with AI assistance.</text>
+  <text class="note" x="24" y="760">Roadroller and Roadroller+ use 10 advzip iterations (8,000 for Optimized). Rustroller’s Optimized build uses one 2,000-iteration Zopfli pass.</text>
 </svg>

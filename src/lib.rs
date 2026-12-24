@@ -16,6 +16,6 @@ mod selectors;
 
 pub use html::Page;
 pub use optimize::{Phase, Round};
-pub use pack::{PackOptions, Packed, Scores, pack_html};
+pub use pack::{BuildOptions, BuildResult, Scores, pack_html};
 pub use params::{CompressionParams, DEFAULT_MEMORY_MB};
 pub use score::Pass;

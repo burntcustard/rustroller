@@ -10,7 +10,8 @@ struct Store<'a> {
 }
 
 const SCALE: f32 = 6.;
-const MAX_COLUMNS: usize = 16;
+const MAX_SPARSE: usize = 15;
+const MAX_COLUMNS: usize = 1 + MAX_SPARSE;
 
 impl<'a> Store<'a> {
     fn new(data: &'a [u8], threads: usize) -> Result<Self, String> {
@@ -152,8 +153,8 @@ impl<'a> Store<'a> {
             }
 
             cols.push(best.1);
-            // Four additional class and successor columns bring these to 16 and 20.
-            if matches!(cols.len(), 12 | MAX_COLUMNS) {
+            // Five class and two successor columns bring these to 20 and 23.
+            if matches!(cols.len(), 13 | MAX_COLUMNS) {
                 let mut out: Vec<_> = cols[1..].iter().map(|&k| self.masks[k]).collect();
                 out.sort_unstable();
                 result.push(out);
@@ -169,4 +170,33 @@ pub fn families(data: &[u8], rate: u32, threads: usize) -> Result<Vec<Vec<u32>>,
     let alpha = [-0.5, 0.025, 0.035, 0.045];
     let groups = parallel(alpha.len(), threads, |i| Ok(store.propose(alpha[i], rate as f32)))?;
     Ok(groups.into_iter().flatten().collect())
+}
+
+// Add consecutive byte histories that the sparse ranker can miss. It
+// considers at most four set bits. Keep the decoder at the same maximum
+// width, including when a longer history crosses a memory threshold.
+pub fn neighbours(base: &[u32]) -> [Vec<u32>; 3] {
+    let replace = |masks: &mut [u32], from, to| {
+        if !masks.contains(&to)
+            && let Some(i) = masks.iter().position(|&m| m == from)
+        {
+            masks[i] = to;
+        }
+    };
+
+    let mut dense = base.to_vec();
+    // Include the previous byte alongside the second and third bytes.
+    replace(&mut dense, 0b110, 0b111);
+    for mask in [7, 15, 63, 255] {
+        if dense.len() < MAX_SPARSE && !dense.contains(&mask) {
+            dense.push(mask);
+        }
+    }
+    dense.sort_unstable();
+
+    // In the alternating history, also try closing the gap at lag four.
+    let mut linked = dense.clone();
+    replace(&mut linked, 0b10101, 0b11101);
+    linked.sort_unstable();
+    [base.to_vec(), dense, linked]
 }

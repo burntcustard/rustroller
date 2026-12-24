@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-use rustroller::{CompressionParams, PackOptions, Page};
+use rustroller::{BuildOptions, CompressionParams, Page};
 use serde_json::json;
 use std::{
     collections::{HashMap, HashSet},
@@ -16,7 +16,7 @@ const HELP: &str = r#"rustroller index.html [options]
                         Default: 1024 MB (decimal)
   -o, --output <file>   Set the archive path if the filename ends in .zip
                         Otherwise, save a copy of the finished HTML to this file
-  -s, --scores <file>   Write ZIP sizes (bytes) and the winner’s index as JSON
+  -s, --scores <file>   Write search parameters, ZIP sizes and winners as JSON
   -t, --threads <n>     Limit worker threads used for compression (1–256)
                         Default: 0 (use up to 16 based on available CPUs)
   -V, --version         Print the Rustroller version and exit
@@ -78,15 +78,15 @@ fn arguments() -> Result<(String, Flags)> {
     Ok((input.ok_or(HELP)?, flags))
 }
 
-fn read_config(path: &Path) -> Result<Option<CompressionParams>> {
-    let config = path.display();
+fn read_params(path: &Path) -> Result<Option<CompressionParams>> {
+    let display = path.display();
     let text = match fs::read_to_string(path) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(format!("{config}: {e}").into()),
+        Err(e) => return Err(format!("{display}: {e}").into()),
         Ok(s) => s,
     };
 
-    CompressionParams::from_config(&text).map_err(|e| format!("{config}: {e}").into())
+    CompressionParams::from_json(&text).map_err(|e| format!("{display}: {e}").into())
 }
 
 // Stage each file in its own directory so publication never truncates a linked file.
@@ -123,7 +123,7 @@ impl<'a> Output<'a> {
 
     // Serialize only the final check and rename. In particular, never hold
     // a lock while searching or waiting for a caller to drain stdout.
-    fn publish_config(self) -> Result<()> {
+    fn publish_params(self) -> Result<()> {
         // Publish a missing file atomically without replacing another writer's
         // parameters. Drop removes the temporary name.
         if fs::hard_link(&self.temp, self.path).is_ok() {
@@ -145,13 +145,13 @@ impl<'a> Output<'a> {
         let (lock, created) = match open() {
             Ok(lock) => lock,
             // Another writer may finish and remove its lock between create_new and open.
-            Err(e) if e.kind() == io::ErrorKind::NotFound && read_config(self.path)?.is_some() => return Ok(()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound && read_params(self.path)?.is_some() => return Ok(()),
             Err(e) => return Err(format!("{}: {e}", path.display()).into()),
         };
 
         let result = (|| {
             lock.lock()?;
-            if read_config(self.path)?.is_none() {
+            if read_params(self.path)?.is_none() {
                 self.publish()?;
             }
             Ok(())
@@ -208,8 +208,8 @@ fn run() -> Result<()> {
     let (input, flags) = arguments()?;
     let path = |k: &str| flags.get(k).map(String::as_str);
     let dir = Path::new(&input).parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
-    let config = dir.join("rustroller.json");
-    let params = read_config(&config)?;
+    let params_path = dir.join("rustroller.json");
+    let params = read_params(&params_path)?;
     let (zip, text) = match path("--output").map(Path::new) {
         Some(file) if file.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("zip")) => (file, None),
         file => (Path::new("packed.zip"), file),
@@ -221,7 +221,7 @@ fn run() -> Result<()> {
     if max_memory_mb == Some(0) {
         return Err("--memory requires a positive number of decimal MB".into());
     }
-    let opts = PackOptions { params, max_memory_mb, threads: number("--threads")?.unwrap_or(0) as usize };
+    let options = BuildOptions { params, max_memory_mb, threads: number("--threads")?.unwrap_or(0) as usize };
 
     let html = if input == "-" {
         io::read_to_string(io::stdin())?
@@ -236,48 +236,48 @@ fn run() -> Result<()> {
             .map(Path::new)
             .chain(page.script_path())
             .chain(text)
-            .chain([config.as_path(), zip]),
+            .chain([params_path.as_path(), zip]),
     )?;
 
-    let packed = page
-        .pack(&opts)
-        .map_err(|e| if opts.params.is_some() { format!("using {}: {e}", config.display()) } else { e })?;
-    let s = &packed.params;
-    let scores = &packed.scores;
+    let result = page
+        .pack(&options)
+        .map_err(|e| if options.params.is_some() { format!("using {}: {e}", params_path.display()) } else { e })?;
+    let params = &result.params;
+    let scores = &result.scores;
 
-    // Stage everything, then resolve the config lock before publishing other files. Publish the ZIP last.
+    // Stage everything, then resolve the parameter file lock before publishing other files. Publish the ZIP last.
     let mut files = Vec::new();
-    if opts.params.is_none() && read_config(&config)?.is_none() {
-        files.push(Output::stage(&config, &serde_json::to_vec_pretty(s)?)?);
+    if options.params.is_none() && read_params(&params_path)?.is_none() {
+        files.push(Output::stage(&params_path, &serde_json::to_vec_pretty(params)?)?);
     }
     if let Some(file) = path("--scores") {
         files.push(Output::stage(Path::new(file), &serde_json::to_vec(scores)?)?);
     }
     if let Some(file) = text {
-        files.push(Output::stage(file, packed.html.as_bytes())?);
+        files.push(Output::stage(file, result.html.as_bytes())?);
     }
-    files.push(Output::stage(zip, &packed.zip)?);
+    files.push(Output::stage(zip, &result.zip)?);
 
     if text.is_none() {
         let mut stdout = io::stdout().lock();
-        stdout.write_all(packed.html.as_bytes())?;
+        stdout.write_all(result.html.as_bytes())?;
         stdout.flush()?;
     }
     for file in files {
-        if file.path == config {
-            file.publish_config()?;
+        if file.path == params_path {
+            file.publish_params()?;
         } else {
             file.publish()?;
         }
     }
 
     let summary = json!({
-        "encoder":"rust","scorer":"rust","threads":packed.threads,"candidates":scores.sizes.len(),
+        "encoder":"rust","scorer":"rust","threads":result.threads,"candidates":scores.sizes.len(),
         "finalists":scores.sizes.iter().flatten().count(),"finishMicros":scores.finish_micros,
-        "selectedIterations":packed.selected_iterations,"memoryMB":s.max_memory_mb,"contextBytes":s.context_bytes(),
+        "selectedIterations":result.selected_iterations,"memoryMB":params.max_memory_mb,"contextBytes":params.context_bytes(),
         "probes":scores.rounds.iter().map(|r|r.sizes.len()).sum::<usize>(),
-        "scriptBytes":packed.script_bytes,"zipBytes":packed.zip.len(),
-        "ansOffset":s.ans_offset,"keptFirst":scores.release.kept_first
+        "scriptBytes":result.script_bytes,"zipBytes":result.zip.len(),
+        "ansOffset":params.ans_offset,"keptFirst":scores.release.kept_first
     });
     eprintln!("{summary}");
     Ok(())

@@ -1,5 +1,5 @@
-//! JS decoder ported from Roadroller by Kang Seonghoon (2021, MIT) and the
-//! hierarchical mixer fork. Greek letters stand in for single-letter JS names.
+//! JS decoder ported from Roadroller by Kang Seonghoon (2021, MIT) and Roadroller+.
+//! Greek letters stand in for single-letter JS names.
 
 use crate::params::{CompressionParams, rounded_contexts};
 use crate::prepare::Prepared;
@@ -25,26 +25,34 @@ fn ratio(n: u32, d: u32) -> String {
 
 // Single-digit lags can share a string with 0 as the separator. With just
 // a few models, literal arrays save the cost of parsing that string.
-fn selectors(o: &CompressionParams) -> String {
-    let short = o.columns() > 4 && o.sparse_selectors.iter().all(|&s| s < 512);
+fn selectors(params: &CompressionParams) -> String {
+    let short = params.columns() > 4 && params.sparse_selectors.iter().all(|&s| s < 512);
     let (start, separator, word, end) =
         if short { ("'", "0", "w", "'.split(0).map(δ=>[...δ])") } else { ("[[", "],[", "'w'", "]]") };
     let mut code = String::from(start);
 
-    // Two class masks (3 and 15) followed by the byte and pair successors.
-    // Space coerces to lag zero, "s" selects the pair and "w" reads ο.NaN.
-    if o.class_models {
-        code.push_str(if short { "21043210" } else { "2,1],[4,3,2,1],[" });
+    // Space coerces to lag zero and "w" reads the word hash. The pair
+    // uses a dummy lag. Its column index selects the pair lookup.
+    if params.class_models {
+        for mask in crate::params::CLASS_MASKS {
+            for lag in (1..=mask.ilog2() + 1).rev() {
+                write!(code, "{lag}").unwrap();
+                if !short && lag > 1 {
+                    code.push(',');
+                }
+            }
+            code.push_str(separator);
+        }
     }
-    if o.byte_successor {
+    if params.byte_successor {
         code.push_str(if short { " 0" } else { "0],[" });
     }
-    if o.pair_successor {
-        code.push_str(if short { "s0" } else { "'s'],[" });
+    if params.pair_successor {
+        code.push_str(if short { "20" } else { "2],[" });
     }
 
     let mut between = "";
-    for &mask in &o.sparse_selectors {
+    for &mask in &params.sparse_selectors {
         code.push_str(between);
         between = separator;
         let mut bits = mask & 0x7fff_ffff;
@@ -55,7 +63,7 @@ fn selectors(o: &CompressionParams) -> String {
         }
     }
 
-    if o.word_model {
+    if params.word_model {
         code.push_str(between);
         code.push_str(word);
     }
@@ -142,104 +150,124 @@ fn dictionary(p: &Prepared, body: &mut String) -> String {
     "κ".to_owned()
 }
 
-fn update_count(o: &CompressionParams) -> String {
-    let max = o.model_max_count;
-    if o.miss_cap == 0 {
+fn update_count(params: &CompressionParams) -> String {
+    let max = params.model_max_count;
+    if params.miss_cap == 0 {
         return format!("κ[δ]+=κ[δ]<{max}");
     }
 
-    let condition = if o.surprise {
-        "Math.abs(β*θ/2-π[δ])>θ*3/16".to_owned()
+    let condition = if params.surprise {
+        "Math.abs(α)>θ*3/16".to_owned()
     } else {
-        format!("π[δ]>>{}^β", o.precision - 1)
+        format!("π[δ]>>{}^β", params.precision - 1)
     };
-    format!("κ[δ]=Math.min(κ[δ]+1,{condition}?{}:{max})", o.miss_cap)
+    format!("κ[δ]=Math.min(1+κ[δ],{condition}?{}:{max})", params.miss_cap)
 }
 
 // Preserve the order of the encoder's floating-point operations.
-fn decoder(o: &CompressionParams, n: usize, len: usize, quotes: &[u8]) -> String {
+fn decoder(params: &CompressionParams, n: usize, len: usize, quotes: &[u8]) -> String {
+    // Read each lag once per output byte. Repeated array lookups inside both
+    // mixer passes are expensive at seven bits times every model column.
+    let (shift_lags, second) = if params.lag3_pairs { ("ψ=ξ,ξ=ο[λ-2],", "ξ") } else { ("", "ο[λ-2]") };
     // Marker bits keep the prefix, history and pair rows disjoint.
-    let shared = match o.history {
+    let shared = match params.history {
         0 => "ω[τ]".to_owned(),
+        2 | 3 if params.lag3_pairs => {
+            let byte = if params.history == 2 { "ξ" } else { "ψ" };
+            format!("ω[(256|{byte})*{n}+τ]")
+        }
         lag => format!("ω[(256|ο[λ-{lag}])*{n}+τ]"),
     };
     let transition = format!("ω[(μ<<8|ν)*{n}+τ]");
-    let lag3 = format!("ω[(512|ο[λ-3])*{n}+τ]");
-    let (extra, learn) = match (o.transition_model, o.lag3_model) {
-        (true, true) => (format!("+({transition}+{lag3})"), format!(",{transition}+=α*2,{lag3}+=α/2")),
+    // The unused high bit of the prefix row selects bytes one and three.
+    // A separate row above 65535 depends on bytes two and three.
+    let skip = format!("ω[(μ<<8|128|ψ)*{n}+τ]");
+    let old = format!("ω[({}|ξ<<7|ψ)*{n}+τ]", power(16, params.precision));
+    let (extra, learn) = match (params.transition_model, params.lag3_pairs) {
+        (true, true) => (format!("+({transition}+{skip}+{old})"), format!(",{transition}+=α*2,{skip}+=α,{old}+=α")),
         (true, false) => (format!("+{transition}"), format!(",{transition}+=α*2")),
-        (false, true) => (format!("+{lag3}"), format!(",{lag3}+=α/2")),
+        (false, true) => (format!("+({skip}+{old})"), format!(",{skip}+=α,{old}+=α")),
         (false, false) => (String::new(), String::new()),
     };
 
     let init = format!("ο=[τ=ρ=λ={}0]", if quotes.is_empty() { "" } else { "χ=" });
     let emit = match quotes {
-        [] if o.word_model || o.byte_successor || o.pair_successor => "ο[λ++]=ν-=128".to_owned(),
+        [] if params.word_model || params.byte_successor || params.pair_successor => "ο[λ++]=ν-=128".to_owned(),
         [] => "ο[λ++]=ν-128".to_owned(),
         _ => format!("ο[λ++]=ν-=128,χ=χ?ν-χ&&χ:{}", quote_start(quotes)),
     };
-    let word = if o.word_model { ",ο.NaN=ν>64&ν<123&&(ο.NaN|0)*997+ν|0" } else { "" };
+    // Fold case for the letter test only. A dot seeds the next word with one.
+    let word = if params.word_model { ",ο[0/0]=(ν|32)-97>>>0<26?(ο[0/0]|0)*997+ν|0:ν==46" } else { "" };
 
     // Complementing the marked byte and pair gives disjoint negative
     // indices below -128. Missing lags can only access -31 through -1.
-    let (load, remember) = if o.byte_successor { ("ο[λ]=ο[~μ],", ",ο[~μ]=ο[~μ]<<12|ν") } else { ("", "") };
-    let remember_pair = if o.pair_successor { ",ο[~j]=ν" } else { "" };
+    let (load, remember) =
+        if params.byte_successor { ("ο[λ]=ο[~μ],", ",ο[~μ]=ο[~μ]<<12|ν") } else { ("", "") };
+    let remember_pair = if params.pair_successor { ",ο[~γ]=ν" } else { "" };
 
-    let bias = if o.mixer_bias { ".1+" } else { "" };
-    let rate = o.recip_learning_rate;
-    let factor = if rate == o.pair_recip_learning_rate {
+    let bias = if params.mixer_bias { ".1+" } else { "" };
+    let rate = params.recip_learning_rate;
+    let factor = if rate == params.pair_recip_learning_rate {
         String::new()
     } else {
-        format!("*{}", ratio(rate, o.pair_recip_learning_rate))
+        format!("*{}", ratio(rate, params.pair_recip_learning_rate))
     };
 
-    let precision = o.precision;
+    let precision = params.precision;
     let width = precision + 1;
     let scale = power(precision, precision);
     let shift = 29 - precision;
-    let update = update_count(o);
-    let base = match o.model_recip_base_count {
+    let update = update_count(params);
+    let delta = format!("β*{scale}-π[δ]");
+    let delta = if params.surprise { format!("(α={delta})") } else { delta };
+    let base = match params.model_recip_base_count {
         1 => "1".to_owned(),
         2 => ".5".to_owned(),
         5 => ".2".to_owned(),
         10 => ".1".to_owned(),
         other => format!("1/{other}"),
     };
-    let selectors = selectors(o);
-    let table = power(o.context_bits, precision);
-    let symbol = if o.pair_successor { "ο[δ=='s'?~j:λ-δ]" } else { "ο[λ-δ]" };
-    let (map_args, symbol) = if o.class_models {
-        ("(δ,τ)", format!("((δ={symbol})>63&&τ<2?δ&96:δ)"))
+
+    let table = power(params.context_bits, precision);
+    let pair = crate::params::CLASS_MASKS.len() * usize::from(params.class_models) + usize::from(params.byte_successor);
+    let symbol = if params.pair_successor { format!("ο[τ=={pair}?~γ:λ-δ]") } else { "ο[λ-δ]".to_owned() };
+    let (map_args, symbol) = if params.class_models {
+        (
+            "(δ,τ)",
+            format!("((δ={symbol})>47&&τ<{}?δ<58?48:(δ|32)-97>>>0<26?δ&96:δ:δ)", crate::params::CLASS_MASKS.len()),
+        )
     } else {
-        ("δ", symbol.to_owned())
+        (if params.pair_successor { "(δ,τ)" } else { "δ" }, symbol)
     };
     let salt = if quotes.is_empty() { "" } else { "+(χ&&129)" };
     let lower_bound = power(22, precision);
 
-    // Parse selectors (v) once and hash history (b) once per byte.
+    // Keep the previous byte in ν. The first byte uses 128|undefined, and
+    // setting the marker bit again also works when ν already includes it.
     // Only the prefix and the resulting model addresses change per bit.
     format!(
-        "for({init},v={selectors};λ<{len};{emit}{word}{remember}{remember_pair})\
-        for(μ=128|ο[λ-1],j=μ<<7|ο[λ-2],{load}ν=1,b=v.map({map_args}=>(α=0,δ.map(δ=>α=α*997+{symbol}|0),α*997{salt}));ν<128;ε=φ.map((δ,τ)=>(α=π[δ]+.5,α=Math.log(α/(θ/2-α)),\
-        Σ-=({shared}+{bias}ω[μ*{n}+τ]+ω[j*{n}+τ]+ω[ν*{n}+τ]{extra})*α,α/{rate})),\
+        "for({init};λ<{len};{emit}{word}{remember}{remember_pair})\
+        for({shift_lags}μ=128|ν,γ=μ<<7|{second},{load}ν=1,η=ζ.map({map_args}=>(α=0,δ.map(δ=>α=α*997+{symbol}|0),α*997{salt}));ν<128;ε=φ.map((δ,τ)=>(α=π[δ]+.5,\
+        Σ-=({shared}+{bias}ω[μ*{n}+τ]+ω[γ*{n}+τ]+ω[ν*{n}+τ]{extra})*(α=Math.log(α/(θ/2-α))),α/{rate})),\
         Σ=~-θ/(1+Math.exp(Σ))|1,β=τ%θ<Σ,\
         τ=τ%θ+(β?Σ:θ-Σ)*(τ>>{width})-!β*Σ,\
-        φ.map((δ,τ)=>(α=π[δ]+=(β*{scale}-π[δ]<<{shift})/(({update})+{base})>>{shift},\
-        α=(β-Σ/θ)*ε[τ],{shared}+=α,ω[μ*{n}+τ]+=α,ω[j*{n}+τ]+=α{factor},ω[ν*{n}+τ]+=α{learn})),\
+        φ.map((δ,τ)=>(α=π[δ]+=({delta}<<{shift})/(({update})+{base})>>{shift},\
+        α=(β-Σ/θ)*ε[τ],{shared}+=α,ω[μ*{n}+τ]+=α,ω[γ*{n}+τ]+=α{factor},ω[ν*{n}+τ]+=α{learn})),\
         ν+=ν+β)\
-        for(Σ=0,φ=b.map((δ,τ)=>({table}-1&δ+ν)*{n}+τ);τ<{lower_bound};τ=τ*64|ι.charCodeAt(ρ++)&63);"
+        for(Σ=0,φ=η.map((δ,τ)=>({table}-1&δ+ν)*{n}+τ);τ<{lower_bound};τ=τ*64|ι.charCodeAt(ρ++)&63);"
     )
 }
 
 /// The payload uses safe six-bit digits. Only the decoder needs name substitution.
-pub fn render(p: &Prepared, o: &CompressionParams, payload: &str, quotes: &[u8]) -> Result<String, String> {
-    o.validate()?;
+pub fn render(p: &Prepared, params: &CompressionParams, payload: &str, quotes: &[u8]) -> Result<String, String> {
+    params.validate()?;
     if p.abbrs.iter().any(|(_, c)| !c.is_ascii()) {
         return Err("invalid decoder abbreviation".to_owned());
     }
 
-    let n = o.columns();
-    let mut body = decoder(o, n, p.code.len(), quotes);
+    let n = params.columns();
+    let selectors = selectors(params);
+    let mut body = decoder(params, n, p.code.len(), quotes);
     let mut output = dictionary(p, &mut body);
 
     // Restore the original UTF-16 units only after expanding the dictionary.
@@ -247,30 +275,38 @@ pub fn render(p: &Prepared, o: &CompressionParams, payload: &str, quotes: &[u8])
         output.push_str(r".replace(/\0(....)/g,(_,x)=>String.fromCharCode('0x'+x))");
     }
 
-    let (mant, exp, _) = rounded_contexts((n as u64) << o.context_bits);
-    let bits = o.precision.next_power_of_two().max(8);
-    let count_bits = if o.model_max_count < 128 { 8 } else { 16 };
-    let width = o.precision + 1;
-    let rows = if o.transition_model { 65536 } else { 32768 };
+    let (mant, exp, _) = rounded_contexts((n as u64) << params.context_bits);
+    let bits = params.precision.next_power_of_two().max(8);
+    let count_bits = if params.model_max_count < 128 { 8 } else { 16 };
+    let width = params.precision + 1;
+    let rows = if params.lag3_pairs {
+        81920
+    } else if params.transition_model {
+        65536
+    } else {
+        32768
+    };
     let weights = format!("Array({}e5).fill(0)", (n * rows).div_ceil(100000));
-    let predictions = format!("new Uint{bits}Array({mant}e{exp}).fill(1<<{})", o.precision - 1);
+    let predictions = format!("new Uint{bits}Array({mant}e{exp}).fill(1<<{})", params.precision - 1);
     let counts = format!("new Uint{count_bits}Array({mant}e{exp})");
 
     // The decoder runs in its own scope. The outer eval runs the game in
     // the page's scope, after all decoder temporaries have gone out of scope.
-    let order = "ιθωπκΣαβδελμνορτφχ";
-    let names = if quotes.is_empty() { "gnoCpfamMAdhtiNrs" } else { "gnoCpfamMAdhtiNrse" };
+    let order = "ιθωπκΣαβδελμνορτφηζγξψχ";
+    let names = if quotes.is_empty() { "wihMnamotgcprltedfxjuv" } else { "wihMnamotgcprltedfxjuvs" };
     let mut script = format!("eval(((ι,θ=1<<{width},ω={weights},π={predictions},κ={counts}");
     let mut ids = [None; 128];
     for (c, id) in order.chars().zip(names.chars()) {
         ids[c as usize & 127] = Some(id);
-        // The first five have initializers above. δ is local to map callbacks.
-        if !"ιθωπκδ".contains(c) {
+        // Map parameters δ and τ shadow the payload cursor and rANS state.
+        // The lag variables and selector list are declared below.
+        if !"ιθωπκδηζγξψ".contains(c) {
             script.push(',');
             script.push(id);
         }
     }
-    write!(script, ",b,v,j)=>{{{body}return {output}}})('").unwrap();
+    let lags = if params.lag3_pairs { ",ξ,ψ" } else { "" };
+    write!(script, ",η,γ{lags},ζ={selectors})=>{{{body}return {output}}})('").unwrap();
 
     let mut result = String::with_capacity(payload.len() + script.len() + 3);
     for c in script.chars() {
@@ -287,22 +323,25 @@ mod tests {
 
     #[test]
     fn context_offsets_use_single_digit_form_only_when_possible() {
-        let mut o = CompressionParams {
+        let mut params = CompressionParams {
             word_model: true,
             sparse_selectors: vec![0, 1, 5, 256],
             ..CompressionParams::default()
         };
-        assert_eq!(selectors(&o), "'01031090w'.split(0).map(δ=>[...δ])");
-        o.class_models = true;
-        o.byte_successor = true;
-        assert_eq!(selectors(&o), "'21043210 001031090w'.split(0).map(δ=>[...δ])");
-        o.sparse_selectors.push(513);
-        o.pair_successor = true;
-        assert_eq!(selectors(&o), "[[2,1],[4,3,2,1],[0],['s'],[],[1],[3,1],[9],[10,1],['w']]");
-        o.class_models = false;
-        o.byte_successor = false;
-        o.word_model = false;
-        assert_eq!(selectors(&o), "[['s'],[],[1],[3,1],[9],[10,1]]");
+        assert_eq!(selectors(&params), "'01031090w'.split(0).map(δ=>[...δ])");
+        params.class_models = true;
+        params.byte_successor = true;
+        assert_eq!(selectors(&params), "'102103210543210876543210 001031090w'.split(0).map(δ=>[...δ])");
+        params.sparse_selectors.push(513);
+        params.pair_successor = true;
+        assert_eq!(
+            selectors(&params),
+            "[[1],[2,1],[3,2,1],[5,4,3,2,1],[8,7,6,5,4,3,2,1],[0],[2],[],[1],[3,1],[9],[10,1],['w']]"
+        );
+        params.class_models = false;
+        params.byte_successor = false;
+        params.word_model = false;
+        assert_eq!(selectors(&params), "[[2],[],[1],[3,1],[9],[10,1]]");
 
         assert_eq!(quote_start(&[96, 34]), "ν%62==34&&ν");
         assert_eq!(ratio(1, 1_000_000), "0.000001");

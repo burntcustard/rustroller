@@ -3,7 +3,7 @@ use crate::{hash::Hash, symbols::*, util::*};
 
 // Each literal stores its byte in value and has distance zero. A match
 // stores its length and a positive distance. Offsets fit a ZIP32 entry.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Eq, PartialEq, Hash)]
 pub struct Token {
     pub start: u32,
     pub value: u16,

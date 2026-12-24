@@ -11,11 +11,12 @@ use crate::{
 };
 use serde::Serialize;
 
+/// Controls for one build. The default starts a fresh search.
 #[derive(Clone, Debug, Default)]
-pub struct PackOptions {
+pub struct BuildOptions {
     /// Reuse saved compression parameters or search for them when omitted.
     pub params: Option<CompressionParams>,
-    /// Decoder memory budget for this build. Defaults to 1024 MB.
+    /// Combined limit for the decoder's two context arrays in decimal MB. Defaults to 1024.
     pub max_memory_mb: Option<u32>,
     /// Maximum worker threads. Zero selects up to 16 based on available CPUs.
     pub threads: usize,
@@ -33,8 +34,9 @@ pub struct Scores {
     pub finish_micros: u64,
 }
 
+/// The packed page, its ZIP and the parameters and scores from this build.
 #[derive(Debug)]
-pub struct Packed {
+pub struct BuildResult {
     pub script_bytes: usize,
     pub html: String,
     pub zip: Vec<u8>,
@@ -73,12 +75,12 @@ impl Page<'_> {
     pub(crate) fn render(
         &self,
         prepared: &Prepared,
-        o: &CompressionParams,
+        params: &CompressionParams,
         masses: &[i32],
         quotes: &[u8],
     ) -> Result<String, String> {
-        let payload = encode(masses, o.precision, o.ans_offset);
-        self.wrap(&render(prepared, o, &payload, quotes)?)
+        let payload = encode(masses, params.precision, params.ans_offset);
+        self.wrap(&render(prepared, params, &payload, quotes)?)
     }
 }
 
@@ -90,62 +92,59 @@ fn offsets(initial: u32) -> impl Iterator<Item = u32> {
 }
 
 /// Pack one HTML page, resolving local scripts from the working directory.
-pub fn pack_html(page: &str, opts: &PackOptions) -> Result<Packed, String> {
-    Page::parse(page, std::path::Path::new("."))?.pack(opts)
+pub fn pack_html(page: &str, options: &BuildOptions) -> Result<BuildResult, String> {
+    Page::parse(page, std::path::Path::new("."))?.pack(options)
 }
 
 impl Page<'_> {
-    pub fn pack(&self, opts: &PackOptions) -> Result<Packed, String> {
+    pub fn pack(&self, options: &BuildOptions) -> Result<BuildResult, String> {
         let source = self.source.as_ref();
         if source.is_empty() {
             return Err("no JavaScript to pack".into());
         }
 
-        let thread_limit = match opts.threads {
+        let thread_limit = match options.threads {
             0 => std::thread::available_parallelism().map_or(1, |n| n.get().min(16)),
-            1..=256 => opts.threads,
+            1..=256 => options.threads,
             _ => return Err("expected 0-256 threads".into()),
         };
 
-        let memory = opts.max_memory_mb.unwrap_or(DEFAULT_MEMORY_MB);
-        let Search { finalists, rounds } = if let Some(mut base) = opts.params.clone() {
-            // In-memory Rust callers can also pass a previously resolved model.
-            if memory != base.max_memory_mb {
-                base.max_memory_mb = memory;
-                base.context_bits = 0;
+        let max_memory_mb = options.max_memory_mb.unwrap_or(DEFAULT_MEMORY_MB);
+        let Search { finalists, rounds } = if let Some(mut params) = options.params.clone() {
+            // Recalculate the context width when a rebuild changes the memory budget.
+            if max_memory_mb != params.max_memory_mb {
+                params.max_memory_mb = max_memory_mb;
+                params.context_bits = 0;
             }
-            base.resolve()?;
+            params.resolve()?;
 
-            let input = if base.verbatim {
-                Prepared { code: source.to_owned(), abbrs: vec![], max_abbreviations: 0, restore_unicode: false }
-            } else {
-                prepare(source, base.dynamic_models != 0, base.num_abbreviations)?
-            };
-            let f = Predictor::default().features(&base, input.code.as_bytes())?;
-            let masses = f.mix(&base);
-            let saved = Finalist { model: base, masses, quotes: f.quotes, input };
+            let input = prepare(source, params.dynamic_models != 0, params.num_abbreviations)?;
+            let f = Predictor::default().features(&params, input.code.as_bytes(), thread_limit)?;
+            let masses = f.mix(&params);
+            let saved = Finalist { params, masses, quotes: f.quotes, input };
             Search { finalists: vec![saved], rounds: vec![] }
         } else {
-            let initial = CompressionParams::initial_search(memory);
+            let initial = CompressionParams::initial_search(max_memory_mb);
             discover(source, self, initial, thread_limit)?
         };
 
-        // Each model's terminal states share its prediction stream.
-        let initial = finalists[0].model.ans_offset;
+        // Each finalist's terminal states share its prediction stream.
+        let initial = finalists[0].params.ans_offset;
         let states: Vec<_> = if rounds.is_empty() { vec![initial] } else { offsets(initial).collect() };
         let candidate = |i: usize| CompressionParams {
             ans_offset: states[i % states.len()],
-            ..finalists[i / states.len()].model.clone()
+            ..finalists[i / states.len()].params.clone()
         };
         let render = |i: usize| {
-            let model = &finalists[i / states.len()];
-            self.render(&model.input, &candidate(i), &model.masses, &model.quotes)
+            let finalist = &finalists[i / states.len()];
+            self.render(&finalist.input, &candidate(i), &finalist.masses, &finalist.quotes)
         };
         let total = finalists.len() * states.len();
         let mut ids: Vec<_> = (0..total).collect();
         let score = |ids: &[usize], levels: &[u64]| score(total, ids, thread_limit, levels, render);
 
-        // With one saved page, take the 100-iteration checkpoint inside the final run.
+        // Screening skips the extra Huffman search. Revisit its checkpoint in
+        // every release run so saved parameters reproduce the same stream.
         let mut screen = if ids.len() > 1 {
             let first = score(&ids, &LEVELS[..1])?;
             let pass = &first.pass;
@@ -158,8 +157,7 @@ impl Page<'_> {
         // Bare Wasm has no clock. The web worker times the whole build.
         #[cfg(not(target_arch = "wasm32"))]
         let start = std::time::Instant::now();
-        let levels = if screen.is_some() { &LEVELS[1..] } else { LEVELS };
-        let mut last = score(&ids, levels)?;
+        let mut last = score(&ids, LEVELS)?;
         #[cfg(not(target_arch = "wasm32"))]
         let finish_micros = start.elapsed().as_micros() as u64;
         #[cfg(target_arch = "wasm32")]
@@ -180,6 +178,6 @@ impl Page<'_> {
         let script_bytes = html.len() - self.prefix.len() - self.suffix.len();
         let screen = screen.map(|first| first.pass);
         let scores = Scores { winner, sizes, screen, release, rounds, finish_micros };
-        Ok(Packed { script_bytes, html, zip, params, scores, threads, selected_iterations })
+        Ok(BuildResult { script_bytes, html, zip, params, scores, threads, selected_iterations })
     }
 }
