@@ -93,13 +93,13 @@ For CommonJS, use `const { pack } = require('rustroller')`. The package also exp
 
 ### Search and rebuild times
 
-![ZIP size & build time for Unicorn Mining Co. Rustroller produced a 12,952-byte ZIP in 1.41 s on the first build and 0.18 s with saved parameters.](benchmark/unicorn-mining-co.svg)
+![ZIP size & build time for Unicorn Mining Co. Rustroller produced a 12,929-byte ZIP in 1.58 s on the first build and 0.21 s with saved parameters.](benchmark/unicorn-mining-co.svg)
 
 ### Defaults across three games
 
 ![Median ZIP sizes and build times for Roadroller + advzip, Roadroller fork + advzip and Rustroller. Rustroller produced the smallest ZIP in the least time for each game.](benchmark/comparison.svg)
 
-Compared with Roadroller + advzip, Rustroller produced **8.3–10.6% smaller ZIPs** in **48–55% less time**.
+Compared with Roadroller + advzip, Rustroller produced **8.5–10.8% smaller ZIPs** in **45–53% less time**.
 
 Both charts use [advzip](benchmark/README.md#roadroller-comparisons) for Roadroller and its fork, and built-in Zopfli for Rustroller. Build times cover startup through ZIP creation on an Intel Core Ultra X7 358H using the [same inputs](benchmark/README.md#examples).
 
@@ -107,9 +107,9 @@ Both charts use [advzip](benchmark/README.md#roadroller-comparisons) for Roadrol
 
 - **Input and output** — Rustroller reads one HTML file, packs its inline or local JavaScript and compresses the resulting page into a ZIP.
 - **Decoder** — Temporary variables stay inside a function. The game runs outside it and can access named elements and global variables.
-- **Prediction** — Rustroller also models character classes and byte transitions. Its mixer combines byte histories with the current bit prefix, then applies secondary symbol estimation (SSE).
-- **Parameter search** — Up to six deterministic rounds tune byte-history patterns, learning rates, precision, counts and abbreviations. Rustroller tries `surprise` both on and off before choosing byte histories and again when tuning prediction counts. With `surprise` on, even a correct but uncertain prediction can reduce the model’s confidence. Rustroller then tests four SSE parameter pairs across 33 rANS terminal states each.
-- **ZIP scoring** — Roadroller estimates compressed size. Rustroller scores all 132 pages with 100 iterations of [customized Zopfli](vendor/zopfli/README.md), then runs 2,000 iterations on the first candidate and all tied winners. It keeps the smallest ZIP across both passes. Saved parameters need just one 2,000-iteration pass.
+- **Prediction** — Rustroller can model words, character classes and the bytes that usually follow a byte or a pair of bytes. Its mixer can also use the previous byte with the current bit prefix, the byte three positions back and an initial bias.
+- **Parameter search** — Up to eight deterministic rounds tune predictors, byte histories, learning rates, precision, counts and abbreviations. Rustroller tries predictors individually and in combinations, including simpler models that save decoder bytes on short scripts. It checks `surprise` both before choosing byte histories and when tuning counts. With `surprise` on, even a correct but uncertain prediction can reduce the model’s confidence.
+- **ZIP scoring** — Rustroller takes the four distinct pages with the smallest ZIPs from the initial search and tests 33 rANS terminal states per model. It scores all 132 pages with 100 iterations of [customized Zopfli](vendor/zopfli/README.md), then runs 2,000 iterations on the first candidate and all tied winners. It keeps the smallest ZIP across both passes. Saved parameters need just one 2,000-iteration pass.
 - **Memory** — Roadroller defaults to 150 MiB and Rustroller to 1024 MB. During packing, Rustroller allocates contexts in 32-entry pages and shares a log-odds table across predictions.
 
 ## Development
