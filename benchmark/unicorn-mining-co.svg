@@ -101,6 +101,6 @@
   <text x="206" y="615" class="label"><tspan>Optimized*</tspan><tspan dx="4"> 12,710 B</tspan><tspan dx="4"> 0.15 s</tspan></text>
   <text x="206" y="548" class="label"><tspan>Default</tspan><tspan dx="4"> 12,710 B</tspan><tspan dx="4"> 1.32 s</tspan></text>
 
-  <text class="note" x="24" y="732">* Optimized builds reuse the best parameters found for each tool, and the Roadroller+ parameters were tuned with AI assistance.</text>
-  <text class="note" x="24" y="760">Roadroller and Roadroller+ use 10 advzip iterations (8,000 for Optimized). Rustroller’s Optimized build uses one 2,000-iteration Zopfli pass.</text>
+  <text class="note" x="24" y="732">* Optimized builds reused the best parameters found for each tool, and the Roadroller+ parameters were tuned with AI assistance.</text>
+  <text class="note" x="24" y="760">Roadroller and Roadroller+ used 10 advzip iterations (8,000 for Optimized). Rustroller’s Optimized build used one 2,000-iteration Zopfli pass.</text>
 </svg>
