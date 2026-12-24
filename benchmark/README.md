@@ -43,7 +43,7 @@ In the first chart, each Roadroller optimization level combines one recorded CLI
 
 The three-game chart shows median ZIP sizes and build times from five fresh builds per tool and game, rotating the order. Each packer used its default parameters. Both Roadroller versions used Node.js seeds 1–5. Timings include ZIP creation and recompression.
 
-Both charts use the same fresh Rustroller measurements. We alternated the previous and current builds to limit the effect of changes in machine speed. The Optimized point for Unicorn Mining Co uses the median of five more builds in the same directory with the generated `rustroller.json`. Each rebuild skipped the search and produced a byte-identical ZIP.
+Both charts use the same fresh Rustroller measurements. We rotated the current build with two earlier builds to limit the effect of changes in machine speed. The Optimized point for Unicorn Mining Co uses the median of five more builds in the same directory with the generated `rustroller.json`. Each rebuild skipped the search and produced a byte-identical ZIP.
 
 To reproduce Rustroller’s five-run medians with the `x86-64-v3` build and automatic threading, run this command on the same machine.
 

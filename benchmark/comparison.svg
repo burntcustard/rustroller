@@ -28,7 +28,7 @@
     <path class="fork" d="M0 219h194.78"/><text x="202.78" y="225">13,653 B</text>
     <path class="fork time" d="M0 245h141.72"/><text x="149.72" y="251">5.96 s</text>
     <path class="rust" d="M0 308h184.45"/><text x="192.45" y="314">12,929 B</text>
-    <path class="rust time" d="M0 334h37.57"/><text x="45.57" y="340">1.58 s</text>
+    <path class="rust time" d="M0 334h33.05"/><text x="41.05" y="340">1.39 s</text>
   </g>
   <g transform="translate(592 12)">
     <text class="game" x="141" y="90">Tiny Yurts</text>
@@ -37,7 +37,7 @@
     <path class="fork" d="M0 219h183.20"/><text x="191.20" y="225">12,841 B</text>
     <path class="fork time" d="M0 245h197.12"/><text x="205.12" y="251">8.29 s</text>
     <path class="rust" d="M0 308h170.06"/><text x="178.06" y="314">11,920 B</text>
-    <path class="rust time" d="M0 334h43.28"/><text x="51.28" y="340">1.82 s</text>
+    <path class="rust time" d="M0 334h38.76"/><text x="46.76" y="340">1.63 s</text>
   </g>
   <g transform="translate(908 12)">
     <text class="game" x="141" y="90">20461 Dioretsa</text>
@@ -46,6 +46,6 @@
     <path class="fork" d="M0 219h150.44"/><text x="158.44" y="225">10,545 B</text>
     <path class="fork time" d="M0 245h119.36"/><text x="127.36" y="251">5.02 s</text>
     <path class="rust" d="M0 308h142.05"/><text x="150.05" y="314">9,957 B</text>
-    <path class="rust time" d="M0 334h33.05"/><text x="41.05" y="340">1.39 s</text>
+    <path class="rust time" d="M0 334h27.11"/><text x="35.11" y="340">1.14 s</text>
   </g>
 </svg>

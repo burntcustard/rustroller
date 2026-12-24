@@ -93,13 +93,13 @@ For CommonJS, use `const { pack } = require('rustroller')`. The package also exp
 
 ### Search and rebuild times
 
-![ZIP size & build time for Unicorn Mining Co. Rustroller produced a 12,929-byte ZIP in 1.58 s on the first build and 0.21 s with saved parameters.](benchmark/unicorn-mining-co.svg)
+![ZIP size & build time for Unicorn Mining Co. Rustroller produced a 12,929-byte ZIP in 1.39 s on the first build and 0.19 s with saved parameters.](benchmark/unicorn-mining-co.svg)
 
 ### Defaults across three games
 
 ![Median ZIP sizes and build times for Roadroller + advzip, Roadroller fork + advzip and Rustroller. Rustroller produced the smallest ZIP in the least time for each game.](benchmark/comparison.svg)
 
-Compared with Roadroller + advzip, Rustroller produced **8.5–10.8% smaller ZIPs** in **45–53% less time**.
+Compared with Roadroller + advzip, Rustroller produced **8.5–10.8% smaller ZIPs** in **54–58% less time**.
 
 Both charts use [advzip](benchmark/README.md#roadroller-comparisons) for Roadroller and its fork, and built-in Zopfli for Rustroller. Build times cover startup through ZIP creation on an Intel Core Ultra X7 358H using the [same inputs](benchmark/README.md#examples).
 
