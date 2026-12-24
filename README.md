@@ -4,7 +4,7 @@ Rustroller packs HTML and JavaScript into a tiny ZIP file for competitions like 
 
 ## Usage
 
-[Try Rustroller in your browser](https://burnt.io/rustroller/). Paste HTML with one inline script, select **Pack HTML**, then download `game.zip` or copy the packed HTML. The WebAssembly build runs locally in a single worker. Under **Options**, you can limit decoder memory, paste a `rustroller.json` file’s contents or reuse the last build’s settings for a faster rebuild.
+[Try Rustroller in your browser](https://burnt.io/rustroller/). Paste HTML with one inline script, select **Pack & ZIP**, then download `game.zip`. The WebAssembly build runs locally in a single worker. Under **Options**, you can limit decoder memory, paste a `rustroller.json` file’s contents or reuse the last build’s settings for a faster rebuild.
 
 The CLI also supports local `<script src>` files.
 
@@ -133,7 +133,7 @@ npx playwright-core install chromium --only-shell
 npm run test:site
 ```
 
-To preview the site, serve `target/site/` over HTTP, for example with `python3 -m http.server --directory target/site`. The browser test uses Chromium to pack HTML, download the ZIP and run an event handler in the extracted page. Set `CHROMIUM` to use an existing browser executable.
+To preview the site after building, open `site/index.html` directly or serve `target/site/` over HTTP. The browser test uses Chromium to pack HTML, download the ZIP and run an event handler in the extracted page. Set `CHROMIUM` to use an existing browser executable.
 
 The GitHub Pages workflow tests pull requests and deploys the tested site on pushes to `main`. The project inherits the account’s `burnt.io` domain.
 

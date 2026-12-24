@@ -1,16 +1,15 @@
 const input = document.querySelector<HTMLTextAreaElement>('#input')!
-const output = document.querySelector<HTMLTextAreaElement>('#output')!
 const memory = document.querySelector<HTMLInputElement>('#memory')!
 const settings = document.querySelector<HTMLTextAreaElement>('#settings')!
 const pack = document.querySelector<HTMLButtonElement>('#pack')!
 const example = document.querySelector<HTMLButtonElement>('#example')!
 const reuse = document.querySelector<HTMLButtonElement>('#reuse')!
 const clear = document.querySelector<HTMLButtonElement>('#clear')!
-const copy = document.querySelector<HTMLButtonElement>('#copy')!
 const download = document.querySelector<HTMLAnchorElement>('#download')!
 const message = document.querySelector('#status')!
 const error = document.querySelector('#error')!
 
+let workerURL = 'worker.js'
 let worker: Worker | undefined
 let timer: number
 let lastSettings = ''
@@ -24,11 +23,8 @@ function reset() {
   if (download.href) URL.revokeObjectURL(download.href)
   download.removeAttribute('href')
   download.ariaDisabled = 'true'
-  output.value = message.textContent = error.textContent = ''
+  message.textContent = error.textContent = ''
   document.querySelector('#input-size')!.textContent = size(input.value)
-  document.querySelector('#output-size')!.textContent = size(output.value)
-  copy.disabled = true
-  copy.querySelector('span')!.textContent = 'Copy'
   example.disabled = !!input.value
 }
 
@@ -36,7 +32,7 @@ function stop() {
   worker?.terminate()
   worker = undefined
   clearInterval(timer)
-  pack.querySelector('span')!.textContent = 'Pack HTML'
+  pack.querySelector('span')!.textContent = 'Pack & ZIP'
   pack.classList.add('primary')
   input.readOnly = settings.readOnly = memory.readOnly = false
   clear.disabled = false
@@ -46,14 +42,9 @@ function stop() {
 
 function start() {
   reset()
-  if (!input.reportValidity()) return
-  if (!memory.validity.valid) {
-    document.querySelector('details')!.open = true
-    memory.reportValidity()
-    return
-  }
+  if (!input.reportValidity() || !memory.reportValidity()) return
 
-  worker = new Worker('worker.js')
+  worker = new Worker(workerURL)
   const started = performance.now()
   const elapsed = () => ((performance.now() - started) / 1000).toFixed(1) + ' s'
   message.textContent = 'Packing…'
@@ -75,9 +66,6 @@ function start() {
       error.textContent = data.error
       return
     }
-    output.value = data.html
-    document.querySelector('#output-size')!.textContent = size(data.html)
-    copy.disabled = false
     lastSettings = JSON.stringify(data.settings)
     reuse.disabled = false
     download.href = URL.createObjectURL(data.zip)
@@ -114,16 +102,20 @@ example.onclick = () => {
   input.focus()
 }
 
-copy.onclick = async () => {
-  try {
-    await navigator.clipboard.writeText(output.value)
-    copy.querySelector('span')!.textContent = 'Copied!'
-  } catch {
-    output.select()
-    message.textContent = 'Copy the selected HTML manually.'
-  }
+pack.onclick = () => worker ? stop() : start()
+reset()
+
+function startLocal(source: string, version: string) {
+  document.querySelector('footer a')!.textContent = 'Rustroller' + version
+  workerURL = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }))
+  pack.disabled = false
 }
 
-pack.onclick = () => worker ? stop() : start()
-pack.disabled = false
-reset()
+if (location.protocol === 'file:') {
+  const script = document.createElement('script')
+  script.src = new URL('../local.js', (document.currentScript as HTMLScriptElement).src).href
+  script.onerror = () => { error.textContent = 'Run npm run site to build the local packer.' }
+  document.head.append(script)
+} else {
+  pack.disabled = false
+}

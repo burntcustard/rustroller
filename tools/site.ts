@@ -10,8 +10,16 @@ execFileSync('cargo', ['build', '--release', '--locked', '-p', 'rustroller-web',
 
 const { crate, dependencies } = metadata()
 const out = join(root, 'target/site')
-const html = readFileSync(join(root, 'site/index.html'), 'utf8')
-writeFileSync(join(out, 'index.html'), html.replace('{{version}}', crate.version))
-for (const file of ['style.css', 'roller.svg']) copyFileSync(join(root, 'site', file), join(out, file))
-copyFileSync(join(root, 'target', target, 'release/rustroller_web.wasm'), join(out, 'rustroller.wasm'))
+const version = ' v' + crate.version
+const html = readFileSync(join(root, 'site/index.html'), 'utf8').replace('<!--version-->', version)
+writeFileSync(join(out, 'index.html'), html.replaceAll('../target/site/', ''))
+copyFileSync(join(root, 'site/style.css'), join(out, 'style.css'))
 writeFileSync(join(out, 'licenses.txt'), readFileSync(join(root, 'LICENSE.txt'), 'utf8') + '\n' + notices(dependencies))
+const wasm = join(root, 'target', target, 'release/rustroller_web.wasm')
+copyFileSync(wasm, join(out, 'rustroller.wasm'))
+
+// File URLs can't fetch sibling Wasm files or start workers from disk.
+// Keep this local fallback outside the Pages artifact.
+const worker = readFileSync(join(out, 'worker.js'), 'utf8')
+const local = worker.replace('rustroller.wasm', 'data:application/wasm;base64,' + readFileSync(wasm, 'base64'))
+writeFileSync(join(root, 'target/local.js'), `startLocal(${JSON.stringify(local)}, ${JSON.stringify(version)})\n`)

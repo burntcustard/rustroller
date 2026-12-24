@@ -39,7 +39,7 @@ pub extern "C" fn input(len: usize) -> *mut u8 {
 pub extern "C" fn pack() -> usize {
     BUFFER.with_borrow_mut(|bytes| {
         let (metadata, zip) = match run(bytes) {
-            Ok(packed) => (json!({ "html": packed.html, "settings": packed.settings }), packed.zip),
+            Ok(packed) => (json!({ "settings": packed.settings }), packed.zip),
             Err(error) => (json!({ "error": error }), Vec::new()),
         };
         bytes.clear();

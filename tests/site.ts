@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { chromium } from 'playwright-core'
 import { readPage } from '../benchmark/fixtures.ts'
+import { metadata } from '../tools/cargo.ts'
 
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM })
 try {
@@ -16,25 +18,34 @@ try {
   await page.goto(site)
 
   const input = page.locator('#input')
-  const output = page.locator('#output')
+  const memory = page.locator('#memory')
+  const settings = page.locator('#settings')
   const pack = page.locator('#pack')
   const download = page.locator('#download')
+  const version = 'Rustroller v' + metadata().crate.version
+  assert.equal(await page.locator('footer a').innerText(), version)
+  assert.ok(await memory.isVisible())
+  assert.ok(await settings.isVisible())
+
+  async function packAndDownload() {
+    await pack.click()
+    await page.locator('#download[href]').waitFor()
+    const pending = page.waitForEvent('download')
+    await download.click()
+    const zip = await pending
+    assert.equal(zip.suggestedFilename(), 'game.zip')
+    return readFileSync(await zip.path())
+  }
+
   await input.fill('<script src="game.js"></script>')
   await pack.click()
   await page.locator('#error').filter({ hasText: /inline|src/i }).waitFor()
 
   const html = '<button onclick="this.textContent=answer">Go</button><script>const answer="🚀"</script>'
   await input.fill(html)
-  await page.locator('details:has(#memory) > summary').click()
-  await page.locator('#memory').fill('16')
-  await pack.click()
-  await page.locator('#download[href]').waitFor()
-  const pending = page.waitForEvent('download')
-  await download.click()
-  const zip = await pending
-  assert.equal(zip.suggestedFilename(), 'game.zip')
-  const packed = readPage(readFileSync(await zip.path())).toString()
-  assert.equal(await output.inputValue(), packed)
+  await memory.fill('16')
+  const zip = await packAndDownload()
+  const packed = readPage(zip).toString()
   assert.notEqual(packed, html)
 
   const game = await browser.newPage({ offline: true })
@@ -44,14 +55,10 @@ try {
   assert.equal(await button.textContent(), '🚀')
 
   await page.locator('#reuse').click()
-  const settings = page.locator('#settings')
   assert.equal(JSON.parse(await settings.inputValue()).maxMemoryMB, 16)
-  await pack.click()
-  await page.locator('#download[href]').waitFor()
-  assert.equal(await output.inputValue(), packed)
+  assert.deepEqual(await packAndDownload(), zip)
 
   await input.fill(html + ' ')
-  assert.equal(await output.inputValue(), '')
   assert.equal(await download.getAttribute('href'), null)
   await settings.fill('null')
   await pack.click()
@@ -62,6 +69,13 @@ try {
   await pack.filter({ hasText: /cancel/i }).click()
   assert.equal(await input.isEditable(), true)
   assert.equal(await download.getAttribute('href'), null)
+
+  // Opening the source file directly uses the local worker bundle.
+  await page.goto(pathToFileURL(join(import.meta.dirname, '../site/index.html')).href)
+  await input.fill(html)
+  await memory.fill('16')
+  assert.deepEqual(await packAndDownload(), zip)
+  assert.equal(await page.locator('footer a').innerText(), version)
 } finally {
   await browser.close()
 }
