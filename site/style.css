@@ -68,7 +68,7 @@ p { margin: .75rem 0 0 }
 header p { font-size: clamp(1rem, 1.8vw, 1.25rem); text-wrap: balance }
 
 .fields { display: grid; grid-template-columns: minmax(0, 3fr) minmax(23rem, 2fr); gap: 2rem }
-section { display: flex; flex-direction: column }
+.fields section { display: flex; flex-direction: column }
 h2 { margin: 0 0 .75rem }
 .options { font-size: 1rem }
 .memory { justify-content: space-between; margin-bottom: 1rem }
@@ -87,8 +87,8 @@ h2 { margin: 0 0 .75rem }
 }
 
 .toolbar button { margin-left: auto }
-.link:enabled, #version:hover { text-decoration: underline; text-underline-offset: .2em }
-.link:enabled:hover, #version:hover { color: white }
+.link:enabled, #version:hover, p a { text-decoration: underline; text-underline-offset: .2em }
+.link:enabled:hover, #version:hover, p a:hover { color: white }
 textarea, input {
   display: block;
   background: #181818;
@@ -115,6 +115,12 @@ textarea:focus, input:focus { outline: 2px solid var(--yellow); outline-offset: 
 #error { color: #ffad96; overflow-wrap: anywhere }
 #error:empty { margin: 0 }
 
+.usage { margin-top: 3rem; max-width: 72ch }
+p a, pre::before { color: var(--yellow) }
+pre, code { font: inherit }
+pre { width: fit-content; max-width: 100%; overflow: auto; margin: 1rem 0; padding: .6em .8em; background: #181818 }
+pre::before { content: '$ ' }
+
 @media (max-width: 850px) {
   .fields { grid-template-columns: minmax(0, 1fr); gap: 1.5rem }
   #input { height: 12rem }
@@ -124,6 +130,7 @@ textarea:focus, input:focus { outline: 2px solid var(--yellow); outline-offset: 
 
 @media (max-width: 540px) {
   body { font-size: 1rem }
+  pre { font-size: .9375rem }
   h1 { font-size: 12vw }
   header { margin: 1.5rem 0 }
   .toolbar label, h2 { font-size: 1.25rem }
