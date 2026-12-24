@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1216" height="378" viewBox="0 0 1216 378" role="img" aria-labelledby="title desc">
-  <title id="title">ZIP size and build time with default parameters</title>
+  <title id="title">ZIP size and build time with default build options</title>
   <desc id="desc">Compare Roadroller + advzip, Roadroller fork + advzip and Rustroller down each game’s column. Both Roadroller builds use 10 advzip iterations. The solid upper bar shows ZIP size in bytes and the lighter lower bar shows build time in seconds.</desc>
   <style>
     text { font: 18px Arial, Helvetica, sans-serif; fill: #1e2c40; font-variant-numeric: tabular-nums }

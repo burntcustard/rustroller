@@ -1,6 +1,6 @@
 //! Single-threaded WebAssembly interface. The worker owns one module instance.
 
-use rustroller::{PackOptions, Packed, Page, Settings};
+use rustroller::{CompressionParams, PackOptions, Packed, Page};
 use serde::Deserialize;
 use serde_json::json;
 use std::cell::RefCell;
@@ -10,13 +10,13 @@ struct Request {
     html: String,
     #[serde(rename = "memoryMB")]
     memory_mb: Option<u32>,
-    settings: String,
+    params: String,
 }
 
 fn run(bytes: &[u8]) -> Result<Packed, String> {
     let request: Request = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
-    let settings = Settings::from_config(&request.settings).map_err(|e| format!("rustroller.json: {e}"))?;
-    let options = PackOptions { settings, max_memory_mb: request.memory_mb, threads: 1 };
+    let params = CompressionParams::from_config(&request.params).map_err(|e| format!("rustroller.json: {e}"))?;
+    let options = PackOptions { params, max_memory_mb: request.memory_mb, threads: 1 };
     Page::parse_inline(&request.html)?.pack(&options)
 }
 
@@ -39,7 +39,7 @@ pub extern "C" fn input(len: usize) -> *mut u8 {
 pub extern "C" fn pack() -> usize {
     BUFFER.with_borrow_mut(|bytes| {
         let (metadata, zip) = match run(bytes) {
-            Ok(packed) => (json!({ "settings": packed.settings }), packed.zip),
+            Ok(packed) => (json!({ "params": packed.params }), packed.zip),
             Err(error) => (json!({ "error": error }), Vec::new()),
         };
         bytes.clear();

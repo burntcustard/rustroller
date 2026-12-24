@@ -4,10 +4,16 @@
 /// Default upper bound for the two context arrays emitted in the decoder.
 pub const DEFAULT_MEMORY_MB: u32 = 1024;
 
+/// Compression parameters chosen by the search or loaded from `rustroller.json`.
+///
+/// The predictor and decoder also need the current build's `max_memory_mb` and
+/// the `context_bits` derived from that budget and the model count. Keeping them
+/// here lets both use the same values. `#[serde(skip)]` excludes these fields
+/// when reading and writing `rustroller.json`.
 // Keep fields and defaults alphabetical. The CLI writes rustroller.json in declaration order.
 #[derive(Clone, Debug, Hash, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
-pub struct Settings {
+pub struct CompressionParams {
     pub ans_offset: u32,
     pub byte_successor: bool,
     pub class_models: bool,
@@ -35,7 +41,7 @@ pub struct Settings {
     pub word_model: bool,
 }
 
-impl Default for Settings {
+impl Default for CompressionParams {
     fn default() -> Self {
         Self {
             ans_offset: 917_503,
@@ -86,7 +92,7 @@ pub fn rounded_contexts(n: u64) -> (u64, u32, u64) {
     (mant, exp, mant.saturating_mul(tens))
 }
 
-impl Settings {
+impl CompressionParams {
     /// A blank rustroller.json or an empty object requests a fresh search.
     pub fn from_config(text: &str) -> Result<Option<Self>, String> {
         if text.trim().is_empty() {

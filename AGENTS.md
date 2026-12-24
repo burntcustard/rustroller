@@ -6,10 +6,10 @@ Optimise for a working page in the smallest complete ZIP. A shorter rANS payload
 
 Use these terms consistently in the UI, CLI help, documentation and code comments.
 
-- **Build options** are controls the user sets for a build, such as the decoder memory limit or the number of compression threads.
-- **Compression parameters** are values Rustroller tunes automatically, such as learning rates and context selectors. The CLI and npm API save them in `rustroller.json` for faster rebuilds.
+- **Build options** (`PackOptions`) are controls the user sets for a build, such as the decoder memory limit or the number of compression threads.
+- **Compression parameters** (`CompressionParams`) are values Rustroller tunes automatically, such as learning rates and context selectors. The CLI and npm API save them in `rustroller.json` for faster rebuilds.
 
-Use **options** and **parameters** when the context is clear. Avoid calling either group “settings”.
+Use **options** and **parameters** when the context is clear. Use `params` for compression parameters in code. Keep the per-build memory limit and derived context width out of `rustroller.json`.
 
 ## Design choices
 
@@ -23,7 +23,7 @@ Use **options** and **parameters** when the context is clear. Avoid calling eith
 - `npm/index.ts` expects HTML on stdout and a single JSON summary on stderr from `src/main.rs`. Extra logging breaks this contract. Keep CLI help and README options aligned.
 - `lexer.rs` and `prepare.rs` must preserve token boundaries, significant newlines and raw tagged templates. Keep decoder temporaries scoped inside the generated function. `pack.rs` uses a fresh classic script for HTML handlers and deferred execution so global bindings and `document.currentScript` work.
 - `model.rs` and `rans.rs` must match the generated decoder bit for bit. Preserve 32-bit wrapping, floating-point operation order and context rounding. `--memory` limits the two browser context arrays in decimal MB.
-- `optimize.rs` tries predictor changes individually and in groups. Keep the selector order in `render.rs` aligned with `model.rs` for every combination of class, successor, sparse and word models. Update `Settings::can_reuse` whenever a new parameter changes the prepared input or a column's predictions.
+- `optimize.rs` tries predictor changes individually and in groups. Keep the selector order in `render.rs` aligned with `model.rs` for every combination of class, successor, sparse and word models. Update `CompressionParams::can_reuse` whenever a new parameter changes the prepared input or a column's predictions.
 - `pack.rs` screens the four best distinct pages × 33 rANS offsets at 100 Zopfli iterations. Candidate zero and all tied winners advance to 2,000 iterations. Saved builds use one 2,000-iteration run with internal checkpoints, including 100.
 - Keep candidate order deterministic across thread counts. Equal sizes favour the first candidate and the latest checkpoint within a candidate. [Vendored Zopfli](vendor/zopfli/README.md) emits raw DEFLATE. `archive.rs` verifies and wraps the winning stream without recompressing it.
 

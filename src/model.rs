@@ -1,6 +1,6 @@
 // Predictor ported from burntcustard/roadroller at 85f46f2.
 
-use crate::Settings;
+use crate::CompressionParams;
 
 pub struct Contexts<'a> {
     data: &'a [u8],
@@ -96,7 +96,7 @@ pub struct Features<'a> {
 }
 
 // Pack the common 16-bit prediction, 8-bit count and owner into four bytes.
-// Wider values in saved models use the full tuple instead.
+// Wider values in saved parameters use the full tuple instead.
 type Cell = (u32, u16, u16);
 
 trait Slot: Copy + Default {
@@ -145,7 +145,7 @@ pub struct Predictor {
 }
 
 impl Predictor {
-    pub fn features<'a>(&mut self, s: &Settings, input: &'a [u8]) -> Result<Features<'a>, String> {
+    pub fn features<'a>(&mut self, s: &CompressionParams, input: &'a [u8]) -> Result<Features<'a>, String> {
         if !input.is_ascii() {
             return Err("predictor input must be ASCII".into());
         }
@@ -203,7 +203,7 @@ enum Column {
     Word,
 }
 
-impl Settings {
+impl CompressionParams {
     // Keep this order aligned with the decoder's selector list.
     fn predictors(&self) -> impl Iterator<Item = Column> + '_ {
         use Column::*;
@@ -317,7 +317,7 @@ impl Settings {
 }
 
 impl Features<'_> {
-    pub fn mix(&self, s: &Settings) -> Vec<i32> {
+    pub fn mix(&self, s: &CompressionParams) -> Vec<i32> {
         // Specialize the common widths so LLVM can unroll the ordered sum.
         let columns = s.columns();
         match &self.values {
@@ -329,7 +329,7 @@ impl Features<'_> {
         }
     }
 
-    fn mix_width<const WIDTH: usize>(&self, s: &Settings, values: &[impl Copy + Into<u32>]) -> Vec<i32> {
+    fn mix_width<const WIDTH: usize>(&self, s: &CompressionParams, values: &[impl Copy + Into<u32>]) -> Vec<i32> {
         let m = if WIDTH == 0 { s.columns() } else { WIDTH };
         let mut chars = vec![0.; 128 * m];
         let mut pairs = vec![0.; 128 * 128 * m];
@@ -418,7 +418,7 @@ fn paged_predictions_match_dense_across_tag_wrap() {
     let mut predictor = Predictor::default();
 
     for (precision, runs) in [(8, 23), (17, 1)] {
-        let s = Settings { context_bits: 16, precision, ..Settings::initial_search(1) };
+        let s = CompressionParams { context_bits: 16, precision, ..CompressionParams::initial_search(1) };
         let mut expected = vec![0; input.len() * 7 * s.columns()];
         s.predict(&contexts, &mut vec![Cell::default(); 1 << 16], &mut [], 0, |i, p| expected[i] = p);
 
@@ -435,9 +435,9 @@ fn paged_predictions_match_dense_across_tag_wrap() {
 fn shared_columns_match_independent_predictions() {
     let data = b"let a='abc';a+=a;".repeat(8);
     let mut predictor = Predictor::default();
-    let base = Settings { context_bits: 16, ..Settings::initial_search(1) };
+    let base = CompressionParams { context_bits: 16, ..CompressionParams::initial_search(1) };
     let shared = predictor.features(&base, &data).unwrap();
-    let subset = Settings {
+    let subset = CompressionParams {
         byte_successor: false,
         class_models: false,
         history: 0,
@@ -450,8 +450,8 @@ fn shared_columns_match_independent_predictions() {
     assert!(!base.can_reuse(&subset));
     assert_eq!(shared.mix(&subset), predictor.features(&subset, &data).unwrap().mix(&subset));
 
-    let wider = Settings { context_bits: base.context_bits + 1, ..subset.clone() };
-    let other_rule = Settings { surprise: !base.surprise, ..subset };
+    let wider = CompressionParams { context_bits: base.context_bits + 1, ..subset.clone() };
+    let other_rule = CompressionParams { surprise: !base.surprise, ..subset };
     assert!(!wider.can_reuse(&base));
     assert!(!other_rule.can_reuse(&base));
 }

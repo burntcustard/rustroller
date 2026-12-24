@@ -1,6 +1,6 @@
 const input = document.querySelector<HTMLTextAreaElement>('#input')!
 const memory = document.querySelector<HTMLInputElement>('#memory')!
-const settings = document.querySelector<HTMLTextAreaElement>('#settings')!
+const params = document.querySelector<HTMLTextAreaElement>('#params')!
 const pack = document.querySelector<HTMLButtonElement>('#pack')!
 const example = document.querySelector<HTMLButtonElement>('#example')!
 const reuse = document.querySelector<HTMLButtonElement>('#reuse')!
@@ -12,7 +12,7 @@ const error = document.querySelector('#error')!
 let workerURL = 'worker.js'
 let worker: Worker | undefined
 let timer: number
-let lastSettings = ''
+let lastParams = ''
 
 function size(value: string | Blob) {
   const bytes = typeof value === 'string' ? new TextEncoder().encode(value).length : value.size
@@ -26,7 +26,7 @@ function reset() {
   message.textContent = error.textContent = ''
   document.querySelector('#input-size')!.textContent = size(input.value)
   example.disabled = !!input.value
-  reuse.disabled = !lastSettings || settings.value === lastSettings
+  reuse.disabled = !lastParams || params.value === lastParams
 }
 
 function stop() {
@@ -35,7 +35,7 @@ function stop() {
   clearInterval(timer)
   pack.textContent = 'Pack HTML'
   pack.classList.add('primary')
-  input.readOnly = settings.readOnly = memory.readOnly = false
+  input.readOnly = params.readOnly = memory.readOnly = false
   clear.disabled = false
   reset()
 }
@@ -52,7 +52,7 @@ function start() {
   clock.ariaHidden = 'true'
   message.append(clock)
   timer = window.setInterval(() => { clock.textContent = ' ' + elapsed() }, 500)
-  input.readOnly = settings.readOnly = memory.readOnly = true
+  input.readOnly = params.readOnly = memory.readOnly = true
   clear.disabled = reuse.disabled = true
   pack.textContent = 'Cancel'
   pack.classList.remove('primary')
@@ -66,18 +66,18 @@ function start() {
       error.textContent = data.error
       return
     }
-    lastSettings = JSON.stringify(data.settings, null, 2)
-    settings.value = lastSettings
+    lastParams = JSON.stringify(data.params, null, 2)
+    params.value = lastParams
     reuse.disabled = true
     download.href = URL.createObjectURL(data.zip)
     download.ariaDisabled = 'false'
     message.textContent = 'ZIP: ' + size(data.zip) + '\nPacked in ' + elapsed()
     download.scrollIntoView({ block: 'nearest' })
   }
-  worker.postMessage({ html: input.value, memoryMB: memory.valueAsNumber || undefined, settings: settings.value })
+  worker.postMessage({ html: input.value, memoryMB: memory.valueAsNumber || undefined, params: params.value })
 }
 
-for (const field of [input, memory, settings]) field.oninput = reset
+for (const field of [input, memory, params]) field.oninput = reset
 
 input.ondragover = event => {
   if (!event.dataTransfer?.types.includes('Files')) return
@@ -115,12 +115,12 @@ input.ondrop = async event => {
 }
 
 reuse.onclick = () => {
-  settings.value = lastSettings
+  params.value = lastParams
   reset()
 }
 
 clear.onclick = () => {
-  settings.value = ''
+  params.value = ''
   reset()
 }
 

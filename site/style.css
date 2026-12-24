@@ -73,7 +73,7 @@ h2 { margin: 0 0 .75rem }
 .options { font-size: 1rem }
 .memory { justify-content: space-between; margin-bottom: 1rem }
 #memory { padding: .45em; width: 6em }
-#settings { margin: .4rem 0; flex: 1 0 auto }
+#params { margin: .4rem 0; flex: 1 0 auto }
 .links { justify-content: space-between; flex-wrap: wrap }
 .toolbar { margin-bottom: .75rem; flex-wrap: wrap; gap: .25rem .9rem }
 .toolbar label, h2 { font: bold 1.5rem/1.25 'Fira Sans', sans-serif; letter-spacing: .03em }
@@ -129,7 +129,7 @@ pre { white-space: pre-wrap; margin: 1rem 0; padding: .6em .8em; background: #18
 @media (max-width: 850px) {
   .fields { grid-template-columns: minmax(0, 1fr); gap: 1.5rem }
   #input { height: 12rem }
-  #settings { height: 6rem }
+  #params { height: 6rem }
   .memory { justify-content: start; gap: 1rem }
 }
 

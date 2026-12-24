@@ -1,4 +1,4 @@
-use rustroller::{DEFAULT_MEMORY_MB, PackOptions, Page, Phase, Settings, pack_html};
+use rustroller::{CompressionParams, DEFAULT_MEMORY_MB, PackOptions, Page, Phase, pack_html};
 use std::fs;
 use std::path::Path;
 use std::process::Command;
@@ -12,7 +12,7 @@ fn context_budgets() {
     // Two class models, two successor models and the word model add five columns.
     for (width, expected_mb) in [(11, [420, 420, 810, 810, 1620, 1620]), (15, [252, 510, 510, 1020, 1020, 2040])] {
         for (limit, mb) in limits.into_iter().zip(expected_mb) {
-            let mut s = Settings::initial_search(limit);
+            let mut s = CompressionParams::initial_search(limit);
             s.sparse_selectors = (0..width).collect();
             s.resolve().unwrap();
             let expected = mb * 1_000_000;
@@ -21,16 +21,16 @@ fn context_budgets() {
     }
 
     for limit in [1, 11, 733, 999, 1536, 4801] {
-        let mut s = Settings::initial_search(limit);
+        let mut s = CompressionParams::initial_search(limit);
         s.resolve().unwrap();
         assert!(s.context_bytes() <= u64::from(limit) * 1_000_000);
     }
 
-    let mut forced = Settings::initial_search(1);
+    let mut forced = CompressionParams::initial_search(1);
     forced.context_bits = 24;
     assert!(forced.resolve().is_err());
-    assert!(Settings::initial_search(0).resolve().is_err());
-    let mut invalid = Settings { sparse_selectors: vec![1 << 31], ..Settings::default() };
+    assert!(CompressionParams::initial_search(0).resolve().is_err());
+    let mut invalid = CompressionParams { sparse_selectors: vec![1 << 31], ..CompressionParams::default() };
     assert!(invalid.resolve().is_err());
 }
 
@@ -38,7 +38,7 @@ fn context_budgets() {
 fn cli_discovery_is_deterministic_and_replayable() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("cli-{}", std::process::id()));
     fs::create_dir_all(dir.join("game")).unwrap();
-    fs::write(dir.join("rustroller.json"), "unrelated settings").unwrap();
+    fs::write(dir.join("rustroller.json"), "unrelated parameters").unwrap();
     fs::write(dir.join("game/input.js"), "const value = 6 * 7;value+value;").unwrap();
     fs::write(dir.join("game/index.html"), "<body><script src=./input.js></script>").unwrap();
     let config = dir.join("game/rustroller.json");
@@ -157,7 +157,7 @@ fn cli_discovery_is_deterministic_and_replayable() {
         assert_eq!(fs::read(&config).unwrap(), winner);
     }
 
-    assert_eq!(read("rustroller.json"), b"unrelated settings");
+    assert_eq!(read("rustroller.json"), b"unrelated parameters");
 
     for invalid in ["{", "[]", r#"{"unknown": true}"#, r#"{"precision": 22}"#, r#"{"ansOffset": 4194304}"#] {
         fs::write(&config, invalid).unwrap();
@@ -193,7 +193,7 @@ fn rejects_invalid_script_inputs_and_non_ascii_verbatim() {
     assert!(Page::parse_inline("<script src=src/main.rs></script>").is_err());
     assert!(Page::parse_inline("<script>let a=1</script>").is_ok());
 
-    opts.settings = Some(Settings { verbatim: true, ..Default::default() });
+    opts.params = Some(CompressionParams { verbatim: true, ..Default::default() });
     assert!(pack_html("<script>☕</script>", &opts).is_err());
 }
 
@@ -209,7 +209,10 @@ fn finish_rescores_first_and_tied_winners() {
     let (on, off) = first.models.split_at(8);
     for (a, b) in on.iter().zip(off) {
         assert!(a.surprise && !b.surprise);
-        assert_eq!(*b, Settings { surprise: false, model_recip_base_count: b.model_recip_base_count, ..a.clone() });
+        assert_eq!(
+            *b,
+            CompressionParams { surprise: false, model_recip_base_count: b.model_recip_base_count, ..a.clone() }
+        );
     }
 
     let screen = scores.screen.unwrap();
@@ -225,7 +228,7 @@ fn finish_rescores_first_and_tied_winners() {
     assert_eq!(scores.sizes[scores.winner], Some(result.zip.len()));
     assert!(result.html.starts_with("<body><script>") && result.html.ends_with("</script>"));
 
-    opts.settings = Some(result.settings);
+    opts.params = Some(result.params);
     let replay = pack_html(source, &opts).unwrap();
     assert!(replay.scores.rounds.is_empty());
     assert_eq!(replay.zip, result.zip);
@@ -233,6 +236,6 @@ fn finish_rescores_first_and_tied_winners() {
     opts.max_memory_mb = None;
     let resized = pack_html(source, &opts).unwrap();
     assert!(resized.scores.rounds.is_empty());
-    assert_eq!(resized.settings.max_memory_mb, DEFAULT_MEMORY_MB);
-    assert!(resized.settings.context_bits > replay.settings.context_bits);
+    assert_eq!(resized.params.max_memory_mb, DEFAULT_MEMORY_MB);
+    assert!(resized.params.context_bits > replay.params.context_bits);
 }

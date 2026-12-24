@@ -1,5 +1,5 @@
 use crate::{
-    DEFAULT_MEMORY_MB, Settings,
+    CompressionParams, DEFAULT_MEMORY_MB,
     archive::archive,
     html::{Execution, Page},
     model::Predictor,
@@ -13,8 +13,8 @@ use serde::Serialize;
 
 #[derive(Clone, Debug, Default)]
 pub struct PackOptions {
-    /// Reuse a previous build's parameters. Without them, optimize for this input.
-    pub settings: Option<Settings>,
+    /// Reuse saved compression parameters or search for them when omitted.
+    pub params: Option<CompressionParams>,
     /// Decoder memory budget for this build. Defaults to 1024 MB.
     pub max_memory_mb: Option<u32>,
     /// Maximum worker threads. Zero selects up to 16 based on available CPUs.
@@ -38,7 +38,8 @@ pub struct Packed {
     pub script_bytes: usize,
     pub html: String,
     pub zip: Vec<u8>,
-    pub settings: Settings,
+    /// Compression parameters used to produce this ZIP.
+    pub params: CompressionParams,
     pub scores: Scores,
     /// Threads assigned to the compression pass that produced the winning ZIP.
     pub threads: usize,
@@ -72,7 +73,7 @@ impl Page<'_> {
     pub(crate) fn render(
         &self,
         prepared: &Prepared,
-        o: &Settings,
+        o: &CompressionParams,
         masses: &[i32],
         quotes: &[u8],
     ) -> Result<String, String> {
@@ -107,7 +108,7 @@ impl Page<'_> {
         };
 
         let memory = opts.max_memory_mb.unwrap_or(DEFAULT_MEMORY_MB);
-        let Search { finalists, rounds } = if let Some(mut base) = opts.settings.clone() {
+        let Search { finalists, rounds } = if let Some(mut base) = opts.params.clone() {
             // In-memory Rust callers can also pass a previously resolved model.
             if memory != base.max_memory_mb {
                 base.max_memory_mb = memory;
@@ -125,15 +126,17 @@ impl Page<'_> {
             let saved = Finalist { model: base, masses, quotes: f.quotes, input };
             Search { finalists: vec![saved], rounds: vec![] }
         } else {
-            let initial = Settings::initial_search(memory);
+            let initial = CompressionParams::initial_search(memory);
             discover(source, self, initial, thread_limit)?
         };
 
         // Each model's terminal states share its prediction stream.
         let initial = finalists[0].model.ans_offset;
         let states: Vec<_> = if rounds.is_empty() { vec![initial] } else { offsets(initial).collect() };
-        let candidate =
-            |i: usize| Settings { ans_offset: states[i % states.len()], ..finalists[i / states.len()].model.clone() };
+        let candidate = |i: usize| CompressionParams {
+            ans_offset: states[i % states.len()],
+            ..finalists[i / states.len()].model.clone()
+        };
         let render = |i: usize| {
             let model = &finalists[i / states.len()];
             self.render(&model.input, &candidate(i), &model.masses, &model.quotes)
@@ -173,10 +176,10 @@ impl Page<'_> {
         sizes[winner] = Some(zip.len());
         release.kept_first = Some(u64::from(selected_iterations) == LEVELS[0]);
 
-        let settings = candidate(winner);
+        let params = candidate(winner);
         let script_bytes = html.len() - self.prefix.len() - self.suffix.len();
         let screen = screen.map(|first| first.pass);
         let scores = Scores { winner, sizes, screen, release, rounds, finish_micros };
-        Ok(Packed { script_bytes, html, zip, settings, scores, threads, selected_iterations })
+        Ok(Packed { script_bytes, html, zip, params, scores, threads, selected_iterations })
     }
 }

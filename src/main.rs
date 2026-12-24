@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-use rustroller::{PackOptions, Page, Settings};
+use rustroller::{CompressionParams, PackOptions, Page};
 use serde_json::json;
 use std::{
     collections::{HashMap, HashSet},
@@ -78,7 +78,7 @@ fn arguments() -> Result<(String, Flags)> {
     Ok((input.ok_or(HELP)?, flags))
 }
 
-fn read_config(path: &Path) -> Result<Option<Settings>> {
+fn read_config(path: &Path) -> Result<Option<CompressionParams>> {
     let config = path.display();
     let text = match fs::read_to_string(path) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -86,7 +86,7 @@ fn read_config(path: &Path) -> Result<Option<Settings>> {
         Ok(s) => s,
     };
 
-    Settings::from_config(&text).map_err(|e| format!("{config}: {e}").into())
+    CompressionParams::from_config(&text).map_err(|e| format!("{config}: {e}").into())
 }
 
 // Stage each file in its own directory so publication never truncates a linked file.
@@ -209,7 +209,7 @@ fn run() -> Result<()> {
     let path = |k: &str| flags.get(k).map(String::as_str);
     let dir = Path::new(&input).parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     let config = dir.join("rustroller.json");
-    let settings = read_config(&config)?;
+    let params = read_config(&config)?;
     let (zip, text) = match path("--output").map(Path::new) {
         Some(file) if file.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("zip")) => (file, None),
         file => (Path::new("game.zip"), file),
@@ -221,7 +221,7 @@ fn run() -> Result<()> {
     if max_memory_mb == Some(0) {
         return Err("--memory requires a positive number of decimal MB".into());
     }
-    let opts = PackOptions { settings, max_memory_mb, threads: number("--threads")?.unwrap_or(0) as usize };
+    let opts = PackOptions { params, max_memory_mb, threads: number("--threads")?.unwrap_or(0) as usize };
 
     let html = if input == "-" {
         io::read_to_string(io::stdin())?
@@ -241,13 +241,13 @@ fn run() -> Result<()> {
 
     let packed = page
         .pack(&opts)
-        .map_err(|e| if opts.settings.is_some() { format!("using {}: {e}", config.display()) } else { e })?;
-    let s = &packed.settings;
+        .map_err(|e| if opts.params.is_some() { format!("using {}: {e}", config.display()) } else { e })?;
+    let s = &packed.params;
     let scores = &packed.scores;
 
     // Stage everything, then resolve the config lock before publishing other files. Publish the ZIP last.
     let mut files = Vec::new();
-    if opts.settings.is_none() && read_config(&config)?.is_none() {
+    if opts.params.is_none() && read_config(&config)?.is_none() {
         files.push(Output::stage(&config, &serde_json::to_vec_pretty(s)?)?);
     }
     if let Some(file) = path("--scores") {

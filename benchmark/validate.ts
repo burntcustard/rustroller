@@ -11,7 +11,7 @@ export type Results = Record<string, Output & { ms: number }>
 export function loadSnapshot(path: string, config: { inputs: string[][] }): Results {
   assert(existsSync(path), 'No local snapshot at ' + path)
   const saved = JSON.parse(readFileSync(path, 'utf8'))
-  assert.deepEqual(saved.config, config, 'Different machine, inputs or benchmark options. Use the same settings as ' + path)
+  assert.deepEqual(saved.config, config, 'Use the same machine, inputs and benchmark options as ' + path)
 
   for (const [game] of config.inputs) {
     const row = saved.results?.[game]

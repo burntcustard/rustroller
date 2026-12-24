@@ -1,7 +1,7 @@
 // Each round starts from the best complete page seen so far.
 
 use crate::{
-    Settings,
+    CompressionParams,
     archive::OVERHEAD,
     html::Page,
     model::Predictor,
@@ -31,12 +31,12 @@ pub enum Phase {
 #[derive(Debug, Serialize)]
 pub struct Round {
     pub phase: Phase,
-    pub models: Vec<Settings>,
+    pub models: Vec<CompressionParams>,
     pub sizes: Vec<usize>,
     pub winner: usize,
 }
 
-fn proposals(base: &Settings) -> Vec<Settings> {
+fn proposals(base: &CompressionParams) -> Vec<CompressionParams> {
     let mut models = Vec::with_capacity(16);
 
     // Compare both miss rules before choosing contexts. Pair the ordinary
@@ -53,7 +53,7 @@ fn proposals(base: &Settings) -> Vec<Settings> {
             (1200, 32, 15, 64),
             (1500, 16, 13, 8),
         ] {
-            models.push(Settings {
+            models.push(CompressionParams {
                 recip_learning_rate: rate,
                 pair_recip_learning_rate: rate / 2,
                 model_max_count: count,
@@ -71,12 +71,12 @@ fn proposals(base: &Settings) -> Vec<Settings> {
 
 fn variations(
     phase: Phase,
-    base: &Settings,
+    base: &CompressionParams,
     input: Option<&Prepared>,
     threads: usize,
-) -> Result<Vec<Settings>, String> {
+) -> Result<Vec<CompressionParams>, String> {
     let n = input.map_or(0, |p| p.max_abbreviations);
-    let abbr = |num_abbreviations| Settings { num_abbreviations, ..base.clone() };
+    let abbr = |num_abbreviations| CompressionParams { num_abbreviations, ..base.clone() };
     let mut models = Vec::new();
 
     match phase {
@@ -84,32 +84,35 @@ fn variations(
         Phase::Contexts => {
             let code = &input.ok_or("missing initial proposal")?.code;
             for sparse_selectors in selectors::families(code.as_bytes(), base.recip_learning_rate, threads)? {
-                models.push(Settings { sparse_selectors, ..base.clone() });
+                models.push(CompressionParams { sparse_selectors, ..base.clone() });
             }
         }
         Phase::Abbreviations => {
             models.extend([0, 1, 2, 4, 8, n / 2, n].map(abbr));
-            models.push(Settings { dynamic_models: 0, ..base.clone() });
+            models.push(CompressionParams { dynamic_models: 0, ..base.clone() });
         }
         Phase::Confidence => {
             for surprise in [false, true] {
                 for model_max_count in [4, 16, 32, 64] {
-                    models.push(Settings { surprise, model_max_count, ..base.clone() });
+                    models.push(CompressionParams { surprise, model_max_count, ..base.clone() });
                 }
             }
         }
         Phase::Refine => {
             let p = base.precision;
             for precision in [p - 1, if p == 16 { 14 } else { p + 1 }] {
-                models.push(Settings { precision, ..base.clone() });
+                models.push(CompressionParams { precision, ..base.clone() });
             }
 
             for factor in [1, 3] {
                 let change = |n: u32| (n * factor).div_ceil(2);
                 models.extend([
-                    Settings { recip_learning_rate: change(base.recip_learning_rate), ..base.clone() },
-                    Settings { pair_recip_learning_rate: change(base.pair_recip_learning_rate), ..base.clone() },
-                    Settings { model_recip_base_count: change(base.model_recip_base_count), ..base.clone() },
+                    CompressionParams { recip_learning_rate: change(base.recip_learning_rate), ..base.clone() },
+                    CompressionParams {
+                        pair_recip_learning_rate: change(base.pair_recip_learning_rate),
+                        ..base.clone()
+                    },
+                    CompressionParams { model_recip_base_count: change(base.model_recip_base_count), ..base.clone() },
                 ]);
             }
         }
@@ -125,37 +128,37 @@ fn variations(
             for model_max_count in [16, 32, 64] {
                 for d in [-1, 1] {
                     if let Some(i) = k.checked_add_signed(d).filter(|&i| i <= n) {
-                        models.push(Settings { model_max_count, ..abbr(i) });
+                        models.push(CompressionParams { model_max_count, ..abbr(i) });
                     }
                 }
             }
         }
         Phase::Predictors => {
             models.extend([
-                Settings { word_model: !base.word_model, ..base.clone() },
-                Settings { class_models: !base.class_models, ..base.clone() },
-                Settings { byte_successor: !base.byte_successor, ..base.clone() },
-                Settings { pair_successor: !base.pair_successor, ..base.clone() },
-                Settings { mixer_bias: !base.mixer_bias, ..base.clone() },
-                Settings { transition_model: !base.transition_model, ..base.clone() },
-                Settings { lag3_model: !base.lag3_model, ..base.clone() },
-                Settings { history: if base.history == 0 { 2 } else { 0 }, ..base.clone() },
-                Settings { miss_cap: if base.miss_cap == 0 { 2 } else { 0 }, surprise: false, ..base.clone() },
-                Settings { dynamic_models: 1 - base.dynamic_models, ..base.clone() },
+                CompressionParams { word_model: !base.word_model, ..base.clone() },
+                CompressionParams { class_models: !base.class_models, ..base.clone() },
+                CompressionParams { byte_successor: !base.byte_successor, ..base.clone() },
+                CompressionParams { pair_successor: !base.pair_successor, ..base.clone() },
+                CompressionParams { mixer_bias: !base.mixer_bias, ..base.clone() },
+                CompressionParams { transition_model: !base.transition_model, ..base.clone() },
+                CompressionParams { lag3_model: !base.lag3_model, ..base.clone() },
+                CompressionParams { history: if base.history == 0 { 2 } else { 0 }, ..base.clone() },
+                CompressionParams { miss_cap: if base.miss_cap == 0 { 2 } else { 0 }, surprise: false, ..base.clone() },
+                CompressionParams { dynamic_models: 1 - base.dynamic_models, ..base.clone() },
                 // The initial bias can be less helpful with a shared history row.
-                Settings { mixer_bias: false, history: 0, ..base.clone() },
-                Settings { byte_successor: false, pair_successor: false, ..base.clone() },
-                Settings { transition_model: false, lag3_model: false, ..base.clone() },
+                CompressionParams { mixer_bias: false, history: 0, ..base.clone() },
+                CompressionParams { byte_successor: false, pair_successor: false, ..base.clone() },
+                CompressionParams { transition_model: false, lag3_model: false, ..base.clone() },
             ]);
 
             // Small scripts can save more bytes in the decoder than in the payload.
             for sparse_selectors in [vec![0], vec![0, 1], vec![0, 1, 3]] {
-                models.push(Settings {
+                models.push(CompressionParams {
                     sparse_selectors,
                     num_abbreviations: 0,
                     dynamic_models: 0,
                     max_memory_mb: base.max_memory_mb,
-                    ..Settings::default()
+                    ..CompressionParams::default()
                 });
             }
         }
@@ -165,7 +168,7 @@ fn variations(
 }
 
 pub struct Finalist {
-    pub model: Settings,
+    pub model: CompressionParams,
     pub input: Prepared,
     pub masses: Vec<i32>,
     pub quotes: Vec<u8>,
@@ -176,8 +179,8 @@ pub struct Search {
     pub rounds: Vec<Round>,
 }
 
-pub fn discover(source: &str, html: &Page<'_>, mut best: Settings, threads: usize) -> Result<Search, String> {
-    let key = |o: &Settings| (o.dynamic_models, o.num_abbreviations);
+pub fn discover(source: &str, html: &Page<'_>, mut best: CompressionParams, threads: usize) -> Result<Search, String> {
+    let key = |o: &CompressionParams| (o.dynamic_models, o.num_abbreviations);
     let mut seen = HashSet::new();
     let mut prepared = HashMap::new();
     let mut rounds = Vec::new();
@@ -224,7 +227,7 @@ pub fn discover(source: &str, html: &Page<'_>, mut best: Settings, threads: usiz
         let sizes = parallel(models.len(), threads, |i| {
             let o = &models[i];
             let input = &prepared[&key(o)];
-            let compute = |s: &Settings| {
+            let compute = |s: &CompressionParams| {
                 let mut predictor = predictors.lock().unwrap().pop().unwrap_or_default();
                 let f = predictor.features(s, input.code.as_bytes());
                 predictors.lock().unwrap().push(predictor);

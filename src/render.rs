@@ -1,8 +1,8 @@
 //! JS decoder ported from Roadroller by Kang Seonghoon (2021, MIT) and the
 //! hierarchical mixer fork. Greek letters stand in for single-letter JS names.
 
+use crate::params::{CompressionParams, rounded_contexts};
 use crate::prepare::Prepared;
-use crate::settings::{Settings, rounded_contexts};
 use std::fmt::Write;
 
 const TEXT_DECODER_THRESHOLD: usize = 65_000;
@@ -25,7 +25,7 @@ fn ratio(n: u32, d: u32) -> String {
 
 // Single-digit lags can share a string with 0 as the separator. With just
 // a few models, literal arrays save the cost of parsing that string.
-fn selectors(o: &Settings) -> String {
+fn selectors(o: &CompressionParams) -> String {
     let short = o.columns() > 4 && o.sparse_selectors.iter().all(|&s| s < 512);
     let (start, separator, word, end) =
         if short { ("'", "0", "w", "'.split(0).map(δ=>[...δ])") } else { ("[[", "],[", "'w'", "]]") };
@@ -142,7 +142,7 @@ fn dictionary(p: &Prepared, body: &mut String) -> String {
     "κ".to_owned()
 }
 
-fn update_count(o: &Settings) -> String {
+fn update_count(o: &CompressionParams) -> String {
     let max = o.model_max_count;
     if o.miss_cap == 0 {
         return format!("κ[δ]+=κ[δ]<{max}");
@@ -157,7 +157,7 @@ fn update_count(o: &Settings) -> String {
 }
 
 // Preserve the order of the encoder's floating-point operations.
-fn decoder(o: &Settings, n: usize, len: usize, quotes: &[u8]) -> String {
+fn decoder(o: &CompressionParams, n: usize, len: usize, quotes: &[u8]) -> String {
     // Marker bits keep the prefix, history and pair rows disjoint.
     let shared = match o.history {
         0 => "ω[τ]".to_owned(),
@@ -208,7 +208,7 @@ fn decoder(o: &Settings, n: usize, len: usize, quotes: &[u8]) -> String {
     let selectors = selectors(o);
     let table = power(o.context_bits, precision);
     let symbol = if o.pair_successor { "ο[δ=='s'?~j:λ-δ]" } else { "ο[λ-δ]" };
-    let (params, symbol) = if o.class_models {
+    let (map_args, symbol) = if o.class_models {
         ("(δ,τ)", format!("((δ={symbol})>63&&τ<2?δ&96:δ)"))
     } else {
         ("δ", symbol.to_owned())
@@ -220,7 +220,7 @@ fn decoder(o: &Settings, n: usize, len: usize, quotes: &[u8]) -> String {
     // Only the prefix and the resulting model addresses change per bit.
     format!(
         "for({init},v={selectors};λ<{len};{emit}{word}{remember}{remember_pair})\
-        for(μ=128|ο[λ-1],j=μ<<7|ο[λ-2],{load}ν=1,b=v.map({params}=>(α=0,δ.map(δ=>α=α*997+{symbol}|0),α*997{salt}));ν<128;ε=φ.map((δ,τ)=>(α=π[δ]+.5,α=Math.log(α/(θ/2-α)),\
+        for(μ=128|ο[λ-1],j=μ<<7|ο[λ-2],{load}ν=1,b=v.map({map_args}=>(α=0,δ.map(δ=>α=α*997+{symbol}|0),α*997{salt}));ν<128;ε=φ.map((δ,τ)=>(α=π[δ]+.5,α=Math.log(α/(θ/2-α)),\
         Σ-=({shared}+{bias}ω[μ*{n}+τ]+ω[j*{n}+τ]+ω[ν*{n}+τ]{extra})*α,α/{rate})),\
         Σ=~-θ/(1+Math.exp(Σ))|1,β=τ%θ<Σ,\
         τ=τ%θ+(β?Σ:θ-Σ)*(τ>>{width})-!β*Σ,\
@@ -232,7 +232,7 @@ fn decoder(o: &Settings, n: usize, len: usize, quotes: &[u8]) -> String {
 }
 
 /// The payload uses safe six-bit digits. Only the decoder needs name substitution.
-pub fn render(p: &Prepared, o: &Settings, payload: &str, quotes: &[u8]) -> Result<String, String> {
+pub fn render(p: &Prepared, o: &CompressionParams, payload: &str, quotes: &[u8]) -> Result<String, String> {
     o.validate()?;
     if p.abbrs.iter().any(|(_, c)| !c.is_ascii()) {
         return Err("invalid decoder abbreviation".to_owned());
@@ -287,7 +287,11 @@ mod tests {
 
     #[test]
     fn context_offsets_use_single_digit_form_only_when_possible() {
-        let mut o = Settings { word_model: true, sparse_selectors: vec![0, 1, 5, 256], ..Settings::default() };
+        let mut o = CompressionParams {
+            word_model: true,
+            sparse_selectors: vec![0, 1, 5, 256],
+            ..CompressionParams::default()
+        };
         assert_eq!(selectors(&o), "'01031090w'.split(0).map(δ=>[...δ])");
         o.class_models = true;
         o.byte_successor = true;
@@ -312,9 +316,9 @@ mod tests {
 
         for (word_model, len) in [(false, 7), (true, limit - 1), (true, limit)] {
             input.code = "x".repeat(len);
-            let opts = Settings { word_model, context_bits: 10, ..Settings::default() };
+            let params = CompressionParams { word_model, context_bits: 10, ..CompressionParams::default() };
             for quotes in [&[][..], &[34, 39, 96]] {
-                let script = render(&input, &opts, "ABC", quotes).unwrap();
+                let script = render(&input, &params, "ABC", quotes).unwrap();
                 assert!(script.is_ascii() && !script.contains('\0'));
                 assert!(script.contains("'ABC'"));
                 assert_eq!(script.contains("String.fromCharCode(..."), len < limit);

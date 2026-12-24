@@ -4,9 +4,9 @@ Rustroller packs HTML and JavaScript into a tiny ZIP file for competitions like 
 
 ## Usage
 
-[Try Rustroller in your browser](https://burnt.io/rustroller/). Paste HTML or drag an HTML file into **Input HTML**. The page should contain one inline script. Select **Pack HTML**, then download `game.zip`. The WebAssembly build runs locally in a single worker.
+[Try Rustroller in your browser](https://burnt.io/rustroller/). Paste HTML or drag an HTML file into **Input HTML**. The page should contain one inline script. CLick **Pack HTML**, then download `game.zip`. The WebAssembly build runs locally in a single worker.
 
-Under **Build options**, you can limit decoder memory or paste the contents of `rustroller.json` into **Compression parameters**. Leave the field blank to search automatically. Rustroller fills it after a successful build so the next build reuses those parameters. Select **Clear parameters** to search again.
+Set the decoder memory limit under **Build options**. To reuse a previous build’s parameters, paste the contents of `rustroller.json` into **Compression parameters**. Leave the field blank to search automatically. Rustroller fills it after a successful build so the next build reuses those parameters. **Clear parameters** to search again.
 
 The CLI also supports local `<script src>` files.
 
@@ -58,7 +58,7 @@ Use `-` to read HTML from stdin or `--` before a filename starting with a dash. 
 
 The CLI sends the finished HTML to stdout unless saved separately, and a JSON build summary to stderr.
 
-Set `--memory` on each build that needs a different limit. Rustroller recalculates the decoder’s context width for the current budget, even when reusing parameters.
+Set `--memory` for builds that need a different limit. Rustroller recalculates the decoder’s context width for the current budget, even when reusing parameters.
 
 ## JavaScript API
 
@@ -113,6 +113,8 @@ Both charts use [advzip](benchmark/README.md#roadroller-comparisons) for Roadrol
 - **Memory** — Roadroller defaults to 150 MiB and Rustroller to 1024 MB. During packing, Rustroller allocates contexts in 32-entry pages and shares a log-odds table across predictions.
 
 ## Development
+
+In Rust, `PackOptions` holds the build options and `Packed.params` returns the chosen `CompressionParams`. Set `PackOptions.params` to `Some(previous.params)` to reuse a previous build’s parameters or `None` for a fresh search.
 
 Install [Rust](https://rust-lang.org/tools/install/), [Cargo](https://doc.rust-lang.org/cargo/getting-started/installation.html) and [Node.js 26+](https://nodejs.org/en/download), then run these commands from the repository root.
 
