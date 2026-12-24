@@ -22,6 +22,8 @@
   "devEngines": { "runtime": { "name": "node", "version": ">=26" } },
   "scripts": {
     "test": "npm run typecheck && cargo test --release --locked && node tests/javascript.ts && node benchmark/run.ts --runs 1",
+    "site": "tsc -p site && node tools/site.ts",
+    "test:site": "node tests/site.ts",
     "benchmark": "node benchmark/run.ts",
     "typecheck": "tsc --noEmit",
     "package": "node tools/package.ts",

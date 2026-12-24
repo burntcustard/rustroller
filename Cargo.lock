@@ -82,6 +82,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustroller-web"
+version = "0.0.0"
+dependencies = [
+ "rustroller",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "serde"
 version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"

@@ -84,6 +84,32 @@ pub fn rounded_contexts(n: u64) -> (u64, u32, u64) {
 }
 
 impl Settings {
+    /// A blank rustroller.json or an empty object requests a fresh search.
+    pub fn from_config(text: &str) -> Result<Option<Self>, String> {
+        if text.trim().is_empty() {
+            return Ok(None);
+        }
+        let mut value: serde_json::Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+        let obj = value.as_object_mut().ok_or("expected a JSON settings object")?;
+
+        // Older parameter files also selected the decoder scope and layout.
+        for name in ["allowFreeVars", "compactDecoder"] {
+            if obj.get(name).is_some_and(serde_json::Value::is_boolean) {
+                obj.remove(name);
+            }
+        }
+        if obj.is_empty() {
+            return Ok(None);
+        }
+
+        let explicit_offset = obj.contains_key("ansOffset");
+        let mut settings: Self = serde_json::from_value(value).map_err(|e| e.to_string())?;
+        if settings.sse && !explicit_offset {
+            settings.ans_offset = DEFAULT_SSE_OFFSET;
+        }
+        Ok(Some(settings))
+    }
+
     pub fn initial_search(max_memory_mb: u32) -> Self {
         Self {
             max_memory_mb,

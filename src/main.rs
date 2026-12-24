@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
-use rustroller::{DEFAULT_SSE_OFFSET, PackOptions, Page, Settings};
-use serde_json::{Value, json};
+use rustroller::{PackOptions, Page, Settings};
+use serde_json::json;
 use std::{
     collections::{HashMap, HashSet},
     fs,
@@ -83,29 +83,10 @@ fn read_config(path: &Path) -> Result<Option<Settings>> {
     let text = match fs::read_to_string(path) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(format!("{config}: {e}").into()),
-        Ok(s) if s.trim().is_empty() => return Ok(None),
         Ok(s) => s,
     };
 
-    let mut value: Value = serde_json::from_str(&text).map_err(|e| format!("{config}: {e}"))?;
-    let obj = value.as_object_mut().ok_or_else(|| format!("{config}: expected a JSON settings object"))?;
-
-    // Older parameter files also selected the decoder scope and layout.
-    for name in ["allowFreeVars", "compactDecoder"] {
-        if obj.get(name).is_some_and(Value::is_boolean) {
-            obj.remove(name);
-        }
-    }
-    if obj.is_empty() {
-        return Ok(None);
-    }
-
-    let explicit_offset = obj.contains_key("ansOffset");
-    let mut settings: Settings = serde_json::from_value(value).map_err(|e| format!("{config}: {e}"))?;
-    if settings.sse && !explicit_offset {
-        settings.ans_offset = DEFAULT_SSE_OFFSET;
-    }
-    Ok(Some(settings))
+    Settings::from_config(&text).map_err(|e| format!("{config}: {e}").into())
 }
 
 // Stage each file in its own directory so publication never truncates a linked file.

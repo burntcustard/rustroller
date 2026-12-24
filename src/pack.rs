@@ -155,10 +155,15 @@ impl Page<'_> {
             None
         };
 
+        // Bare Wasm has no clock. The web worker times the whole build.
+        #[cfg(not(target_arch = "wasm32"))]
         let start = std::time::Instant::now();
         let levels = if screen.is_some() { &LEVELS[1..] } else { LEVELS };
         let mut last = score(&ids, levels)?;
+        #[cfg(not(target_arch = "wasm32"))]
         let finish_micros = start.elapsed().as_micros() as u64;
+        #[cfg(target_arch = "wasm32")]
+        let finish_micros = 0;
         let best = match &mut screen {
             Some(first) if first.stream.len() < last.stream.len() => first,
             _ => &mut last,

@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Rustroller – HTML and JavaScript packer</title>
+  <meta name="description" content="Pack HTML and JavaScript into a tiny ZIP for js13kGames. Rustroller runs locally in your browser using WebAssembly.">
+  <link rel="icon" href="roller.svg">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="main.js"></script>
+</head>
+<body>
+  <nav>
+    <a href="https://burnt.io/">burnt.io</a>
+    <a href="https://github.com/burntcustard/rustroller#usage">Docs</a>
+    <a href="https://github.com/burntcustard/rustroller">GitHub</a>
+  </nav>
+  <main>
+    <header>
+      <div>
+        <h1>Rustroller</h1>
+        <p>Pack HTML and JavaScript into a tiny ZIP.</p>
+      </div>
+      <img src="roller.svg" alt="" width="330" height="150">
+    </header>
+    <noscript>Enable JavaScript to run Rustroller.</noscript>
+    <div class="editors">
+      <section>
+        <div class="toolbar">
+          <label for="input">Input HTML</label>
+          <span id="input-size">0 bytes</span>
+          <button id="example" class="link">Load example</button>
+        </div>
+        <textarea id="input" spellcheck="false" autocapitalize="off" autocomplete="off" required
+          placeholder="Paste HTML with one inline &lt;script&gt; here…"></textarea>
+        <div class="controls">
+          <button id="pack" class="primary" disabled>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h18M3 21h18M7 7l5 4 5-4M7 17l5-4 5 4"/></svg>
+            <span>Pack HTML</span>
+          </button>
+          <details>
+            <summary>Options</summary>
+            <div class="options">
+              <label for="memory">Decoder memory limit (MB)</label>
+              <input id="memory" type="number" min="1" max="4294967295" placeholder="1024">
+              <label for="settings">rustroller.json</label>
+              <textarea id="settings" rows="3" spellcheck="false" autocapitalize="off"
+                placeholder="Leave blank to search for the best settings."></textarea>
+              <button id="reuse" class="link" disabled>Use last settings</button>
+              <button id="clear" class="link">Clear settings</button>
+            </div>
+          </details>
+        </div>
+        <p id="error" role="alert"></p>
+      </section>
+      <section>
+        <div class="toolbar">
+          <label for="output">Packed HTML</label>
+          <span id="output-size">0 bytes</span>
+          <button id="copy" class="link" disabled>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 8h13v14H8zM4 17H2V2h13v2"/></svg>
+            <span>Copy</span>
+          </button>
+        </div>
+        <textarea id="output" spellcheck="false" readonly placeholder="Packed HTML will appear here…"></textarea>
+        <div class="result">
+          <span id="status" role="status"></span>
+          <a id="download" download="game.zip" aria-disabled="true">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v13m-6-6 6 6 6-6M3 16v5h18v-5"/></svg>
+            Download ZIP
+          </a>
+        </div>
+      </section>
+    </div>
+  </main>
+  <footer>
+    <span>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10h16v12H4zM7 10V7a5 5 0 0 1 10 0v3m-5 5v2"/></svg>
+      Runs locally in your browser
+    </span>
+    <a href="licenses.txt" title="Licences">Rustroller v{{version}}</a>
+  </footer>
+</body>
+</html>

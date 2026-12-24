@@ -1,4 +1,4 @@
-use rustroller::{PackOptions, Settings, pack_html};
+use rustroller::{PackOptions, Page, Settings, pack_html};
 use std::fs;
 use std::path::Path;
 use std::process::Command;
@@ -174,7 +174,12 @@ fn rejects_invalid_script_inputs_and_non_ascii_verbatim() {
         "<script>1</script><script>2</script>",
     ] {
         assert!(pack_html(page, &opts).is_err());
+        assert!(Page::parse_inline(page).is_err());
     }
+
+    // Pasted input has no directory, even when the referenced file exists.
+    assert!(Page::parse_inline("<script src=src/main.rs></script>").is_err());
+    assert!(Page::parse_inline("<script>let a=1</script>").is_ok());
 
     opts.settings = Some(Settings { verbatim: true, ..Default::default() });
     assert!(pack_html("<script>☕</script>", &opts).is_err());

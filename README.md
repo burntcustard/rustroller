@@ -4,7 +4,9 @@ Rustroller packs HTML and JavaScript into a tiny ZIP file for competitions like 
 
 ## Usage
 
-Pass Rustroller an HTML file with one inline script or a local `<script src>`.
+[Try Rustroller in your browser](https://burnt.io/rustroller/). Paste HTML with one inline script, select **Pack HTML**, then download `game.zip` or copy the packed HTML. The WebAssembly build runs locally in a single worker. Under **Options**, you can limit decoder memory, paste a `rustroller.json` file’s contents or reuse the last build’s settings for a faster rebuild.
+
+The CLI also supports local `<script src>` files.
 
 ```sh
 npx rustroller index.html
@@ -119,6 +121,21 @@ npm test
 `npm test` checks TypeScript types, runs the Rust tests and verifies the decoder against JavaScript edge cases and all three games. For Rust formatting and lint checks, run `cargo fmt --all --check` and `cargo clippy --workspace --all-targets --locked -- -D warnings`.
 
 See the [benchmark guide](benchmark/README.md) to compare local builds.
+
+### Browser site
+
+After `npm ci`, build and test the Pages site from the repository root.
+
+```sh
+rustup target add wasm32-unknown-unknown
+npm run site
+npx playwright-core install chromium --only-shell
+npm run test:site
+```
+
+To preview the site, serve `target/site/` over HTTP, for example with `python3 -m http.server --directory target/site`. The browser test uses Chromium to pack HTML, download the ZIP and run an event handler in the extracted page. Set `CHROMIUM` to use an existing browser executable.
+
+The GitHub Pages workflow tests pull requests and deploys the tested site on pushes to `main`. The project inherits the account’s `burnt.io` domain.
 
 ### Building and testing the npm package
 
