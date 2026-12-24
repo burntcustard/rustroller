@@ -4,61 +4,62 @@
 /// Default upper bound for the two context arrays emitted in the decoder.
 pub const DEFAULT_MEMORY_MB: u32 = 1024;
 
+// Keep fields and defaults alphabetical. The CLI writes rustroller.json in declaration order.
 #[derive(Clone, Debug, Hash, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct Settings {
-    pub sparse_selectors: Vec<u32>,
+    pub ans_offset: u32,
+    pub byte_successor: bool,
+    pub class_models: bool,
     #[serde(skip)]
     pub context_bits: u8,
+    pub dynamic_models: u8,
+    pub history: u8,
+    pub lag3_model: bool,
     #[serde(skip)]
     pub max_memory_mb: u32,
-    pub precision: u8,
+    pub miss_cap: u16,
+    pub mixer_bias: bool,
     pub model_max_count: u16,
     pub model_recip_base_count: u32,
-    pub recip_learning_rate: u32,
-    pub pair_recip_learning_rate: u32,
     pub num_abbreviations: usize,
-    pub dynamic_models: u8,
-    pub ans_offset: u32,
-    pub surprise: bool,
-    pub miss_cap: u16,
-    pub history: u8,
-    pub word_model: bool,
-    pub class_models: bool,
-    pub byte_successor: bool,
+    pub pair_recip_learning_rate: u32,
     pub pair_successor: bool,
-    pub mixer_bias: bool,
+    pub precision: u8,
+    pub recip_learning_rate: u32,
+    pub sparse_selectors: Vec<u32>,
+    pub surprise: bool,
     pub transition_model: bool,
-    pub lag3_model: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub verbatim: bool,
+    pub word_model: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            sparse_selectors: vec![0, 1, 2, 3, 6, 7, 13, 21, 25, 42, 50, 57],
+            ans_offset: 917_503,
+            byte_successor: false,
+            class_models: false,
             context_bits: 0,
+            dynamic_models: 1,
+            history: 0,
+            lag3_model: false,
             max_memory_mb: DEFAULT_MEMORY_MB,
-            precision: 16,
+            miss_cap: 0,
+            mixer_bias: false,
             model_max_count: 5,
             model_recip_base_count: 20,
-            recip_learning_rate: 500,
-            pair_recip_learning_rate: 500,
             num_abbreviations: 64,
-            dynamic_models: 1,
-            verbatim: false,
-            ans_offset: 917_503,
-            miss_cap: 0,
-            history: 0,
-            surprise: false,
-            word_model: false,
-            class_models: false,
-            byte_successor: false,
+            pair_recip_learning_rate: 500,
             pair_successor: false,
-            mixer_bias: false,
+            precision: 16,
+            recip_learning_rate: 500,
+            sparse_selectors: vec![0, 1, 2, 3, 6, 7, 13, 21, 25, 42, 50, 57],
+            surprise: false,
             transition_model: false,
-            lag3_model: false,
+            verbatim: false,
+            word_model: false,
         }
     }
 }
@@ -102,16 +103,16 @@ impl Settings {
 
     pub fn initial_search(max_memory_mb: u32) -> Self {
         Self {
+            byte_successor: true,
+            class_models: true,
+            history: 2,
+            lag3_model: true,
             max_memory_mb,
             miss_cap: 2,
-            history: 2,
-            word_model: true,
-            class_models: true,
-            byte_successor: true,
-            pair_successor: true,
             mixer_bias: true,
+            pair_successor: true,
             transition_model: true,
-            lag3_model: true,
+            word_model: true,
             ..Self::default()
         }
     }
