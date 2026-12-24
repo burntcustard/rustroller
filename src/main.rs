@@ -1,0 +1,315 @@
+#![forbid(unsafe_code)]
+
+use rustroller::{DEFAULT_SSE_OFFSET, PackOptions, Page, Settings};
+use serde_json::{Value, json};
+use std::{
+    collections::{HashMap, HashSet},
+    fs,
+    io::{self, Write},
+    path::{Path, PathBuf},
+};
+
+const HELP: &str = r#"rustroller index.html [options]
+
+  -h, --help            Show usage and options, then exit
+  -m, --memory <MB>     Limit total memory for the decoder’s two context arrays
+                        Default: saved limit or 1024 MB (decimal)
+  -o, --output <file>   Set the archive path if the filename ends in .zip
+                        Otherwise, save a copy of the finished HTML to this file
+  -s, --scores <file>   Write ZIP sizes (bytes) and the winner’s index as JSON
+  -t, --threads <n>     Limit worker threads used for compression (1–256)
+                        Default: 0 (use up to 16 based on available CPUs)
+  -V, --version         Print the Rustroller version and exit
+
+Pass HTML with one inline script or a local script src relative to the page.
+Each build writes a ZIP. By default it replaces game.zip in the working directory.
+The finished HTML goes to stdout unless saved separately.
+The first build saves rustroller.json beside the HTML. Delete it to search again.
+With stdin (-), scripts and rustroller.json use the working directory."#;
+
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+type Flags = HashMap<&'static str, String>;
+
+fn arguments() -> Result<(String, Flags)> {
+    let mut args = std::env::args().skip(1);
+    let mut flags = HashMap::new();
+    let mut input = None;
+    let mut literal = false;
+
+    while let Some(arg) = args.next() {
+        if literal || !arg.starts_with('-') || arg == "-" {
+            if input.replace(arg).is_some() {
+                return Err("expected one HTML file with an inline or local script".into());
+            }
+            continue;
+        }
+
+        let (key, value) = arg.split_once('=').map_or((arg.as_str(), None), |(k, v)| (k, Some(v.to_owned())));
+        let key = match key {
+            "--" if value.is_none() => {
+                literal = true;
+                continue;
+            }
+            "-h" | "--help" if value.is_none() => {
+                println!("{HELP}");
+                std::process::exit(0);
+            }
+            "-V" | "--version" if value.is_none() => {
+                println!("{}", env!("CARGO_PKG_VERSION"));
+                std::process::exit(0);
+            }
+            "-m" | "--memory" => "--memory",
+            "-o" | "--output" => "--output",
+            "-s" | "--scores" => "--scores",
+            "-t" | "--threads" => "--threads",
+            _ => return Err(format!("unknown option {arg}").into()),
+        };
+
+        let value = value
+            .or_else(|| args.next().filter(|s| !s.starts_with('-')))
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| format!("missing value for {key}"))?;
+        if flags.insert(key, value).is_some() {
+            return Err(format!("duplicate {key}").into());
+        }
+    }
+
+    Ok((input.ok_or(HELP)?, flags))
+}
+
+fn read_config(path: &Path) -> Result<Option<Settings>> {
+    let config = path.display();
+    let text = match fs::read_to_string(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("{config}: {e}").into()),
+        Ok(s) if s.trim().is_empty() => return Ok(None),
+        Ok(s) => s,
+    };
+
+    let mut value: Value = serde_json::from_str(&text).map_err(|e| format!("{config}: {e}"))?;
+    let obj = value.as_object_mut().ok_or_else(|| format!("{config}: expected a JSON settings object"))?;
+
+    // Older parameter files also selected the decoder scope and layout.
+    for name in ["allowFreeVars", "compactDecoder"] {
+        if obj.get(name).is_some_and(Value::is_boolean) {
+            obj.remove(name);
+        }
+    }
+    if obj.is_empty() {
+        return Ok(None);
+    }
+
+    let explicit_offset = obj.contains_key("ansOffset");
+    let mut settings: Settings = serde_json::from_value(value).map_err(|e| format!("{config}: {e}"))?;
+    if settings.sse && !explicit_offset {
+        settings.ans_offset = DEFAULT_SSE_OFFSET;
+    }
+    Ok(Some(settings))
+}
+
+// Stage each file in its own directory so publication never truncates a linked file.
+struct Output<'a> {
+    path: &'a Path,
+    temp: PathBuf,
+}
+
+impl<'a> Output<'a> {
+    fn stage(path: &'a Path, bytes: &[u8]) -> Result<Self> {
+        let error = |e: io::Error| format!("{}: {e}", path.display());
+        let permissions = match fs::symlink_metadata(path) {
+            Ok(m) if !m.is_file() || m.permissions().readonly() => {
+                return Err(format!("{}: expected a writable file", path.display()).into());
+            }
+            Ok(m) => {
+                fs::File::options().write(true).open(path).map_err(error)?;
+                Some(m.permissions())
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+            Err(e) => return Err(error(e).into()),
+        };
+
+        let mut temp = path.to_path_buf();
+        temp.as_mut_os_string().push(format!(".{}.tmp", std::process::id()));
+        let mut file = fs::File::create_new(&temp).map_err(error)?;
+        let staged = Self { path, temp };
+        if let Some(permissions) = permissions {
+            file.set_permissions(permissions).map_err(error)?;
+        }
+        file.write_all(bytes).map_err(error)?;
+        Ok(staged)
+    }
+
+    // Serialize only the final check and rename. In particular, never hold
+    // a lock while searching or waiting for a caller to drain stdout.
+    fn publish_config(self) -> Result<()> {
+        // Publish a missing file atomically without replacing another writer's
+        // parameters. Drop removes the temporary name.
+        if fs::hard_link(&self.temp, self.path).is_ok() {
+            return Ok(());
+        }
+
+        // Blank files and filesystems without hard links need a locked recheck.
+        let path = self.path.with_extension("json.lock");
+        let open = || match fs::File::create_new(&path) {
+            Ok(file) => Ok((file, true)),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                if !path.symlink_metadata()?.is_file() {
+                    return Err(io::Error::other("expected a regular lock file"));
+                }
+                fs::File::open(&path).map(|file| (file, false))
+            }
+            Err(e) => Err(e),
+        };
+        let (lock, created) = match open() {
+            Ok(lock) => lock,
+            // Another writer may finish and remove its lock between create_new and open.
+            Err(e) if e.kind() == io::ErrorKind::NotFound && read_config(self.path)?.is_some() => return Ok(()),
+            Err(e) => return Err(format!("{}: {e}", path.display()).into()),
+        };
+
+        let result = (|| {
+            lock.lock()?;
+            if read_config(self.path)?.is_none() {
+                self.publish()?;
+            }
+            Ok(())
+        })();
+        if created {
+            let _ = fs::remove_file(path);
+        }
+        result
+    }
+
+    fn publish(mut self) -> Result<()> {
+        fs::rename(&self.temp, self.path).map_err(|e| format!("{}: {e}", self.path.display()))?;
+        self.temp.clear();
+        Ok(())
+    }
+}
+
+impl Drop for Output<'_> {
+    fn drop(&mut self) {
+        if !self.temp.as_os_str().is_empty() {
+            let _ = fs::remove_file(&self.temp);
+        }
+    }
+}
+
+fn distinct<'a>(files: impl Iterator<Item = &'a Path>) -> Result<()> {
+    let mut paths = HashSet::new();
+    #[cfg(unix)]
+    let mut inodes = HashSet::new();
+
+    for p in files {
+        let resolved = if p.exists() {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt;
+                let metadata = fs::metadata(p)?;
+                if !inodes.insert((metadata.dev(), metadata.ino())) {
+                    return Err("use distinct input and output paths".into());
+                }
+            }
+            fs::canonicalize(p)?
+        } else {
+            let parent = p.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+            fs::canonicalize(parent)?.join(p.file_name().ok_or("expected a file name")?)
+        };
+        if !paths.insert(resolved) {
+            return Err("use distinct input and output paths".into());
+        }
+    }
+    Ok(())
+}
+
+fn run() -> Result<()> {
+    let (input, flags) = arguments()?;
+    let path = |k: &str| flags.get(k).map(String::as_str);
+    let dir = Path::new(&input).parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let config = dir.join("rustroller.json");
+    let settings = read_config(&config)?;
+    let (zip, text) = match path("--output").map(Path::new) {
+        Some(file) if file.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("zip")) => (file, None),
+        file => (Path::new("game.zip"), file),
+    };
+
+    let number =
+        |key: &str| path(key).map(|s| s.parse::<u32>().map_err(|_| format!("invalid value for {key}"))).transpose();
+    let max_memory_mb = number("--memory")?;
+    if max_memory_mb == Some(0) {
+        return Err("--memory requires a positive number of decimal MB".into());
+    }
+    let opts = PackOptions { settings, max_memory_mb, threads: number("--threads")?.unwrap_or(0) as usize };
+
+    let html = if input == "-" {
+        io::read_to_string(io::stdin())?
+    } else {
+        fs::read_to_string(&input).map_err(|e| format!("{input}: {e}"))?
+    };
+    let page = Page::parse(&html, dir)?;
+    distinct(
+        path("--scores")
+            .into_iter()
+            .chain((input != "-").then_some(input.as_str()))
+            .map(Path::new)
+            .chain(page.script_path())
+            .chain(text)
+            .chain([config.as_path(), zip]),
+    )?;
+
+    let packed = page
+        .pack(&opts)
+        .map_err(|e| if opts.settings.is_some() { format!("using {}: {e}", config.display()) } else { e })?;
+    let s = &packed.settings;
+    let scores = &packed.scores;
+
+    // Stage everything, then resolve the config lock before publishing other files. Publish the ZIP last.
+    let mut files = Vec::new();
+    if opts.settings.is_none() && read_config(&config)?.is_none() {
+        files.push(Output::stage(&config, &serde_json::to_vec_pretty(s)?)?);
+    }
+    if let Some(file) = path("--scores") {
+        files.push(Output::stage(Path::new(file), &serde_json::to_vec(scores)?)?);
+    }
+    if let Some(file) = text {
+        files.push(Output::stage(file, packed.html.as_bytes())?);
+    }
+    files.push(Output::stage(zip, &packed.zip)?);
+
+    if text.is_none() {
+        let mut stdout = io::stdout().lock();
+        stdout.write_all(packed.html.as_bytes())?;
+        stdout.flush()?;
+    }
+    for file in files {
+        if file.path == config {
+            file.publish_config()?;
+        } else {
+            file.publish()?;
+        }
+    }
+
+    let summary = json!({
+        "encoder":"rust","scorer":"rust","threads":packed.threads,"candidates":scores.sizes.len(),
+        "finalists":scores.sizes.iter().flatten().count(),"finishMicros":scores.finish_micros,
+        "selectedIterations":packed.selected_iterations,"memoryMB":s.max_memory_mb,"contextBytes":s.context_bytes(),
+        "probes":scores.rounds.iter().map(|r|r.sizes.len()).sum::<usize>(),
+        "scriptBytes":packed.script_bytes,"zipBytes":packed.zip.len(),"sse":s.sse,
+        "sseLogitDivisor":s.sse_logit_divisor,"ssePrefixStride":s.sse_prefix_stride,
+        "ansOffset":s.ans_offset,"keptFirst":scores.release.kept_first
+    });
+    eprintln!("{summary}");
+    Ok(())
+}
+
+fn main() {
+    // Keep the target and version in the executable so cross-platform packaging
+    // can check a prebuilt binary without running it on the build host.
+    std::hint::black_box(concat!("rustroller-bin:", env!("CARGO_PKG_VERSION"), ":", env!("RUSTROLLER_TARGET"), ";"));
+
+    if let Err(err) = run() {
+        eprintln!("rustroller: {err}");
+        std::process::exit(2);
+    }
+}

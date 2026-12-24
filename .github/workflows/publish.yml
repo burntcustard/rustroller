@@ -1,0 +1,31 @@
+name: Publish to npm
+on: workflow_dispatch
+
+permissions:
+  actions: read
+  checks: read
+  id-token: write
+
+jobs:
+  publish:
+    if: github.repository == 'burntcustard/rustroller' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: npm
+    concurrency: npm-publish
+    steps:
+      - name: Wait for this commit's CI run and download its tested package
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run=$(gh run list --workflow ci.yml --event push --branch main --commit "$GITHUB_SHA" \
+            --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+          [[ -n "$run" ]] || { echo "::error::No main CI run for $GITHUB_SHA"; exit 1; }
+          gh run watch "$run" --exit-status --interval 15
+          gh run download "$run" --name npm-package --dir dist
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          package-manager-cache: false
+          registry-url: https://registry.npmjs.org
+      - run: npm publish ./dist/rustroller-*-multi.tgz --access public --ignore-scripts

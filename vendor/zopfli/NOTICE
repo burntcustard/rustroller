@@ -1,0 +1,9 @@
+Rustroller includes a modified copy of zopfli 0.8.4 from
+https://github.com/zopfli-rs/zopfli, a Rust port of Google's Zopfli.
+See CONTRIBUTORS for the Rust and C authors and COPYING for Apache 2.0.
+
+Rustroller specializes this copy for raw DEFLATE in memory. It removes
+the standalone CLI, streaming API, format wrappers and optional build
+modes. It changes block splitting, LZ77 matching and parsing, Huffman
+coding, cost calculation and bit emission. Its BlockPlan API supports
+parallel block compression and comparison of intermediate parses.

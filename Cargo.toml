@@ -1,0 +1,31 @@
+[package]
+name = "rustroller"
+version = "0.6.0"
+edition = "2024"
+authors = [
+    "John Evans <burntcustard@gmail.com>",
+    "Kang Seonghoon <public+roadroller@mearie.org>",
+    "Simon Lydell",
+]
+description = "JavaScript packer and ZIP optimizer for tiny browser games"
+repository = "https://github.com/burntcustard/rustroller"
+license = "MIT"
+
+[workspace]
+members = ["vendor/zopfli"]
+default-members = [".", "vendor/zopfli"]
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+
+[dependencies]
+zopfli = { path = "vendor/zopfli" }
+
+html5gum = "0.9.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+miniz_oxide = "0.8"
+crc32fast = "1"
+# Keep JavaScript identifier boundaries at Unicode 17.0.
+unicode-id-start = "=1.4.0"

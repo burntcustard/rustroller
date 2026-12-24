@@ -1,0 +1,10 @@
+# Modified for Rustroller's private, dependency-free encoder.
+[package]
+name = "zopfli"
+version = "0.8.4"
+edition = "2024"
+rust-version = "1.88.0"
+description = "Rustroller's in-memory raw DEFLATE subset of Zopfli"
+repository = "https://github.com/zopfli-rs/zopfli"
+license = "Apache-2.0"
+publish = false

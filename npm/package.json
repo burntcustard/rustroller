@@ -1,0 +1,9 @@
+{
+  "private": true,
+  "type": "commonjs",
+  "bin": { "rustroller": "./rustroller.js" },
+  "main": "./index.js",
+  "types": "./index.d.ts",
+  "exports": { ".": { "types": "./index.d.ts", "default": "./index.js" } },
+  "files": ["rustroller.js", "index.js", "index.d.ts", "native/", "THIRD_PARTY_NOTICES.txt"]
+}

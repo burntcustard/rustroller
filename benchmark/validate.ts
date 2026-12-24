@@ -1,0 +1,94 @@
+// These checks execute locally built decoders. Use trusted inputs only.
+import assert from 'node:assert/strict'
+import { existsSync, readFileSync } from 'node:fs'
+import { constants, createContext, runInContext } from 'node:vm'
+import { parse } from 'acorn'
+
+export type Output = { zipBytes: number, zipHash: string, htmlHash: string, contextBytes: number }
+
+export type Results = Record<string, Output & { ms: number }>
+
+export function loadSnapshot(path: string, config: { inputs: string[][] }): Results {
+  assert(existsSync(path), 'No local snapshot at ' + path)
+  const saved = JSON.parse(readFileSync(path, 'utf8'))
+  assert.deepEqual(saved.config, config, 'Different machine, inputs or benchmark options. Use the same settings as ' + path)
+
+  for (const [game] of config.inputs) {
+    const row = saved.results?.[game]
+    assert(row && Number.isFinite(row.ms) && row.ms > 0 &&
+      Number.isSafeInteger(row.zipBytes) && row.zipBytes > 0 &&
+      Number.isSafeInteger(row.contextBytes) && row.contextBytes > 0 &&
+      /^[a-f0-9]{64}$/.test(row.zipHash) && /^[a-f0-9]{64}$/.test(row.htmlHash), 'Invalid snapshot entry for ' + game)
+  }
+  return saved.results
+}
+
+// Tags can inspect a template's raw spelling. Ordinary strings only expose their value.
+function normalized(text: string) {
+  const tagged = new Set<object>()
+  return JSON.stringify(parse(text, { ecmaVersion: 'latest' }), function (key, value) {
+    if (value?.type === 'TaggedTemplateExpression') {
+      for (const part of value.quasi.quasis) tagged.add(part.value)
+    }
+    if (key === 'start' || key === 'end' || (key === 'raw' && !this.regex && !tagged.has(this))) return
+    if (typeof value === 'bigint' || (typeof value === 'number' && !Number.isFinite(value))) {
+      return { [typeof value]: String(value) }
+    }
+    return value
+  })
+}
+
+export function validate(game: string, source: string, packed: string) {
+  // Capture the unpacked source before the game runs.
+  const calls: unknown[] = []
+  const context = createContext(constants.DONT_CONTEXTIFY)
+  context.TextDecoder = TextDecoder
+  context.eval = (code: unknown) => { calls.push(code) }
+  runInContext(packed, context, { filename: game, timeout: 60_000 })
+
+  assert.ok(calls.length === 1 && typeof calls[0] === 'string', game + ' expected one eval string')
+  assert.ok(normalized(calls[0]) === normalized(source), game + ' decoded syntax tree differs')
+}
+
+export async function checkBrowser(pages: Map<string, Buffer>, interactive: Buffer) {
+  const { chromium } = await import('playwright-core')
+  const browser = await chromium.launch({
+    executablePath: process.env.CHROMIUM,
+    args: ['--disable-dev-shm-usage', '--disable-gpu']
+  })
+
+  try {
+    const example = await browser.newPage({ offline: true })
+    await example.setContent(interactive.toString())
+    const button = example.locator('button')
+    await button.click({ timeout: 5000 })
+    assert.equal(await button.textContent(), 'ready', 'Deferred script or inline handler failed')
+    await example.close()
+
+    for (const [game, body] of pages) {
+      const page = await browser.newPage({ viewport: { width: 960, height: 600 }, offline: true })
+      const errors: string[] = []
+      page.on('pageerror', error => errors.push(error.message))
+
+      try {
+        // Tiny Yurts needs an origin for localStorage. Serve the page from memory.
+        const url = 'https://rustroller.test/'
+        await page.route(url, route => route.fulfill({ body, contentType: 'text/html; charset=utf-8' }))
+        await page.goto(url, { timeout: 60_000 })
+
+        await page.waitForFunction(() => document.querySelector('svg path') ||
+          [...document.querySelectorAll('canvas')].some(canvas => {
+            const { width, height } = canvas
+            return width && height && canvas.getContext('2d')?.getImageData(0, 0, width, height).data.some(v => v)
+          }), null, { timeout: 10_000, polling: 100 })
+      } catch (error) {
+        errors.push(String(error))
+      } finally {
+        await page.close()
+      }
+      assert.ok(!errors.length, game + ' browser startup failed\n' + errors.join('\n'))
+    }
+  } finally {
+    await browser.close()
+  }
+}

@@ -1,0 +1,154 @@
+# Rustroller
+
+Rustroller packs HTML and JavaScript into a tiny ZIP file for competitions like [js13kGames](https://js13kgames.com/). It’s a heavily modified Rust port of [Roadroller](https://github.com/lifthrasiir/roadroller) by [Kang Seonghoon](https://github.com/lifthrasiir), with improved compression and faster parameter optimization.
+
+## Usage
+
+Pass Rustroller an HTML file with one inline script or a local `<script src>`.
+
+```sh
+npx rustroller index.html
+```
+
+Rustroller writes **`game.zip`** in the working directory. It contains a single `index.html` with the packed JavaScript inline. Your source files stay untouched. Use `-o release.zip` to change the archive name or `-o preview.html` to save a copy of the page you can open in a browser.
+
+For example, `index.html` can reference a local JavaScript file.
+
+```html
+<body><canvas id="c"></canvas><script src="game.min.js"></script>
+```
+
+Rustroller reads `game.min.js` relative to the HTML file and replaces the reference with the packed script. Inline JavaScript works with the same command.
+
+```html
+<body><script>document.body.textContent = "Hello, Rustroller!"</script>
+```
+
+Use a relative path within the HTML file’s directory or a subdirectory. Rustroller skips data blocks such as JSON and never downloads scripts. If you have several scripts, bundle them into one first.
+
+The first build saves compression parameters in `rustroller.json` beside the HTML file. Later builds in that directory reuse them. To search for optimal parameters from scratch, delete `rustroller.json`.
+
+To run Rustroller from a build script, use the [JavaScript API](#javascript-api).
+
+## CLI options
+
+```text
+rustroller index.html [options]
+
+  -h, --help            Show usage and options, then exit
+  -m, --memory <MB>     Limit total memory for the decoder’s two context arrays
+                        Default: saved limit or 1024 MB (decimal)
+  -o, --output <file>   Set the archive path if the filename ends in .zip
+                        Otherwise, save a copy of the finished HTML to this file
+  -s, --scores <file>   Write ZIP sizes (bytes) and the winner’s index as JSON
+  -t, --threads <n>     Limit worker threads used for compression (1–256)
+                        Default: 0 (use up to 16 based on available CPUs)
+  -V, --version         Print the Rustroller version and exit
+```
+
+For best results, minify your JavaScript first. The bundle must run without static imports, exports, `import.meta` or top-level `await`. The inline decoder normally uses `eval`, which some content security policies block.
+
+For classic scripts, Rustroller uses a fresh script element when the HTML has inline event handlers or the local script uses `defer`. This keeps top-level declarations visible to handlers and preserves `document.currentScript.dataset` during execution. Inlining removes the original `src` and changes the script text. Deferred scripts run after parsing. Rustroller rejects `async` on classic external scripts.
+
+Use `-` to read HTML from stdin or `--` before a filename starting with a dash. With stdin, Rustroller resolves script paths and `rustroller.json` from the working directory. A blank parameter file or `{}` also triggers a fresh search.
+
+The CLI sends the finished HTML to stdout unless saved separately, and a JSON build summary to stderr. A `--memory` override applies only to the current build when reusing saved parameters.
+
+## JavaScript API
+
+Install Rustroller as a development dependency. TypeScript declarations are included.
+
+```sh
+npm install --save-dev rustroller
+```
+
+```js
+import { pack } from 'rustroller'
+import { readFile, writeFile } from 'node:fs/promises'
+
+const page = await readFile('index.html')
+const { html, zip, stats } = await pack(page)
+await writeFile('preview.html', html)
+await writeFile('game.zip', zip)
+console.log(stats.zipBytes, stats.contextBytes)
+```
+
+`pack(page, options?)` accepts HTML as a well-formed string or a UTF-8 `Uint8Array`. It resolves local scripts from the working directory and automatically saves and reuses `rustroller.json` there. Calls in the same directory share parameters. The promise returns the packed HTML, ZIP and build statistics in memory. Your script chooses whether to write the HTML and ZIP.
+
+| Option | Default | Effect |
+| --- | --- | --- |
+| `memory` | Saved limit or `1024` | Set the context budget in whole decimal MB for this build. `stats.contextBytes` gives the size of the two arrays. |
+| `threads` | `0` | Limit compression threads to 1–256. The default selects up to 16 automatically. |
+| `signal` | None | Pass an `AbortSignal` to cancel the call. |
+
+For CommonJS, use `const { pack } = require('rustroller')`. The package also exports `executable`, the absolute path to the CLI.
+
+## Benchmarks
+
+### Search and rebuild times
+
+![ZIP size & build time for Unicorn Mining Co. Rustroller produced a 12,952-byte ZIP in 1.41 s on the first build and 0.18 s with saved parameters.](benchmark/unicorn-mining-co.svg)
+
+Rustroller’s ZIP was **359 bytes smaller** than the [Unicorn Mining Co competition entry](https://github.com/burntcustard/unicorn-mining-co/blob/ff08937991bb036a15b62ff2c6c7b0398f950486/dist/game.zip). Each search ran once, with a five-minute limit for `-OO`. For this chart, both Roadroller versions used [Rustroller’s ZIP compressor](benchmark/README.md#roadroller-comparisons) for the search points and advzip for the Optimized points.
+
+### Defaults across three games
+
+![Median ZIP sizes and build times for Roadroller + advzip, Roadroller fork + advzip and Rustroller. Rustroller produced the smallest ZIP in the least time for each game.](benchmark/comparison.svg)
+
+Compared with Roadroller + advzip, Rustroller produced **8.3–10.6% smaller ZIPs** in **48–55% less time**.
+
+For this chart, both Roadroller versions used 10 advzip iterations. Rustroller used its built-in Zopfli compressor. We timed each build from startup through ZIP creation on an Intel Core Ultra X7 358H using the [same inputs](benchmark/README.md#examples).
+
+## Differences to Roadroller
+
+- **Input and output** — Rustroller reads one HTML file, packs its inline or local JavaScript and compresses the resulting page into a ZIP.
+- **Decoder** — Temporary variables stay inside a function. The game runs outside it and can access named elements and global variables.
+- **Prediction** — Rustroller also models character classes and byte transitions. Its mixer combines byte histories with the current bit prefix, then applies secondary symbol estimation (SSE).
+- **Parameter search** — Up to six deterministic rounds tune byte-history patterns, learning rates, precision, counts and abbreviations. Rustroller then tests four SSE parameter pairs across 33 rANS terminal states each.
+- **ZIP scoring** — Roadroller estimates compressed size. Rustroller scores all 132 pages with 100 iterations of [customized Zopfli](vendor/zopfli/README.md), then runs 2,000 iterations on the first candidate and all tied winners. It keeps the smallest ZIP across both passes. Saved parameters need just one 2,000-iteration pass.
+- **Memory** — Roadroller defaults to 150 MiB and Rustroller to 1024 MB. During packing, Rustroller allocates contexts in 32-entry pages and shares a log-odds table across predictions.
+
+## Development
+
+Install [Rust](https://rust-lang.org/tools/install/), [Cargo](https://doc.rust-lang.org/cargo/getting-started/installation.html) and [Node.js 26+](https://nodejs.org/en/download), then run these commands from the repository root.
+
+```sh
+cargo build --release --locked
+npm ci
+npm test
+```
+
+`npm test` checks TypeScript types, runs the Rust tests and verifies the decoder against JavaScript edge cases and all three games. For Rust formatting and lint checks, run `cargo fmt --all --check` and `cargo clippy --workspace --all-targets --locked -- -D warnings`.
+
+See the [benchmark guide](benchmark/README.md) to compare local builds.
+
+### Building and testing the npm package
+
+Install [pnpm](https://pnpm.io/installation) for the tests, then run these commands from the repository root.
+
+```sh
+npm run package
+npm run test:package
+```
+
+The build creates a tarball for your platform in `dist/`. The tests install and run it offline with npx, npm and pnpm.
+
+CI builds and tests one release tarball for x64 and ARM64 on macOS, Linux (glibc 2.28+) and Windows. The x64 binaries require a CPU that supports `x86-64-v3`.
+
+### Publishing to npm
+
+Merging into `main` builds and tests the package. Publishing is manual. For a new release, bump the version in `Cargo.toml`, run `cargo check` and include the updated `Cargo.lock` in the PR.
+
+When ready, select **Actions → Publish to npm → Run workflow** on `main`, or run `gh workflow run publish.yml --ref main`. The workflow waits for CI on that commit and publishes the same tarball that passed all six platform checks.
+
+## AI policy
+
+Most of Rustroller’s code was written, ported from JavaScript, or optimised, by AI. A human has at least reviewed every line of code generated by a large language model. AI also generated the comparison graphs from measured build times and ZIP sizes.
+
+## Credits and licenses
+
+[Kang Seonghoon](https://github.com/lifthrasiir) created [Roadroller](https://github.com/lifthrasiir/roadroller). Rustroller is based on [a custom fork](https://github.com/burntcustard/roadroller/tree/85f46f296b122648d997a7c015306164153916d0) and includes a port of Simon Lydell’s [js-tokens](https://github.com/lydell/js-tokens). Rustroller, Roadroller and js-tokens use the [MIT license](LICENSE.txt). The generated decoder is in the public domain.
+
+Rustroller uses a customized [zopfli-rs](https://github.com/zopfli-rs/zopfli) by [Carol Nichols](https://github.com/carols10cents) and [contributors](https://github.com/zopfli-rs/zopfli/graphs/contributors). [Jyrki Alakuijala, Lode Vandevenne and contributors](https://github.com/google/zopfli/blob/master/CONTRIBUTORS) developed [Google’s original Zopfli](https://github.com/google/zopfli). See the [Apache 2.0 license](vendor/zopfli/COPYING) and [change notice](vendor/zopfli/NOTICE).
+
+The npm package includes `LICENSE.txt` and `THIRD_PARTY_NOTICES.txt`.
