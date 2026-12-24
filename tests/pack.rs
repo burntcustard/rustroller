@@ -1,4 +1,4 @@
-use rustroller::{DEFAULT_MEMORY_MB, PackOptions, Page, Settings, pack_html};
+use rustroller::{DEFAULT_MEMORY_MB, PackOptions, Page, Phase, Settings, pack_html};
 use std::fs;
 use std::path::Path;
 use std::process::Command;
@@ -204,6 +204,15 @@ fn finish_rescores_first_and_tied_winners() {
     let source = "<body><script>let abc=4;abc*=abc;</script>";
     let result = pack_html(source, &opts).unwrap();
     let scores = result.scores;
+    let first = &scores.rounds[0];
+    assert_eq!(first.phase, Phase::Proposals);
+    assert_eq!(first.models.len(), 16);
+    let (on, off) = first.models.split_at(8);
+    for (a, b) in on.iter().zip(off) {
+        assert!(a.surprise && !b.surprise);
+        assert_eq!(*b, Settings { surprise: false, model_recip_base_count: b.model_recip_base_count, ..a.clone() });
+    }
+
     let screen = scores.screen.unwrap();
     let release = scores.release;
     assert_eq!((screen.iterations, release.iterations), (100, 2000));

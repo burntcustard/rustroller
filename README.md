@@ -108,7 +108,7 @@ Both charts use [advzip](benchmark/README.md#roadroller-comparisons) for Roadrol
 - **Input and output** — Rustroller reads one HTML file, packs its inline or local JavaScript and compresses the resulting page into a ZIP.
 - **Decoder** — Temporary variables stay inside a function. The game runs outside it and can access named elements and global variables.
 - **Prediction** — Rustroller also models character classes and byte transitions. Its mixer combines byte histories with the current bit prefix, then applies secondary symbol estimation (SSE).
-- **Parameter search** — Up to six deterministic rounds tune byte-history patterns, learning rates, precision, counts and abbreviations. Rustroller then tests four SSE parameter pairs across 33 rANS terminal states each.
+- **Parameter search** — Up to six deterministic rounds tune byte-history patterns, learning rates, precision, counts and abbreviations. Rustroller tries `surprise` both on and off before choosing byte histories and again when tuning prediction counts. With `surprise` on, even a correct but uncertain prediction can reduce the model’s confidence. Rustroller then tests four SSE parameter pairs across 33 rANS terminal states each.
 - **ZIP scoring** — Roadroller estimates compressed size. Rustroller scores all 132 pages with 100 iterations of [customized Zopfli](vendor/zopfli/README.md), then runs 2,000 iterations on the first candidate and all tied winners. It keeps the smallest ZIP across both passes. Saved parameters need just one 2,000-iteration pass.
 - **Memory** — Roadroller defaults to 150 MiB and Rustroller to 1024 MB. During packing, Rustroller allocates contexts in 32-entry pages and shares a log-odds table across predictions.
 

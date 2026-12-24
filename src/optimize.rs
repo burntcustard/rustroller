@@ -35,27 +35,33 @@ pub struct Round {
 }
 
 fn proposals(base: &Settings) -> Vec<Settings> {
-    let mut models = vec![base.clone()];
+    let mut models = Vec::with_capacity(16);
 
-    for (rate, count, precision, abbrs) in [
-        (800, 16, 14, 0),
-        (1000, 32, 15, 8),
-        (1000, 64, 14, 16),
-        (1000, 64, 14, 32),
-        (1000, 64, 14, 64),
-        (1200, 32, 15, 32),
-        (1200, 32, 15, 64),
-        (1500, 16, 13, 8),
-    ] {
-        models.push(Settings {
-            recip_learning_rate: rate,
-            pair_recip_learning_rate: rate / 2,
-            model_max_count: count,
-            precision,
-            num_abbreviations: abbrs,
-            surprise: true,
-            ..base.clone()
-        });
+    // Compare both miss rules before choosing contexts. Pair the ordinary
+    // rule with a larger prior (1/10 vs 1/20), then test both rules again
+    // at the winning prior during the confidence round.
+    for (surprise, model_recip_base_count) in [(true, 20), (false, 10)] {
+        for (rate, count, precision, abbrs) in [
+            (800, 16, 14, 0),
+            (1000, 32, 15, 8),
+            (1000, 64, 14, 16),
+            (1000, 64, 14, 32),
+            (1000, 64, 14, 64),
+            (1200, 32, 15, 32),
+            (1200, 32, 15, 64),
+            (1500, 16, 13, 8),
+        ] {
+            models.push(Settings {
+                recip_learning_rate: rate,
+                pair_recip_learning_rate: rate / 2,
+                model_max_count: count,
+                precision,
+                num_abbreviations: abbrs,
+                surprise,
+                model_recip_base_count,
+                ..base.clone()
+            });
+        }
     }
 
     models
