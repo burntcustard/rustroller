@@ -4,7 +4,7 @@ Rustroller packs HTML and JavaScript into a tiny ZIP file for competitions like 
 
 ## Usage
 
-[Try Rustroller in your browser](https://burnt.io/rustroller/). Paste HTML or drag an HTML file into **Input HTML**. The page should contain one inline script. CLick **Pack HTML**, then download `game.zip`. The WebAssembly build runs locally in a single worker.
+[Try Rustroller in your browser](https://burnt.io/rustroller/). Paste HTML or drag an HTML file into **Input HTML**. The page should contain one inline script. Click **Pack HTML**, then download `game.zip`. The WebAssembly build runs locally in a single worker.
 
 Set the decoder memory limit under **Build options**. To reuse a previous build’s parameters, paste the contents of `rustroller.json` into **Compression parameters**. Leave the field blank to search automatically. Rustroller fills it after a successful build so the next build reuses those parameters. **Clear parameters** to search again.
 
