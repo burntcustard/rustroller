@@ -60,8 +60,9 @@
       <p>Run the <a href="https://www.npmjs.com/package/rustroller">Rustroller npm package</a> to pack <code>index.html</code> into <code>game.zip</code>.</p>
       <pre class="shell"><code>npx rustroller index.html</code></pre>
       <p>Add <code>-o release.zip</code> to change the ZIP filename.</p>
-
-      <h3>Build scripts</h3>
+    </section>
+    <section class="usage">
+      <h2>Build scripts</h2>
       <p>Install Rustroller as a development dependency and call <code>pack()</code> after bundling and minifying your JavaScript.</p>
       <pre class="shell"><code>npm i -D rustroller</code></pre>
       <p>In the same directory as <code>index.html</code>, save this as <code>build.mjs</code> and run <code>node build.mjs</code>.</p>
@@ -73,8 +74,9 @@ const { zip, stats } = await pack(page, { threads: 4 })
 await writeFile('game.zip', zip)
 console.log(stats.zipBytes, 'bytes')</code></pre>
       <p><code>pack(page, options)</code> accepts HTML as a string or UTF-8 bytes. It returns <code>html</code>, <code>zip</code> and <code>stats</code> in memory, so you choose what to save.</p>
-
-      <h3>Build options</h3>
+    </section>
+    <section class="usage">
+      <h2>Build options</h2>
       <p>Pass these options as the second argument to <code>pack()</code>, or omit it to use the defaults.</p>
       <dl>
         <dt>memory <small>(CLI --memory)</small></dt>
@@ -84,7 +86,9 @@ console.log(stats.zipBytes, 'bytes')</code></pre>
         <dt>signal</dt>
         <dd>Pass an <code>AbortSignal</code> to cancel a build from JavaScript.</dd>
       </dl>
-      <h3>Compression parameters</h3>
+    </section>
+    <section class="usage">
+      <h2>Compression parameters</h2>
       <p>On the first build, Rustroller searches for parameters that make the ZIP smaller. The CLI saves them in <code>rustroller.json</code> beside the HTML file. The API uses the working directory. Later builds reuse the parameters to save time. Delete the file to search again.</p>
       <p>In the browser, select <strong>Use last parameters</strong> for a faster rebuild or <strong>Clear parameters</strong> for a fresh search.</p>
       <p>For more info, see the <a href="https://github.com/burntcustard/rustroller#readme">README on GitHub</a>.</p>

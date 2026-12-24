@@ -116,7 +116,7 @@ textarea:focus, input:focus { outline: 2px solid var(--yellow); outline-offset: 
 #error:empty { margin: 0 }
 
 .usage { margin-top: 3rem; max-width: 72ch }
-.usage h3 { margin: 1.75rem 0 .75rem; font: bold 1.25rem 'Fira Sans', sans-serif }
+.usage + .usage { margin-top: 2rem }
 .usage dl { margin: 0 }
 .usage dt { margin-top: .75rem; font-weight: 600 }
 .usage small { color: #bbb; font-weight: 400 }
