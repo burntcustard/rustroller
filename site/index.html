@@ -37,13 +37,15 @@
           <label for="memory">Decoder memory (MB)</label>
           <input id="memory" type="number" min="1" max="4294967295" placeholder="1024">
         </div>
-        <label for="params">Compression parameters</label>
+        <div class="toolbar">
+          <label for="params">Compression parameters</label>
+          <div class="links">
+            <button id="reuse" class="link" disabled>Use previous</button>
+            <button id="clear" class="link">Clear</button>
+          </div>
+        </div>
         <textarea id="params" rows="4" spellcheck="false" autocapitalize="off"
           placeholder="Paste rustroller.json or leave blank to search."></textarea>
-        <div class="links">
-          <button id="reuse" class="link" disabled>Use last parameters</button>
-          <button id="clear" class="link">Clear parameters</button>
-        </div>
       </section>
     </div>
     <div class="actions">
@@ -90,7 +92,7 @@ console.log(stats.zipBytes, 'bytes')</code></pre>
     <section class="usage">
       <h2>Compression parameters</h2>
       <p>On the first build, Rustroller searches for parameters that make the ZIP smaller. The CLI saves them in <code>rustroller.json</code> beside the HTML file. The API uses the working directory. Later builds reuse the parameters to save time. Delete the file to search again.</p>
-      <p>After a successful build, the browser fills in <strong>Compression parameters</strong> for faster rebuilds. Select <strong>Clear parameters</strong> to search again or <strong>Use last parameters</strong> to restore the previous values.</p>
+      <p>After a successful build, the browser fills in <strong>Compression parameters</strong> for faster rebuilds. Select <strong>Clear</strong> to search again or <strong>Use previous</strong> to restore the previous values.</p>
       <p>For more info, see the <a href="https://github.com/burntcustard/rustroller#readme">README on GitHub</a>.</p>
     </section>
   </main>

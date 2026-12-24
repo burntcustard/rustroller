@@ -27,6 +27,9 @@ try {
   assert.ok(await memory.isVisible())
   assert.ok(await params.isVisible())
 
+  const bottom = (element: Element) => element.getBoundingClientRect().bottom
+  assert.equal(await input.evaluate(bottom), await params.evaluate(bottom))
+
   async function dropHtml(text: string) {
     const buffer = Buffer.from(text)
     await input.drop({ files: { name: 'index.html', mimeType: 'text/html', buffer } })
@@ -82,9 +85,9 @@ try {
   await pack.click()
   await page.locator('#error').filter({ hasText: 'rustroller.json' }).waitFor()
   assert.equal(await params.inputValue(), 'null')
-  await page.getByRole('button', { name: 'Use last parameters' }).click()
+  await page.getByRole('button', { name: 'Use previous', exact: true }).click()
   assert.equal(await params.inputValue(), generated)
-  await page.getByRole('button', { name: 'Clear parameters' }).click()
+  await page.getByRole('button', { name: 'Clear', exact: true }).click()
   assert.equal(await params.inputValue(), '')
   await pack.click()
   await pack.filter({ hasText: /cancel/i }).click()
