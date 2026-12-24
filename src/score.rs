@@ -8,7 +8,7 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
     thread,
 };
-use zopfli::BlockPlan;
+use zopfli::PrefixCache;
 
 // The last level is the iteration budget. Earlier levels are checkpoints.
 pub const LEVELS: &[u64] = &[100, 200, 500, 1000, 2000];
@@ -81,6 +81,7 @@ pub fn score(
 ) -> Result<Scored, String> {
     let (&iterations, checkpoints) = levels.split_last().ok_or("missing iteration count")?;
     let count = NonZeroU64::new(iterations).ok_or("zero iterations")?;
+    let prefixes = PrefixCache::new(count, checkpoints);
     let mut threads = thread_limit.min(ids.len());
     // Keep only the winning page and stream. Comparing input positions makes
     // ties independent of the order workers finish in.
@@ -98,7 +99,7 @@ pub fn score(
     // independent blocks and start the longest ones first.
     let lengths = if ids.len() < thread_limit && !checkpoints.is_empty() {
         let pages = parallel(ids.len(), thread_limit, |i| render(ids[i]))?;
-        let plans = parallel(ids.len(), thread_limit, |i| Ok(BlockPlan::new(count, pages[i].as_bytes(), checkpoints)))?;
+        let plans = parallel(ids.len(), thread_limit, |i| Ok(prefixes.plan(pages[i].as_bytes())))?;
         let mut tasks = Vec::new();
         for (i, plan) in plans.iter().enumerate() {
             for (block, len) in plan.lengths().enumerate() {
@@ -117,7 +118,7 @@ pub fn score(
     } else {
         parallel(ids.len(), thread_limit, |i| {
             let page = render(ids[i])?;
-            record(i, &page, BlockPlan::new(count, page.as_bytes(), checkpoints).encode())
+            record(i, &page, prefixes.plan(page.as_bytes()).encode())
         })?
     };
 

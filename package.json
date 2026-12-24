@@ -18,8 +18,8 @@
     "Zopfli contributors (https://github.com/zopfli-rs/zopfli)"
   ],
   "license": "MIT",
-  "engines": { "node": ">=26" },
-  "devEngines": { "runtime": { "name": "node", "version": ">=26" } },
+  "engines": { "node": ">=24" },
+  "devEngines": { "runtime": { "name": "node", "version": "^24.19.0 || >=26.5.0" } },
   "scripts": {
     "test": "npm run typecheck && cargo test --release --locked && node tests/javascript.ts && node benchmark/run.ts --runs 1",
     "site": "tsc -p site && node tools/site.ts",

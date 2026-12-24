@@ -21,7 +21,8 @@ if (libc) {
 /** Absolute path to the binary for direct subprocess use. */
 export const executable = join(__dirname, 'native', target, process.platform === 'win32' ? 'rustroller.exe' : 'rustroller')
 
-export interface PackOptions {
+/** Controls for one build. Compression parameters are saved in rustroller.json. */
+export interface BuildOptions {
   /** Worker thread limit per call. The default of 0 selects up to 16 automatically. */
   threads?: number
   /** Positive whole-number context budget in decimal MB for this build. Defaults to 1024. */
@@ -29,7 +30,8 @@ export interface PackOptions {
   signal?: AbortSignal
 }
 
-export interface PackResult {
+/** Output of a successful build. */
+export interface BuildResult {
   /** The complete index.html stored in the ZIP. */
   html: string
   /** A single index.html ZIP, ready to write to disk. */
@@ -59,7 +61,7 @@ export interface PackResult {
 }
 
 function run(args: string[], source: string | Uint8Array, cwd: string, signal?: AbortSignal) {
-  return new Promise<Omit<PackResult, 'zip'>>((resolve, reject) => {
+  return new Promise<Omit<BuildResult, 'zip'>>((resolve, reject) => {
     const child = execFile(executable, args, {
       cwd, signal, windowsHide: true, encoding: 'utf8', maxBuffer: 128 * 1024 * 1024
     }, (err, stdout, stderr) => {
@@ -84,7 +86,7 @@ function run(args: string[], source: string | Uint8Array, cwd: string, signal?: 
  * Pack HTML with one inline or local script. Relative script paths and
  * rustroller.json use the caller's working directory.
  */
-export async function pack(html: string | Uint8Array, options: PackOptions = {}): Promise<PackResult> {
+export async function pack(html: string | Uint8Array, options: BuildOptions = {}): Promise<BuildResult> {
   if (typeof html !== 'string' && !isUint8Array(html)) throw new TypeError('Expected HTML source')
   if (!options || typeof options !== 'object' || Array.isArray(options) || ArrayBuffer.isView(options)) {
     throw new TypeError('Expected an options object')

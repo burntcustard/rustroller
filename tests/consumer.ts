@@ -4,14 +4,14 @@ import { createRequire } from 'node:module'
 import { readFileSync, unlinkSync } from 'node:fs'
 import { basename, dirname } from 'node:path'
 import { runInNewContext } from 'node:vm'
-import { pack, executable } from 'rustroller'
+import { pack, executable, type BuildOptions, type BuildResult } from 'rustroller'
 
-function checkParameters() {
+function checkParams() {
   const text = readFileSync('rustroller.json', 'utf8')
-  const parameters = JSON.parse(text)
-  assert.equal(text.trimEnd(), JSON.stringify(parameters, null, 2))
-  assert.ok(!('maxMemoryMB' in parameters))
-  assert.ok(!('contextBits' in parameters))
+  const params = JSON.parse(text)
+  assert.equal(text.trimEnd(), JSON.stringify(params, null, 2))
+  assert.ok(!Object.keys(params).some(key => /memory/i.test(key)))
+  assert.ok(!('contextBits' in params))
 }
 
 assert.equal(createRequire(import.meta.url)('rustroller').pack, pack)
@@ -20,8 +20,9 @@ assert.equal(basename(dirname(executable)), process.platform + '-' + process.arc
 const page = readFileSync('index.html')
 const source = readFileSync('game.js')
 const archive = readFileSync('packed.zip')
-checkParameters()
-const { html, zip, stats } = await pack(page, { memory: 8, threads: 1 })
+checkParams()
+const options: BuildOptions = { memory: 8, threads: 1 }
+const { html, zip, stats }: BuildResult = await pack(page, options)
 
 assert.equal(html, readFileSync('preview.html', 'utf8'))
 assert.deepEqual(zip, archive)
@@ -43,11 +44,17 @@ assert.equal(fresh.stats.memoryMB, 7)
 assert.ok(fresh.stats.contextBytes <= 7_000_000)
 assert.ok([100, 200, 500, 1000, 2000].includes(fresh.stats.selectedIterations))
 assert.equal(fresh.stats.keptFirst, fresh.stats.selectedIterations === 100)
-checkParameters()
+checkParams()
 
 const replay = await pack(prefix + source.toString() + suffix, { memory: 7 })
 assert.equal(replay.stats.probes, 0)
 assert.deepEqual(replay.zip, fresh.zip)
+
+const unicode = '<title>🚀</title>' + prefix + source.toString() + suffix
+assert.ok((await pack(unicode, options)).html.startsWith('<title>🚀</title>'))
+for (const lone of ['\uD800', '\uDC00']) {
+  await assert.rejects(pack(unicode + lone, options), /Unpaired surrogate/)
+}
 
 const { stats: defaults } = await pack(page)
 assert.equal(defaults.memoryMB, 1024)

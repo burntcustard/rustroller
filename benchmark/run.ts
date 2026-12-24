@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { availableParallelism, cpus, hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
-import type { PackResult } from '../npm/index.ts'
+import type { BuildResult } from '../npm/index.ts'
 import { buildCLI, root } from '../tools/cargo.ts'
 import { games, readFixture, readPage, readScript, sha256 } from './fixtures.ts'
 import { checkBrowser, loadSnapshot, validate, type Output, type Results } from './validate.ts'
@@ -64,7 +64,7 @@ function trial(test: { title: string, html: string, source: string }) {
     if (result.error) throw result.error
     assert.equal(result.status, 0, test.title + ' failed: ' + (result.stderr.toString() || result.signal))
 
-    const stats: PackResult['stats'] = JSON.parse(result.stderr.toString())
+    const stats: BuildResult['stats'] = JSON.parse(result.stderr.toString())
     const zip = readFileSync(join(cwd, 'packed.zip'))
     const page = readPage(zip)
     assert(page.equals(result.stdout), test.title + ' ZIP and HTML differ')
@@ -91,7 +91,7 @@ for (let run = 0; run < runs; run++) {
     test.times.push(ms)
 
     if (run === 0) {
-      pages.set(title, page)
+      pages.set(game, page)
       outputs[game] = output
     } else {
       assert.deepEqual(output, outputs[game], title + ' produced inconsistent output')
@@ -102,7 +102,7 @@ for (let run = 0; run < runs; run++) {
 
 const results: Results = {}
 for (const { game, title, source, html, times } of cases) {
-  validate(title, source, readScript(html, pages.get(title)!))
+  validate(title, source, readScript(html, pages.get(game)!))
   times.sort((a, b) => a - b)
   const ms = (times[Math.floor((runs - 1) / 2)] + times[Math.floor(runs / 2)]) / 2
   results[game] = { ...outputs[game], ms }

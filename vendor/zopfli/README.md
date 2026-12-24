@@ -9,6 +9,8 @@ Rustroller already has the complete HTML page in memory and writes its own ZIP c
 - A greedy LZ77 parse suggests up to five blocks. Each block can look back 32 KiB, including across block boundaries. The encoder still compares stored, fixed-Huffman and dynamic-Huffman blocks because any of them can win.
 - For one iteration the parser records the winning distances directly. For repeated passes it reuses a graph of possible matches on sparse blocks and a bounded match cache on dense or large blocks. On repetitive input, it reuses match costs and skips comparisons when even the cheapest match cannot improve the current parse.
 - The splitter caches the last four Huffman header costs, checking both code-length tables for exact equality. A two-queue Huffman builder falls back to package-merge when the code lengths exceed the DEFLATE limits. The writer emits the selected tree and its matching parse directly into a byte buffer.
+- During a scoring pass, `PrefixCache` shares split decisions for identical token prefixes and solved first blocks for identical byte prefixes. Later blocks depend on the preceding dictionary, so each page solves them separately.
+- At 2,000 iterations the writer also tries new Huffman lengths at each checkpoint. It balances the cost of encoding the tree against the cost of using it and can put up to 32 trailing tokens in a separate fixed-code block.
 - `BlockPlan` lets workers solve independent blocks out of order. At each requested checkpoint it compares complete streams, including any second split and final padding. Identical parses share work. Equal byte lengths favor the latest checkpoint.
 
 ## Verification

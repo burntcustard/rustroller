@@ -16,7 +16,44 @@ mod tree;
 mod util;
 
 use lz77::Token;
-use std::{num::NonZeroU64, sync::OnceLock};
+use std::{
+    collections::HashMap,
+    hash::Hash,
+    num::NonZeroU64,
+    sync::{Arc, Mutex, OnceLock},
+};
+
+type Cache<K, V> = Mutex<HashMap<Vec<K>, Arc<OnceLock<V>>>>;
+
+fn shared<K: Eq + Hash + Clone, V>(cache: &Cache<K, V>, key: &[K]) -> Arc<OnceLock<V>> {
+    let mut map = cache.lock().unwrap();
+    if let Some(hit) = map.get(key) {
+        return Arc::clone(hit);
+    }
+    let cell = Arc::new(OnceLock::new());
+    if map.len() < 64 {
+        map.insert(key.to_owned(), Arc::clone(&cell));
+    }
+    cell
+}
+
+/// Share exact prefix computations between pages of the same scoring pass.
+pub struct PrefixCache {
+    iterations: NonZeroU64,
+    checkpoints: Vec<u64>,
+    splits: Cache<Token, Option<usize>>,
+    first: Cache<u8, Vec<Snapshot>>,
+}
+
+impl PrefixCache {
+    pub fn new(iterations: NonZeroU64, checkpoints: &[u64]) -> Self {
+        Self { iterations, checkpoints: checkpoints.to_owned(), splits: Mutex::default(), first: Mutex::default() }
+    }
+
+    pub fn plan<'a>(&self, bytes: &'a [u8]) -> BlockPlan<'a> {
+        BlockPlan::build(self.iterations, bytes, &self.checkpoints, Some(self))
+    }
+}
 
 /// Compress a complete page, solving one block at a time.
 pub fn compress(iterations: NonZeroU64, bytes: &[u8]) -> Vec<u8> {
@@ -30,18 +67,31 @@ pub struct BlockPlan<'a> {
     bytes: &'a [u8],
     bounds: Vec<usize>,
     levels: Vec<u64>,
-    stores: Vec<OnceLock<Vec<Snapshot>>>,
+    stores: Vec<Arc<OnceLock<Vec<Snapshot>>>>,
 }
 
 impl<'a> BlockPlan<'a> {
     pub fn new(iterations: NonZeroU64, bytes: &'a [u8], checkpoints: &[u64]) -> Self {
+        Self::build(iterations, bytes, checkpoints, None)
+    }
+
+    fn build(iterations: NonZeroU64, bytes: &'a [u8], checkpoints: &[u64], cache: Option<&PrefixCache>) -> Self {
         assert!(u32::try_from(bytes.len()).is_ok(), "page too large for ZIP32");
-        let bounds = blocksplitter::boundaries(bytes);
+        let bounds = blocksplitter::boundaries(bytes, cache);
         let mut levels: Vec<_> = checkpoints.iter().copied().filter(|&n| n > 0 && n < iterations.get()).collect();
         levels.sort_unstable();
         levels.dedup();
         levels.push(iterations.get());
-        let stores = bounds.windows(2).map(|_| OnceLock::new()).collect();
+        let stores = bounds
+            .windows(2)
+            .map(|b| {
+                // Only the first block is independent of any preceding dictionary.
+                match cache {
+                    Some(cache) if b[0] == 0 && b[1] <= 4096 => shared(&cache.first, &bytes[..b[1]]),
+                    _ => Arc::default(),
+                }
+            })
+            .collect();
         Self { bytes, bounds, levels, stores }
     }
 
@@ -75,6 +125,9 @@ impl<'a> BlockPlan<'a> {
             self.solve(i);
         }
         let mut best: Option<(Vec<u8>, u64)> = None;
+        // Refine every checkpoint in the release run, including the
+        // one corresponding to the inexpensive screening budget.
+        let polish = *self.levels.last().unwrap() >= 2000;
         let mut levels = &self.levels[..];
         while let Some(&level) = levels.first() {
             let mut through = u64::MAX;
@@ -84,7 +137,7 @@ impl<'a> BlockPlan<'a> {
                 through = through.min(*end);
                 store.as_slice()
             });
-            let stream = deflate::encode(self.bytes, stores);
+            let stream = deflate::encode(self.bytes, stores, polish);
             // All levels through the first changed block share this stream.
             let next = levels.partition_point(|&n| n <= through);
             if best.as_ref().is_none_or(|(old, _)| stream.len() <= old.len()) {
@@ -93,5 +146,30 @@ impl<'a> BlockPlan<'a> {
             levels = &levels[next..];
         }
         best.unwrap()
+    }
+}
+
+#[test]
+fn shared_prefix_preserves_each_stream_and_checkpoint() {
+    let n = NonZeroU64::new(10).unwrap();
+    let checkpoints = [1, 5];
+    let cache = PrefixCache::new(n, &checkpoints);
+    // Disjoint alphabets make the prefix a natural split point.
+    let mut state = 1u32;
+    let page: Vec<u8> = (0..2400)
+        .map(|i| {
+            state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+            (state >> 26) as u8 + if i < 600 { 0 } else { 128 }
+        })
+        .collect();
+    let mut other = page.clone();
+    other[2399] ^= 1;
+    let first = cache.plan(&page);
+    let second = cache.plan(&other);
+    assert!(!cache.splits.lock().unwrap().is_empty());
+    assert!(Arc::ptr_eq(&first.stores[0], &second.stores[0]));
+    assert!(!Arc::ptr_eq(&first.stores[1], &second.stores[1]));
+    for plan in [first, second] {
+        assert_eq!(plan.encode(), BlockPlan::new(n, plan.bytes, &checkpoints).encode());
     }
 }

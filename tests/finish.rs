@@ -63,4 +63,14 @@ fn checkpoints_match_independent_runs_including_ties() {
         assert_eq!(result, expected);
         assert_eq!(miniz_oxide::inflate::decompress_to_vec(&result.0).unwrap(), data);
     }
+
+    // A release pass also refines Huffman trees and can split the closing
+    // HTML into a short fixed-code tail. It must retain the screen's size.
+    let mut page = sample();
+    page.truncate(6800);
+    page.extend_from_slice(b"'))</script>");
+    let screen = compress(iterations(100), &page);
+    let (stream, _) = BlockPlan::new(iterations(2000), &page, &[100, 200, 500, 1000]).encode();
+    assert!(stream.len() <= screen.len());
+    assert_eq!(miniz_oxide::inflate::decompress_to_vec(&stream).unwrap(), page);
 }

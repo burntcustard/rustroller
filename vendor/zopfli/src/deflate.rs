@@ -211,6 +211,100 @@ fn dynamic(h: &Histogram, mut cache: Option<&mut HeaderCache>) -> Tree {
     Tree { bits, ll, d, flags }
 }
 
+// A full Huffman tree of depth D has 2^D slots. Assigning a symbol
+// length L spends 2^(D-L) slots. Each row stores the minimum estimated
+// cost for a prefix of the alphabet at every slot count. Code 16 lets
+// one length stand for a group of four to seven equal entries.
+fn refined_lengths<const N: usize>(freq: &[usize; N], price: &[u32; 19], depth: usize) -> [u32; N] {
+    // Allow a single unused symbol to bridge a run. Longer gaps keep
+    // their zero lengths, whose transmission cost is constant here.
+    let indices: Vec<_> =
+        (0..N).filter(|&i| freq[i] != 0 || (i > 0 && i + 1 < N && freq[i - 1] != 0 && freq[i + 1] != 0)).collect();
+    debug_assert!((2..=1 << depth).contains(&indices.len()));
+    let stride = (1 << depth) + 1;
+    let mut rows = vec![u32::MAX / 2; (indices.len() + 1) * stride];
+    rows[0] = 0;
+    let choices = |end: usize, edges: &mut Vec<_>| {
+        edges.clear();
+        let i = indices[end - 1];
+        if freq[i] == 0 {
+            edges.push((1, 0, 0, price[0]));
+        }
+        for n in [1, 4, 5, 6, 7] {
+            if n > end || indices[end - n] + n != i + 1 {
+                break;
+            }
+            let count = freq[i + 1 - n..=i].iter().sum::<usize>() as u32;
+            let repeat = if n == 1 { 0 } else { price[16] + 2 };
+            for (len, &literal) in price.iter().enumerate().take(depth + 1).skip(1) {
+                let slots = n << (depth - len);
+                if slots < stride {
+                    edges.push((n, len as u32, slots, count * len as u32 + literal + repeat));
+                }
+            }
+        }
+    };
+    let mut edges = Vec::with_capacity(5 * depth);
+    for end in 1..=indices.len() {
+        let (previous, now) = rows.split_at_mut(end * stride);
+        choices(end, &mut edges);
+        for &(n, _, slots, cost) in &edges {
+            let start = (end - n) * stride;
+            for (best, &prev) in now[slots..stride].iter_mut().zip(&previous[start..]) {
+                *best = (*best).min(prev + cost);
+            }
+        }
+    }
+    let mut lens = [0; N];
+    let mut end = indices.len();
+    let mut space = stride - 1;
+    while end > 0 {
+        choices(end, &mut edges);
+        let target = rows[end * stride + space];
+        let &(n, len, used, _) = edges
+            .iter()
+            .find(|&&(n, _, used, cost)| used <= space && target == rows[(end - n) * stride + space - used] + cost)
+            .unwrap();
+        lens[indices[end - n]..=indices[end - 1]].fill(len);
+        end -= n;
+        space -= used;
+    }
+    lens
+}
+
+// Reprice lengths with the previous header's codebook. Depth limits
+// cap the search tables. Score each proposal with the actual header.
+fn refine(h: &Histogram, mut tree: Tree) -> Tree {
+    // Start with three bits per length and five for the less common repeat.
+    let mut price = [3; 19];
+    price[16] = 5;
+    let base = 3 + extra_bits(h);
+    for pass in 0..3 {
+        let ll = refined_lengths(&h.ll, &price, 9);
+        let d = if h.d.iter().filter(|&&n| n != 0).count() >= 2 { refined_lengths(&h.d, &price, 7) } else { tree.d };
+        let (header, flags) = best_tree(&ll, &d);
+        let bits = base + header + payload(&h.ll, &ll) + payload(&h.d, &d);
+        if bits < tree.bits {
+            tree = Tree { ll, d, flags, bits };
+        } else if pass != 0 {
+            break;
+        }
+        let (values, nl, nd) = combined(&tree.ll, &tree.d);
+        let mut counts = [0; 19];
+        for run in values[..nl + nd].chunk_by(|a, b| a == b) {
+            let sym = run[0] as usize;
+            let flags = if sym == 0 { tree.flags } else { tree.flags & 1 };
+            let [n, a, b, c] = repeat_counts(run.len(), flags);
+            counts[sym] += n;
+            counts[16] += a;
+            counts[17] += b;
+            counts[18] += c;
+        }
+        price = lengths(&counts, 7).map(|n| if n == 0 { 7 } else { n });
+    }
+    tree
+}
+
 pub fn dynamic_bits(h: &Histogram) -> u64 {
     dynamic(h, None).bits
 }
@@ -369,7 +463,7 @@ impl Writer {
         self.symbol(literals[256]);
     }
 
-    fn block(&mut self, bytes: &[u8], tokens: &[Token], total: usize, last: bool) {
+    fn block(&mut self, bytes: &[u8], tokens: &[Token], total: usize, last: bool, polish: bool) {
         if tokens.is_empty() {
             self.put(2 + last as u32, 10); // Fixed block and end-of-block code.
             return;
@@ -388,6 +482,39 @@ impl Writer {
             fixed = fixed_bits(&Histogram::new(&parsed));
             fixed_tokens = &parsed;
         }
+        let mut tree = if polish && (32..=4096).contains(&tokens.len()) { refine(&h, tree) } else { tree };
+        // A coarse search on a long, uniform block can miss a short
+        // fixed-code tail. Try the last 32 token boundaries explicitly.
+        if polish && last && (64..=65535).contains(&tokens.len()) {
+            let histogram = crate::lz77::histograms(tokens);
+            let mut best = raw.min(fixed).min(tree.bits);
+            let mut split = tokens.len();
+            for i in tokens.len() - 32..tokens.len() {
+                let left = dynamic(&histogram(0, i), None);
+                let cost = left.bits + fixed_bits(&histogram(i, tokens.len()));
+                if cost < best {
+                    best = cost;
+                    split = i;
+                    tree = left;
+                }
+            }
+            if split < tokens.len() {
+                self.put(4, 3);
+                self.header(&tree);
+                self.tokens(&tokens[..split], &tree.ll, &tree.d);
+                self.put(3, 3);
+                // A match into the HTML prefix can cost less under fixed codes.
+                let tail = &tokens[split..];
+                let parsed = squeeze::fixed(&bytes[..range.end], tail[0].start as usize);
+                let tail = if fixed_bits(&Histogram::new(&parsed)) < fixed_bits(&Histogram::new(tail)) {
+                    &parsed
+                } else {
+                    tail
+                };
+                self.tokens(tail, &FIXED_LL, &FIXED_D);
+                return;
+            }
+        }
         if raw <= fixed.min(tree.bits) {
             self.stored(&bytes[range], last);
         } else if fixed <= tree.bits {
@@ -401,7 +528,7 @@ impl Writer {
     }
 }
 
-pub fn encode<'a>(bytes: &[u8], stores: impl Iterator<Item = &'a [Token]>) -> Vec<u8> {
+pub fn encode<'a>(bytes: &[u8], stores: impl Iterator<Item = &'a [Token]>, polish: bool) -> Vec<u8> {
     let mut writer = Writer { out: Vec::with_capacity(bytes.len() + 8), ..Default::default() };
     let mut blocks: Vec<_> = stores.collect();
     let total = blocks.iter().map(|b| b.len()).sum();
@@ -410,7 +537,7 @@ pub fn encode<'a>(bytes: &[u8], stores: impl Iterator<Item = &'a [Token]>) -> Ve
     if blocks.len() > 2 {
         combined = blocks.concat();
         let mut bounds = vec![0];
-        bounds.extend(blocksplitter::split(&combined));
+        bounds.extend(blocksplitter::split(&combined, None));
         bounds.push(total);
         let other: Vec<_> = bounds.windows(2).map(|p| &combined[p[0]..p[1]]).collect();
         let cost = |parts: &[&[Token]]| {
@@ -421,7 +548,8 @@ pub fn encode<'a>(bytes: &[u8], stores: impl Iterator<Item = &'a [Token]>) -> Ve
         }
     }
     for (index, block) in blocks.iter().enumerate() {
-        writer.block(bytes, block, total, index + 1 == blocks.len());
+        // Leave room for a fixed-code tail within the five-block budget.
+        writer.block(bytes, block, total, index + 1 == blocks.len(), polish && index < 4);
     }
     writer.align();
     writer.out
@@ -442,7 +570,7 @@ fn stored_header_fits_in_previous_byte() {
     // Three fixed literals leave five bits used. The stored tail takes 243 bits vs 244 fixed.
     let bytes: Vec<_> = (0..29).map(|i| 144 + (37 * i % 112) as u8).collect();
     let tokens: Vec<_> = bytes.iter().enumerate().map(|(i, &b)| Token::literal(i, b)).collect();
-    assert_eq!(encode(&bytes, [&tokens[..3], &tokens[3..]].into_iter()).len(), 35);
+    assert_eq!(encode(&bytes, [&tokens[..3], &tokens[3..]].into_iter(), false).len(), 35);
 }
 
 #[test]
@@ -452,4 +580,33 @@ fn stored_chunks_set_the_final_bit_only_on_the_last_chunk() {
     // Each byte-aligned header holds BFINAL, LEN and its one's complement.
     assert_eq!(&writer.out[..5], &[0, 255, 255, 0, 0]);
     assert_eq!(&writer.out[5 + 65_535..], &[1, 1, 0, 254, 255, 42]);
+}
+
+#[test]
+fn refined_lengths_fill_the_code_space() {
+    for alphabet in [2, 7, 11, 16, 129, 286] {
+        let mut counts = [0usize; LL];
+        for (i, count) in counts[..alphabet].iter_mut().enumerate() {
+            *count = if i % 11 == 3 { 0 } else { 1 + i % 7 };
+        }
+        let lengths = refined_lengths(&counts, &[3; 19], 9);
+        assert!(counts.iter().zip(lengths).all(|(&count, len)| count == 0 || len != 0));
+        assert_eq!(lengths.iter().filter(|&&len| len != 0).map(|&len| 1usize << (9 - len)).sum::<usize>(), 1 << 9);
+    }
+    let mut counts = [0usize; D];
+    for i in [0, 2, 29] {
+        counts[i] = 1;
+    }
+    let lengths = refined_lengths(&counts, &[3; 19], 7);
+    assert!(counts.iter().zip(lengths).all(|(&count, len)| count == 0 || len != 0));
+    assert_eq!(lengths.iter().filter(|&&len| len != 0).map(|&len| 1usize << (7 - len)).sum::<usize>(), 1 << 7);
+}
+
+#[test]
+fn short_tail_can_use_fixed_codes() {
+    let mut bytes: Vec<_> = (0..4096).map(|i| 64 + (i % 64) as u8).collect();
+    bytes.extend_from_slice(b"'))</script>");
+    let tokens: Vec<_> = bytes.iter().enumerate().map(|(i, &b)| Token::literal(i, b)).collect();
+    let size = |polish| encode(&bytes, std::iter::once(tokens.as_slice()), polish).len();
+    assert!(size(true) < size(false));
 }
