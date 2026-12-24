@@ -4,7 +4,7 @@ Rustroller packs HTML and JavaScript into a tiny ZIP file for competitions like 
 
 ## Usage
 
-[Try Rustroller in your browser](https://burnt.io/rustroller/). Paste HTML or drag an HTML file into **Input HTML**. The page should contain one inline script. Click **Pack HTML**, then download `game.zip`. The WebAssembly build runs locally in a single worker.
+[Try Rustroller in your browser](https://burnt.io/rustroller/). Paste HTML or drag an HTML file into **Input HTML**. The page should contain one inline script. Click **Pack HTML**, then download `packed.zip`. The WebAssembly build runs locally in a single worker.
 
 Set the decoder memory limit under **Build options**. To reuse a previous build’s parameters, paste the contents of `rustroller.json` into **Compression parameters**. Leave the field blank to search automatically. Rustroller fills it after a successful build so the next build reuses those parameters. **Clear parameters** to search again.
 
@@ -14,7 +14,7 @@ The CLI also supports local `<script src>` files.
 npx rustroller index.html
 ```
 
-Rustroller writes **`game.zip`** in the working directory. It contains a single `index.html` with the packed JavaScript inline. Your source files stay untouched. Use `-o release.zip` to change the archive name or `-o preview.html` to save a copy of the page you can open in a browser.
+Rustroller writes **`packed.zip`** in the working directory. It contains a single `index.html` with the packed JavaScript inline. Your source files stay untouched. Use `-o release.zip` to change the archive name or `-o preview.html` to save a copy of the page you can open in a browser.
 
 For example, `index.html` can reference a local JavaScript file.
 
@@ -75,7 +75,7 @@ import { readFile, writeFile } from 'node:fs/promises'
 const page = await readFile('index.html')
 const { html, zip, stats } = await pack(page)
 await writeFile('preview.html', html)
-await writeFile('game.zip', zip)
+await writeFile('packed.zip', zip)
 console.log(stats.zipBytes, stats.contextBytes)
 ```
 

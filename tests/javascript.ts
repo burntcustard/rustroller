@@ -66,7 +66,7 @@ try {
     assert.throws(() => validate('changed', input, 'eval(' + JSON.stringify(changed) + ')'), /syntax tree/)
   }
 
-  const zip = readFileSync(join(cwd, 'game.zip'))
+  const zip = readFileSync(join(cwd, 'packed.zip'))
   const central = zip.length - 78
   for (const fields of [[6, central + 8], [26, central + 28], [central + 42]]) {
     const invalid = Buffer.from(zip)

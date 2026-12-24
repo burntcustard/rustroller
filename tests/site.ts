@@ -40,7 +40,7 @@ try {
     const pending = page.waitForEvent('download')
     await download.click()
     const zip = await pending
-    assert.equal(zip.suggestedFilename(), 'game.zip')
+    assert.equal(zip.suggestedFilename(), 'packed.zip')
     return readFileSync(await zip.path())
   }
 

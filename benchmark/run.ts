@@ -65,7 +65,7 @@ function trial(test: { title: string, html: string, source: string }) {
     assert.equal(result.status, 0, test.title + ' failed: ' + (result.stderr.toString() || result.signal))
 
     const stats: PackResult['stats'] = JSON.parse(result.stderr.toString())
-    const zip = readFileSync(join(cwd, 'game.zip'))
+    const zip = readFileSync(join(cwd, 'packed.zip'))
     const page = readPage(zip)
     assert(page.equals(result.stdout), test.title + ' ZIP and HTML differ')
     assert.equal(stats.zipBytes, zip.length)

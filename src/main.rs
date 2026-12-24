@@ -22,7 +22,7 @@ const HELP: &str = r#"rustroller index.html [options]
   -V, --version         Print the Rustroller version and exit
 
 Pass HTML with one inline script or a local script src relative to the page.
-Each build writes a ZIP. By default it replaces game.zip in the working directory.
+Each build writes a ZIP. By default it replaces packed.zip in the working directory.
 The finished HTML goes to stdout unless saved separately.
 The first build saves rustroller.json beside the HTML. Delete it to search again.
 With stdin (-), scripts and rustroller.json use the working directory."#;
@@ -212,7 +212,7 @@ fn run() -> Result<()> {
     let params = read_config(&config)?;
     let (zip, text) = match path("--output").map(Path::new) {
         Some(file) if file.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("zip")) => (file, None),
-        file => (Path::new("game.zip"), file),
+        file => (Path::new("packed.zip"), file),
     };
 
     let number =

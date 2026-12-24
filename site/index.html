@@ -49,7 +49,7 @@
     <div class="actions">
       <button id="pack" class="primary" disabled>Pack HTML</button>
       <span id="status" role="status"></span>
-      <a id="download" download="game.zip" aria-disabled="true">
+      <a id="download" download="packed.zip" aria-disabled="true">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v13m-6-6 6 6 6-6M3 16v5h18v-5"/></svg>
         Download ZIP
       </a>
@@ -57,7 +57,7 @@
     <p id="error" role="alert"></p>
     <section class="usage">
       <h2>Command-line Usage and API</h2>
-      <p>Run the <a href="https://www.npmjs.com/package/rustroller">Rustroller npm package</a> to pack <code>index.html</code> into <code>game.zip</code>.</p>
+      <p>Run the <a href="https://www.npmjs.com/package/rustroller">Rustroller npm package</a> to pack <code>index.html</code> into <code>packed.zip</code>.</p>
       <pre class="shell"><code>npx rustroller index.html</code></pre>
       <p>Add <code>-o release.zip</code> to change the ZIP filename.</p>
     </section>
@@ -71,7 +71,7 @@ import { readFile, writeFile } from 'node:fs/promises'
 
 const page = await readFile('index.html')
 const { zip, stats } = await pack(page, { threads: 4 })
-await writeFile('game.zip', zip)
+await writeFile('packed.zip', zip)
 console.log(stats.zipBytes, 'bytes')</code></pre>
       <p><code>pack(page, options)</code> accepts HTML as a string or UTF-8 bytes. It returns <code>html</code>, <code>zip</code> and <code>stats</code> in memory, so you choose what to save.</p>
     </section>

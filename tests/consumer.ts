@@ -19,7 +19,7 @@ assert.equal(basename(dirname(executable)), process.platform + '-' + process.arc
 
 const page = readFileSync('index.html')
 const source = readFileSync('game.js')
-const archive = readFileSync('game.zip')
+const archive = readFileSync('packed.zip')
 checkParameters()
 const { html, zip, stats } = await pack(page, { memory: 8, threads: 1 })
 
@@ -65,7 +65,7 @@ await assert.rejects(pack('<body>'), /script/i)
 
 assert.deepEqual(readFileSync('index.html'), page)
 assert.deepEqual(readFileSync('game.js'), source)
-assert.deepEqual(readFileSync('game.zip'), archive)
+assert.deepEqual(readFileSync('packed.zip'), archive)
 
 // @ts-expect-error HTML must be a string or UTF-8 bytes.
 await assert.rejects(pack(42), TypeError)

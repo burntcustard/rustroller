@@ -103,7 +103,7 @@ export async function pack(html: string | Uint8Array, options: PackOptions = {})
   const cwd = process.cwd()
   const temp = await mkdtemp(resolve(tmpdir(), 'rustroller-'))
   try {
-    const archive = join(temp, 'game.zip')
+    const archive = join(temp, 'packed.zip')
     const result = await run(['-', '-o', archive, ...args], html, cwd, signal)
     const zip = await readFile(archive)
     if (result.stats.zipBytes !== zip.length) throw new Error('Rustroller ZIP length mismatch')

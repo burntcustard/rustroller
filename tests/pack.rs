@@ -63,18 +63,18 @@ fn cli_discovery_is_deterministic_and_replayable() {
     assert!(!cli(&["-o", "game/index.html"]).status.success());
     assert!(!cli(&["--scores", "game/input.js"]).status.success());
     assert!(!cli(&["-o", "game/./rustroller.json"]).status.success());
-    assert!(!cli(&["--scores", "./game.zip"]).status.success());
+    assert!(!cli(&["--scores", "./packed.zip"]).status.success());
     assert!(!cli(&["--scores", "-o"]).status.success());
     assert!(!cli(&["--memory=1", "-o", "."]).status.success());
     assert!(!cli(&["-t", "1", "--threads=2"]).status.success());
-    let archive = dir.join("game.zip");
+    let archive = dir.join("packed.zip");
     assert!(!config.exists() && !archive.exists());
 
     let (original, stats) = run(&["--memory=1", "--threads=1", "--scores", "one.json"]);
     let read = |file: &str| fs::read(dir.join(file)).unwrap();
     let json = |file| serde_json::from_slice::<serde_json::Value>(&read(file)).unwrap();
     let serial = json("one.json");
-    let zip = read("game.zip");
+    let zip = read("packed.zip");
     assert_eq!(stats["zipBytes"], zip.len());
     assert_eq!(stats["threads"], 1);
     let rounds = serial["rounds"].as_array().unwrap();
@@ -101,7 +101,7 @@ fn cli_discovery_is_deterministic_and_replayable() {
     assert_eq!(saved["release"]["iterations"], 2000);
     assert_eq!(stats["selectedIterations"], saved["release"]["selectedIterations"]);
     assert_eq!(stats["keptFirst"], stats["selectedIterations"] == 100);
-    assert_eq!(read("game.zip"), zip);
+    assert_eq!(read("packed.zip"), zip);
     assert_eq!(replay, original);
     assert_eq!(stats["memoryMB"], 1);
     assert_eq!(stats["probes"], 0);
@@ -137,7 +137,7 @@ fn cli_discovery_is_deterministic_and_replayable() {
             fs::write(&archive, "previous").unwrap();
         }
     }
-    assert_eq!(read("game.zip"), b"previous");
+    assert_eq!(read("packed.zip"), b"previous");
     assert!(!fs::read_dir(&dir).unwrap().any(|f| f.unwrap().path().extension().is_some_and(|e| e == "tmp")));
 
     fs::remove_file(&config).unwrap();
