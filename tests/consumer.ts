@@ -6,12 +6,20 @@ import { basename, dirname } from 'node:path'
 import { runInNewContext } from 'node:vm'
 import { pack, executable } from 'rustroller'
 
+function readParameters() {
+  const text = readFileSync('rustroller.json', 'utf8')
+  const parameters = JSON.parse(text)
+  assert.equal(text.trimEnd(), JSON.stringify(parameters, null, 2))
+  return parameters
+}
+
 assert.equal(createRequire(import.meta.url)('rustroller').pack, pack)
 assert.equal(basename(dirname(executable)), process.platform + '-' + process.arch)
 
 const page = readFileSync('index.html')
 const source = readFileSync('game.js')
 const archive = readFileSync('game.zip')
+assert.equal(readParameters().maxMemoryMB, 8)
 const { html, zip, stats } = await pack(page, { threads: 1 })
 
 assert.equal(html, readFileSync('preview.html', 'utf8'))
@@ -34,7 +42,7 @@ assert.equal(fresh.stats.memoryMB, 7)
 assert.ok(fresh.stats.contextBytes <= 7_000_000)
 assert.ok([100, 200, 500, 1000, 2000].includes(fresh.stats.selectedIterations))
 assert.equal(fresh.stats.keptFirst, fresh.stats.selectedIterations === 100)
-assert.equal(JSON.parse(readFileSync('rustroller.json', 'utf8')).maxMemoryMB, 7)
+assert.equal(readParameters().maxMemoryMB, 7)
 
 const replay = await pack(prefix + source.toString() + suffix)
 assert.equal(replay.stats.probes, 0)

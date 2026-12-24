@@ -62,7 +62,9 @@ try {
   assert.equal(await button.textContent(), '🚀')
 
   const generated = await parameters.inputValue()
-  assert.equal(JSON.parse(generated).maxMemoryMB, 16)
+  const parsed = JSON.parse(generated)
+  assert.equal(generated, JSON.stringify(parsed, null, 2))
+  assert.equal(parsed.maxMemoryMB, 16)
   assert.deepEqual(await packAndDownload(), zip)
 
   await dropHtml('<!doctype html>\n' + html + '\n')
