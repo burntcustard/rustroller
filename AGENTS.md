@@ -2,6 +2,15 @@
 
 Optimise for a working page in the smallest complete ZIP. A shorter rANS payload can compress worse. Preserve output bytes and speed during refactors. Report intentional trade-offs per game.
 
+## Terminology
+
+Use these terms consistently in the UI, CLI help, documentation and code comments.
+
+- **Build options** are controls the user sets for a build, such as the decoder memory limit or the number of compression threads.
+- **Compression parameters** are values Rustroller tunes automatically, such as learning rates and context selectors. The CLI and npm API save them in `rustroller.json` for faster rebuilds.
+
+Use **options** and **parameters** when the context is clear. Avoid calling either group “settings”.
+
 ## Design choices
 
 - Prefer measured defaults over extra modes or flags. Search automatically when `rustroller.json` is missing, blank or `{}`. Reuse saved parameters otherwise.
