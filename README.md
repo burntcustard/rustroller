@@ -89,15 +89,13 @@ For CommonJS, use `const { pack } = require('rustroller')`. The package also exp
 
 ![ZIP size & build time for Unicorn Mining Co. Rustroller produced a 12,952-byte ZIP in 1.41 s on the first build and 0.18 s with saved parameters.](benchmark/unicorn-mining-co.svg)
 
-Rustroller’s ZIP was **359 bytes smaller** than the [Unicorn Mining Co competition entry](https://github.com/burntcustard/unicorn-mining-co/blob/ff08937991bb036a15b62ff2c6c7b0398f950486/dist/game.zip). Each search ran once, with a five-minute limit for `-OO`. For this chart, both Roadroller versions used [Rustroller’s ZIP compressor](benchmark/README.md#roadroller-comparisons) for the search points and advzip for the Optimized points.
-
 ### Defaults across three games
 
 ![Median ZIP sizes and build times for Roadroller + advzip, Roadroller fork + advzip and Rustroller. Rustroller produced the smallest ZIP in the least time for each game.](benchmark/comparison.svg)
 
 Compared with Roadroller + advzip, Rustroller produced **8.3–10.6% smaller ZIPs** in **48–55% less time**.
 
-For this chart, both Roadroller versions used 10 advzip iterations. Rustroller used its built-in Zopfli compressor. We timed each build from startup through ZIP creation on an Intel Core Ultra X7 358H using the [same inputs](benchmark/README.md#examples).
+Both charts use [advzip](benchmark/README.md#roadroller-comparisons) for Roadroller and its fork, and built-in Zopfli for Rustroller. Build times cover startup through ZIP creation on an Intel Core Ultra X7 358H using the [same inputs](benchmark/README.md#examples).
 
 ## Differences to Roadroller
 

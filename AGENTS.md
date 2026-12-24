@@ -37,5 +37,5 @@ npm run benchmark -- --compare before
 - Verify with `npm run package` and `npm run test:package`. CI tests one tarball on x64 and ARM64 across macOS, Linux and Windows. npm checks OS and CPU independently, so include every combination.
 - Publishing is manual. `publish.yml` uses npm trusted publishing and downloads the `npm-package` artifact from the successful `ci.yml` push for the exact `main` commit. Keep publishing permissions out of CI.
 - For the first release, use `npm run release` locally with GitHub CLI and npm signed in. Add the `npm` GitHub environment restricted to `main`. Just before the next release, run `npm trust github --file=publish.yml --env=npm --allow-publish` from the root. [npm requires a first trusted publish within two days](https://docs.npmjs.com/trusted-publishers/).
-- Use measured results. The first chart's Roadroller search points used Rustroller's ZIP helper. Its Optimized Roadroller points used 8,000 advzip iterations. The three-game chart used 10 for both Roadroller versions.
+- Use measured results. In both charts, package Roadroller and fork outputs with JSZip and 10 advzip iterations. Use 8,000 iterations for their Optimized points. Rustroller creates its own ZIP.
 - Keep both SVGs 1,216 px wide with 18, 20, 24 and 38 px type. Use Rustroller `#D34516`, Roadroller `#415aa6` and Roadroller fork `#EECC33`.
