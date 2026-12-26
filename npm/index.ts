@@ -25,8 +25,10 @@ export const executable = join(__dirname, 'native', target, process.platform ===
 export interface BuildOptions {
   /** Worker thread limit per call. The default of 0 selects up to 16 automatically. */
   threads?: number
-  /** Positive whole-number context budget in decimal MB for this build. Defaults to 1024. */
+  /** Positive whole-number context budget in decimal MB (default 1024). Lower values can speed up decoding at a cost in ZIP bytes. */
   memory?: number
+  /** Fresh search level. 1 is fast (default), 2 is thorough and 'max' searches for up to five minutes. */
+  optimization?: 1 | 2 | 'max'
   signal?: AbortSignal
 }
 
@@ -40,20 +42,22 @@ export interface BuildResult {
   stats: {
     zipBytes: number
     scriptBytes: number
+    /** Candidates in the winning build's ZIP scoring pass. A verified refinement or a rebuild has one. */
     candidates: number
-    /** Nominal byte length of the two browser context arrays. */
+    /** Nominal byte length of the browser context table. */
     contextBytes: number
     memoryMB: number
     /** Microseconds spent on the final Zopfli pass. */
     finishMicros: number
-    /** Budget that produced the chosen stream. */
+    /** Winning Zopfli checkpoint, including cumulative work across seeded searches. */
     selectedIterations: number
     /** Thread count for the compression pass that produced the winning ZIP. */
     threads: number
+    /** Entries in the search rounds, including verified refinements. Zero for a rebuild. */
     probes: number
     finalists: number
     ansOffset: number
-    /** True when the 100-iteration result produced the winning ZIP. */
+    /** True when the winning checkpoint was 100, including any final Huffman refinement. */
     keptFirst: boolean
     encoder: 'rust'
     scorer: 'rust'
@@ -94,8 +98,14 @@ export async function pack(html: string | Uint8Array, options: BuildOptions = {}
   // UTF-8 encoding silently replaces unpaired surrogates with U+FFFD.
   if (typeof html === 'string' && !html.isWellFormed()) throw new TypeError('Unpaired surrogate in HTML source')
 
-  const { threads, memory, signal } = options
+  const { threads, memory, optimization, signal } = options
   const args: string[] = []
+  if (optimization !== undefined) {
+    if (optimization !== 1 && optimization !== 2 && optimization !== 'max') {
+      throw new TypeError("Expected 1, 2 or 'max' for optimization")
+    }
+    args.push(optimization === 'max' ? '-OO' : '-O' + optimization)
+  }
   for (const [name, value] of Object.entries({ threads, memory })) {
     if (value === undefined) continue
     if (!Number.isSafeInteger(value)) throw new TypeError('Expected an integer for ' + name)

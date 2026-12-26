@@ -6,8 +6,9 @@ use crate::{
     squeeze,
     symbols::*,
     tree::{Code, codes},
-    util::{D, LL},
+    util::{D, LL, WINDOW},
 };
+use std::sync::LazyLock;
 
 const ORDER: [usize; 19] = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15];
 pub const FIXED_D: [u32; 32] = [5; 32];
@@ -101,7 +102,13 @@ fn best_tree(ll: &[u32], d: &[u32]) -> (u64, usize) {
     let (values, nl, nd) = combined(ll, d);
     let mut normal = [0; 19];
     let mut with_16 = [0; 19];
-    let mut zero = [[0; 4]; 8];
+    // A header has at most 286 literal and length codes and 30 distance
+    // codes. Cache all eight choices for each possible zero run. Even the
+    // totals over a whole header fit in u16.
+    static ZEROS: LazyLock<[[[u16; 4]; 8]; 317]> = LazyLock::new(|| {
+        std::array::from_fn(|n| std::array::from_fn(|flags| repeat_counts(n, flags).map(|v| v as u16)))
+    });
+    let mut zero = [[0u16; 4]; 8];
     for run in values[..nl + nd].chunk_by(|a, b| a == b) {
         let symbol = run[0] as usize;
         let n = run.len();
@@ -112,19 +119,19 @@ fn best_tree(ll: &[u32], d: &[u32]) -> (u64, usize) {
             with_16[16] += groups;
             continue;
         }
-        for (flags, counts) in zero.iter_mut().enumerate() {
-            for (count, extra) in counts.iter_mut().zip(repeat_counts(n, flags)) {
-                *count += extra;
+        for (counts, row) in zero.iter_mut().zip(ZEROS[n]) {
+            for (count, value) in counts.iter_mut().zip(row) {
+                *count += value;
             }
         }
     }
     let mut best = (usize::MAX, 0);
     for (flags, z) in zero.iter().enumerate() {
         let mut counts = if flags & 1 == 0 { normal } else { with_16 };
-        counts[0] += z[0];
-        counts[16] += z[1];
-        counts[17] = z[2];
-        counts[18] = z[3];
+        counts[0] += z[0] as usize;
+        counts[16] += z[1] as usize;
+        counts[17] = z[2] as usize;
+        counts[18] = z[3] as usize;
         // If an enabled repetition code never fires, this is a duplicate
         // of an earlier entry. Equal costs always prefer the earlier one.
         if (0..3).any(|i| flags & (1 << i) != 0 && counts[16 + i] == 0) {
@@ -473,16 +480,31 @@ impl Writer {
         let raw = stored_end(start, range.len()) - start;
         let h = Histogram::new(tokens);
         let tree = dynamic(&h, None);
-        let mut fixed = fixed_bits(&h);
-        let parsed;
-        let mut fixed_tokens = tokens;
+        let fixed = fixed_bits(&h);
         // Try the more expensive fixed parse only where it may win.
-        if total < 1000 || fixed as f64 <= tree.bits as f64 * 1.1 {
+        let parsed;
+        let (fixed, fixed_tokens) = if total < 1000 || fixed as f64 <= tree.bits as f64 * 1.1 {
             parsed = squeeze::fixed(&bytes[..range.end], range.start);
-            fixed = fixed_bits(&Histogram::new(&parsed));
-            fixed_tokens = &parsed;
-        }
+            (fixed_bits(&Histogram::new(&parsed)), parsed.as_slice())
+        } else {
+            (fixed, tokens)
+        };
         let mut tree = if polish && (32..=4096).contains(&tokens.len()) { refine(&h, tree) } else { tree };
+        // Refined lengths can favor a different sequence of literals and
+        // matches. Reparse the short decoder block at those integer prices.
+        let mut tokens = tokens;
+        let reparsed;
+        if polish && !last && range.start == 0 && (512..=4096).contains(&range.end) {
+            reparsed = squeeze::with_lengths(&bytes[..range.end], 0, &tree.ll, &tree.d);
+            if reparsed != tokens {
+                let alt = Histogram::new(&reparsed);
+                let next = refine(&alt, dynamic(&alt, None));
+                if next.bits < tree.bits {
+                    tokens = &reparsed;
+                    tree = next;
+                }
+            }
+        }
         // A coarse search on a long, uniform block can miss a short
         // fixed-code tail. Try the last 32 token boundaries explicitly.
         if polish && last && (64..=65535).contains(&tokens.len()) {
@@ -528,7 +550,177 @@ impl Writer {
     }
 }
 
-pub fn encode(bytes: &[u8], original: &[&[Token]], polish: bool) -> Vec<u8> {
+// Rustroller ends the decoder with a quoted six-bit rANS stream. It is
+// nearly uniform, so searching for splits and repeatedly repricing the
+// same rare matches wastes most of the cost of scoring a candidate.
+// Solve this part once. Each Zopfli checkpoint still solves the decoder.
+pub(crate) struct Payload {
+    pub start: usize,
+    tree: Tree,
+    tokens: Vec<Token>,
+    tail: Vec<Token>,
+}
+
+impl Payload {
+    pub fn new(bytes: &[u8]) -> Option<Self> {
+        // Only specialize short HTML wrappers. Check the actual alphabet
+        // and its distribution before committing to six-bit literal codes.
+        if !(4096..=4096 + 65535 + 64).contains(&bytes.len()) {
+            return None;
+        }
+        let suffix = bytes.len() - 64;
+        let end = suffix + bytes[suffix..].windows(3).rposition(|s| s == b"'))")?;
+        let start = bytes[..4096].windows(2).rposition(|s| s == b"('")? + 2;
+        let body = bytes.get(start..end)?;
+        if !(4096..=65535).contains(&body.len()) {
+            return None;
+        }
+
+        let prefix_and_body = &bytes[..end];
+        let (tree, matches) = Self::choose_tree(prefix_and_body, start)?;
+        let mut tokens = Vec::with_capacity(body.len());
+        squeeze::materialize(prefix_and_body, start, matches, &mut tokens);
+        Some(Self { start, tree, tokens, tail: squeeze::fixed(bytes, end) })
+    }
+
+    fn alphabet(body: &[u8]) -> Option<([u32; LL], [u32; 256])> {
+        let mut counts = [0u32; 256];
+        for &b in body {
+            counts[b as usize] += 1;
+        }
+        let mut ll = [0; LL];
+        let mut used = 0;
+        let expected = body.len() / 160..=body.len() / 32;
+        for (i, count) in counts.iter_mut().enumerate() {
+            if *count == 0 {
+                *count = u32::MAX; // Exclude unused literals from the minimum below.
+            } else if expected.contains(&(*count as usize)) {
+                ll[i] = 6;
+                used += 1;
+            } else {
+                return None;
+            }
+        }
+        // Split one of the 64 six-bit leaves into a seven-bit literal,
+        // an eight-bit end marker and an eight-bit length-three code.
+        ll[256] = 8;
+        ll[257] = 8;
+        (used == 64).then_some((ll, counts))
+    }
+
+    // Three ordinary literals take 18 bits. A match uses eight for the
+    // length. Look back 1024 bytes, where distance extras cost at most
+    // eight bits. Verify the actual bytes even when the hash collides.
+    fn short_matches(bytes: &[u8], start: usize) -> Option<Vec<(Token, usize)>> {
+        let mut last = vec![0u32; 65536];
+        let mut matches = Vec::new();
+        let mut distant = 0;
+        for (i, triple) in bytes.windows(3).enumerate().skip(start.saturating_sub(1024)) {
+            let word = u32::from_le_bytes([triple[0], triple[1], triple[2], 0]);
+            let key = (word.wrapping_mul(2_654_435_761) >> 16) as usize;
+            let prev = std::mem::replace(&mut last[key], i as u32 + 1);
+            if i < start || prev == 0 {
+                continue;
+            }
+            let at = prev as usize - 1;
+            if bytes[at..at + 3] != *triple {
+                continue;
+            }
+            // Repetitive inputs benefit from the general LZ77 solver.
+            if i + 8 <= bytes.len() && bytes[at..at + 8] == bytes[i..i + 8] {
+                return None;
+            }
+            let distance = i - at;
+            if distance <= 1024 {
+                let token = Token { start: (i - start) as u32, value: 3, distance: distance as u16 };
+                matches.push((token, dist_symbol(token.distance) as usize));
+            } else if distance <= WINDOW && i + 3 < bytes.len() && bytes[at + 3] == bytes[i + 3] {
+                // Four or more repeated bytes can pay for a longer distance.
+                distant += 1;
+            }
+            if matches.len() + distant > (bytes.len() - start) / 32 {
+                return None;
+            }
+        }
+
+        Some(matches)
+    }
+
+    // A run of 2, 4, 8 or 16 equal distance lengths is cheap to send.
+    // Try every placement, including unused codes inside the run.
+    fn choose_tree(bytes: &[u8], start: usize) -> Option<(Tree, Vec<Token>)> {
+        let body = &bytes[start..];
+        let (mut ll, counts) = Self::alphabet(body)?;
+        let matches = Self::short_matches(bytes, start)?;
+        let mut best = None;
+        let mut winner = Vec::new();
+        let mut path = Vec::new();
+        for width in 1..=4 {
+            let size = 1 << width;
+            for first in 0..=20 - size {
+                let mut d = [0; D];
+                d[first..first + size].fill(width);
+                let mut freq = counts;
+                let mut next = 0;
+                let mut bits = 3 + 6 * body.len() as u64 + 8;
+                path.clear();
+                for &(token, symbol) in &matches {
+                    let i = token.start as usize;
+                    // A ten-bit distance still saves a bit for each rare literal.
+                    let cost = width + dist_symbol_extra_bits(symbol);
+                    if i < next || d[symbol] == 0 || cost > 10 {
+                        continue;
+                    }
+                    for &b in &body[i..i + 3] {
+                        freq[b as usize] -= 1;
+                    }
+                    bits -= u64::from(10 - cost);
+                    path.push(token);
+                    next = i + 3;
+                }
+
+                // Making a slightly more frequent literal longer can
+                // create a cheaper run of lengths in the tree header.
+                let min = *freq.iter().min().unwrap();
+                for (rare, &n) in freq.iter().enumerate() {
+                    if n > min + 10 {
+                        continue;
+                    }
+                    ll[rare] = 7;
+                    let (header, flags) = best_tree(&ll, &d);
+                    let cost = header + bits + u64::from(n);
+                    if best.as_ref().is_none_or(|t: &Tree| cost < t.bits) {
+                        best = Some(Tree { bits: cost, ll, d, flags });
+                        winner.clone_from(&path);
+                    }
+                    ll[rare] = 6;
+                }
+            }
+        }
+        Some((best?, winner))
+    }
+}
+
+/// Decoder length in bytes and the cost in bits of the two remaining blocks.
+pub fn payload_bits(page: &[u8]) -> Option<(usize, u64)> {
+    let p = Payload::new(page)?;
+    Some((p.start, p.tree.bits + fixed_bits(&Histogram::new(&p.tail))))
+}
+
+/// Estimate the decoder block in bits. Only the final shortlist needs a
+/// refined tree and a check for cheaper stored or fixed blocks.
+pub fn raw_cost(decoder: &[u8], iterations: u64) -> u64 {
+    let tokens = squeeze::optimal(decoder, 0, iterations, 0, |_, _| {});
+    if iterations < 100 {
+        return dynamic_bits(&Histogram::new(&tokens));
+    }
+    let mut writer = Writer::default();
+    // The page includes a separate payload, so it exceeds the fixed-parse threshold.
+    writer.block(decoder, &tokens, 1000, false, true);
+    writer.out.len() as u64 * 8 + u64::from(writer.used)
+}
+
+pub fn encode(bytes: &[u8], original: &[&[Token]], polish: bool, payload: Option<&Payload>) -> Vec<u8> {
     let mut writer = Writer { out: Vec::with_capacity(bytes.len() + 8), ..Default::default() };
     let mut blocks = original;
     let total = blocks.iter().map(|b| b.len()).sum();
@@ -547,9 +739,19 @@ pub fn encode(bytes: &[u8], original: &[&[Token]], polish: bool) -> Vec<u8> {
             blocks = &other;
         }
     }
+    // Include the payload in the page size used to screen fixed parses.
+    let page_tokens = total + payload.map_or(0, |p| p.tokens.len() + p.tail.len());
     for (index, block) in blocks.iter().enumerate() {
         // Leave room for a fixed-code tail within the five-block budget.
-        writer.block(bytes, block, total, index + 1 == blocks.len(), polish && index < 4);
+        let last = payload.is_none() && index + 1 == blocks.len();
+        writer.block(bytes, block, page_tokens, last, polish && index < 4);
+    }
+    if let Some(p) = payload {
+        writer.put(4, 3);
+        writer.header(&p.tree);
+        writer.tokens(&p.tokens, &p.tree.ll, &p.tree.d);
+        writer.put(3, 3);
+        writer.tokens(&p.tail, &FIXED_LL, &FIXED_D);
     }
     writer.align();
     writer.out
@@ -570,7 +772,7 @@ fn stored_header_fits_in_previous_byte() {
     // Three fixed literals leave five bits used. The stored tail takes 243 bits vs 244 fixed.
     let bytes: Vec<_> = (0..29).map(|i| 144 + (37 * i % 112) as u8).collect();
     let tokens: Vec<_> = bytes.iter().enumerate().map(|(i, &b)| Token::literal(i, b)).collect();
-    assert_eq!(encode(&bytes, &[&tokens[..3], &tokens[3..]], false).len(), 35);
+    assert_eq!(encode(&bytes, &[&tokens[..3], &tokens[3..]], false, None).len(), 35);
 }
 
 #[test]
@@ -607,6 +809,44 @@ fn short_tail_can_use_fixed_codes() {
     let mut bytes: Vec<_> = (0..4096).map(|i| 64 + (i % 64) as u8).collect();
     bytes.extend_from_slice(b"'))</script>");
     let tokens: Vec<_> = bytes.iter().enumerate().map(|(i, &b)| Token::literal(i, b)).collect();
-    let size = |polish| encode(&bytes, &[&tokens], polish).len();
+    let size = |polish| encode(&bytes, &[&tokens], polish, None).len();
     assert!(size(true) < size(false));
+
+    // The same alphabet can also describe highly repetitive data.
+    // Let the ordinary solver use long matches in that case.
+    let mut page = b"<script>eval(fn('".to_vec();
+    let start = page.len();
+    page.extend_from_slice(&bytes[..4096]);
+    page.extend_from_slice(b"'))</script>");
+    assert!(Payload::new(&page).is_none());
+    page.truncate(start);
+    let mut state = 1u32;
+    for _ in 0..12000 {
+        state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+        page.push(64 + (state >> 26) as u8);
+    }
+    page.extend_from_slice(b"'))</script>");
+    let plan = Payload::new(&page).unwrap();
+    assert_eq!(plan.start, start);
+    // The decoder and its two trailing blocks share only final byte padding.
+    let (end, bits) = payload_bits(&page).unwrap();
+    let prefix = squeeze::optimal(&page[..end], 0, 165, 0, |_, _| {});
+    let stream = encode(&page, &[&prefix], true, Some(&plan));
+    assert_eq!(stream.len() as u64, (raw_cost(&page[..end], 165) + bits).div_ceil(8));
+    let h = Histogram::new(&plan.tokens);
+    let tree = &plan.tree;
+    assert_eq!(
+        tree.bits,
+        3 + best_tree(&tree.ll, &tree.d).0 + extra_bits(&h) + payload(&h.ll, &tree.ll) + payload(&h.d, &tree.d)
+    );
+
+    // Repeat six-byte words well beyond the short-match window. A
+    // different separator after each word prevents eight-byte matches.
+    let mut repeated = page[..start + 5600].to_vec();
+    for word in page[start..start + 5600].as_chunks::<7>().0 {
+        repeated.extend_from_slice(&word[..6]);
+        repeated.push(word[6] ^ 1);
+    }
+    repeated.extend_from_slice(b"'))</script>");
+    assert!(Payload::new(&repeated).is_none());
 }

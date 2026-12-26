@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Rustroller - HTML &amp; JavaScript packer</title>
-  <meta name="description" content="Pack HTML and JavaScript into a tiny ZIP for js13kGames. Rustroller runs locally in your browser using WebAssembly.">
+  <meta name="description" content="Pack HTML and JavaScript into a tiny ZIP for Js13kGames. Rustroller runs locally in your browser using WebAssembly.">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="style.css">
   <script defer src="../target/site/main.js"></script>
@@ -82,7 +82,9 @@ console.log(stats.zipBytes, 'bytes')</code></pre>
       <p>Pass these options as the second argument to <code>pack()</code>, or omit it to use the defaults.</p>
       <dl>
         <dt>memory <small>(CLI --memory)</small></dt>
-        <dd>Limits the decoder’s two context arrays in whole MB (default 1024 MB). Rustroller recalculates the context width from this limit on every build, even when reusing compression parameters.</dd>
+        <dd>Limits the decoder’s context table in whole decimal MB (default 1024 MB). Lower values can speed up decoding at the cost of a larger ZIP. Set this on each build, even when reusing compression parameters.</dd>
+        <dt>optimization <small>(CLI -O1, -O2, -OO)</small></dt>
+        <dd>For a fresh search, use <code>1</code> for the fast default, <code>2</code> to aim for a smaller ZIP in under 20 seconds or <code>'max'</code> to search for up to five minutes. All levels reuse saved parameters. The browser uses the fast search.</dd>
         <dt>threads <small>(CLI --threads)</small></dt>
         <dd>Limits compression to 1–256 threads. The default of <code>0</code> automatically selects up to 16.</dd>
         <dt>signal</dt>
@@ -91,7 +93,7 @@ console.log(stats.zipBytes, 'bytes')</code></pre>
     </section>
     <section class="usage">
       <h2>Compression parameters</h2>
-      <p>On the first build, Rustroller searches for parameters that make the ZIP smaller. The CLI saves them in <code>rustroller.json</code> beside the HTML file. The API uses the working directory. Later builds reuse the parameters to save time. Delete the file to search again.</p>
+      <p>On the first build, Rustroller searches for parameters that make the ZIP smaller. The CLI saves them in <code>rustroller.json</code> beside the HTML file. The API uses the working directory. Later builds reuse the parameters to save time. Delete the file to search again. When upgrading to 0.9.0, clear any parameters from older builds first.</p>
       <p>After a successful build, the browser fills in <strong>Compression parameters</strong> for faster rebuilds. Select <strong>Clear</strong> to search again or <strong>Use previous</strong> to restore the previous values.</p>
       <p>For more info, see the <a href="https://github.com/burntcustard/rustroller#readme">README on GitHub</a>.</p>
     </section>

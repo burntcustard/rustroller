@@ -2,133 +2,168 @@
 
 use crate::CompressionParams;
 
-pub struct Contexts<'a> {
+#[cfg(not(target_arch = "wasm32"))]
+mod influence;
+
+// Keep adjacent seven-bit symbols close, then leave room for bit prefixes
+// and the quote offset. Both multipliers were chosen by measuring ZIPs.
+pub(crate) const HASH_MULTIPLIER: u32 = 137;
+pub(crate) const WORD_MULTIPLIER: u32 = 263;
+pub(crate) const QUOTE_OFFSET: u32 = 999_999;
+
+struct History {
+    word: u32,
+    punctuation: u32,
+    open: u16,
+    closed: u16,
+    successors: [u8; 3],
+    quoted: bool,
+}
+
+struct Contexts<'a> {
     data: &'a [u8],
-    deltas: Vec<u32>,
-    pub quotes: Vec<u8>,
+    history: Vec<History>,
+    quotes: Vec<u8>,
 }
 
 impl<'a> Contexts<'a> {
-    pub fn new(data: &'a [u8], dynamic: bool) -> Self {
+    fn new(data: &'a [u8], params: &CompressionParams) -> Self {
+        let mut history = Vec::with_capacity(data.len());
         let mut quotes = Vec::new();
         let mut quote = 0;
-        let mut deltas = vec![0; data.len()];
+        let mut stack = Vec::new();
+        let (mut word, mut punctuation, mut closed) = (0, 0, 0);
+        let table = |enabled, bits| if enabled { vec![0; 1usize << bits] } else { Vec::new() };
+        let mut recent =
+            [table(params.byte_successor, 7), table(params.pair_successor, 14), table(params.pair_successor, 21)];
+        let mut prev = 0usize;
+        for &byte in data {
+            // Read the last successor before remembering the new one. Each
+            // table keys on the low seven, fourteen or twenty-one bits.
+            let mut successors = [0; 3];
+            for (table, value) in recent.iter_mut().zip(&mut successors) {
+                if !table.is_empty() {
+                    let key = prev & (table.len() - 1);
+                    *value = std::mem::replace(&mut table[key], byte);
+                }
+            }
+            let open = stack.last().map_or(0, |&(tag, _)| tag);
+            history.push(History { word, punctuation, open, closed, successors, quoted: quote != 0 });
 
-        if dynamic {
-            for (&b, delta) in data.iter().zip(&mut deltas) {
-                if quote != 0 {
-                    *delta = 129;
-                    if b == quote {
-                        quote = 0;
-                    }
-                } else if matches!(b, 34 | 39 | 96) {
-                    quote = b;
-                    if !quotes.contains(&b) {
-                        quotes.push(b);
+            if params.dynamic_models != 0 {
+                if quote == byte {
+                    quote = 0;
+                } else if quote == 0 && matches!(byte, 34 | 39 | 96) {
+                    quote = byte;
+                    if !quotes.contains(&byte) {
+                        quotes.push(byte);
                     }
                 }
             }
-            quotes.sort_unstable();
+            word = next_word(word, byte);
+            if !byte.is_ascii_alphanumeric() {
+                punctuation = punctuation << 7 | u32::from(byte);
+            }
+            // Remember the preceding byte and delimiter type at each opener.
+            // Restore the outer punctuation history at each closer.
+            match byte {
+                b'(' | b'[' | b'{' => {
+                    let tag = ((prev as u16 & 127) | 128) << 2 | u16::from(byte >> 5);
+                    stack.push((tag, punctuation));
+                    punctuation = 0;
+                }
+                b')' | b']' | b'}' => (closed, punctuation) = stack.pop().unwrap_or_default(),
+                _ => {}
+            }
+            prev = prev << 7 | byte as usize;
         }
-
-        Self { data, deltas, quotes }
+        quotes.sort_unstable();
+        Self { data, history, quotes }
     }
 
-    // A byte keeps a rolling history of its successors in 12-bit slots.
-    // A pair keeps just its last successor. The decoder uses negative keys
-    // for both tables so neither can overwrite decoded bytes.
-    fn successors(&self, pair: bool) -> impl Iterator<Item = u32> + '_ {
-        let mask = if pair { 16383 } else { 127 };
-        let mut recent = vec![0u32; mask + 1];
-        let mut prev = 0;
-
-        self.data.iter().zip(&self.deltas).map(move |(&byte, delta)| {
-            let h = recent[prev].wrapping_mul(997).wrapping_add(*delta);
-            recent[prev] = if pair { u32::from(byte) } else { recent[prev] << 12 | u32::from(byte) };
-            prev = (prev << 7 | byte as usize) & mask;
-            h
-        })
-    }
-
-    // Both the selector ranker and the exact predictor match JS 32-bit arithmetic.
-    // None selects the rolling word hash instead of a byte-history mask.
-    pub fn hashes(&self, mask: Option<u32>) -> impl Iterator<Item = u32> + '_ {
-        self.history(mask, false)
-    }
-
-    fn history(&self, mask: Option<u32>, classes: bool) -> impl Iterator<Item = u32> + '_ {
-        let distances: Vec<_> =
-            (0..31).rev().filter(|i| mask.is_some_and(|m| m >> i & 1 != 0)).map(|i| i + 1).collect();
-        let mut word = 0u32;
-
-        self.data.iter().enumerate().map(move |(i, &byte)| {
-            let mut h = 0u32;
-            if mask.is_some() {
-                for &d in &distances {
-                    if i >= d {
-                        let b = self.data[i - d];
-                        let symbol = match b {
-                            b'A'..=b'Z' | b'a'..=b'z' if classes => b & 96,
-                            b'0'..=b'9' if classes => b'0',
-                            _ => b,
-                        };
-                        h = h.wrapping_add(symbol as u32).wrapping_mul(997);
-                    }
-                }
-            } else {
-                h = word.wrapping_mul(997);
-                // Start property names in a different context from other words.
-                word =
-                    if byte.is_ascii_alphabetic() { h.wrapping_add(u32::from(byte)) } else { u32::from(byte == b'.') };
+    fn hashes(&self, column: Column) -> impl Iterator<Item = u32> + '_ {
+        let lags: Vec<_> = column.lags().map(|lag| lag as usize).collect();
+        self.history.iter().enumerate().map(move |(i, history)| {
+            let mut h = 0;
+            for &property in column.properties {
+                use Property::*;
+                let value = match property {
+                    Open => u32::from(history.open),
+                    Kind => u32::from(history.open & 3),
+                    Closed => u32::from(history.closed),
+                    Punctuation => history.punctuation,
+                    Word => history.word,
+                    Byte => u32::from(history.successors[0]),
+                    Pair => u32::from(history.successors[1]),
+                    Triple => u32::from(history.successors[2]),
+                };
+                h = append(h, value);
             }
-            h.wrapping_add(self.deltas[i])
+            for &lag in &lags {
+                if i < lag {
+                    // Adding an absent lag in JS resets the accumulator to zero.
+                    h = 0;
+                } else {
+                    let b = self.data[i - lag];
+                    h = append(h, if column.classes { class(b) } else { u32::from(b) });
+                }
+            }
+            append(h, if history.quoted { QUOTE_OFFSET } else { 0 })
         })
     }
 }
 
-// The mixer only needs the exact prediction index. Share one log-odds
-// table instead of storing a floating-point value for every bit and model.
-enum Predictions {
-    Normal(Vec<u16>),
-    Wide(Vec<u32>),
+fn append(hash: u32, value: u32) -> u32 {
+    hash.wrapping_mul(HASH_MULTIPLIER).wrapping_add(value)
 }
+
+fn class(byte: u8) -> u32 {
+    u32::from(match byte {
+        b'A'..=b'Z' | b'a'..=b'z' => byte & 96,
+        b'0'..=b'9' => b'0',
+        _ => byte,
+    })
+}
+
+// Keep letters after a dot or digit distinct from ordinary word starts.
+fn next_word(word: u32, byte: u8) -> u32 {
+    if byte.is_ascii_alphabetic() {
+        word.wrapping_mul(WORD_MULTIPLIER).wrapping_add(u32::from(byte.to_ascii_lowercase()))
+    } else if byte.is_ascii_digit() {
+        48
+    } else {
+        u32::from(byte == b'.')
+    }
+}
+
+// The predictor learns at a different resolution from the final rANS
+// probability. Ten bits leave six for the observation count in the decoder.
+pub(crate) const SCALE: u32 = 1024;
+// At this scale a near-total miss keeps two observations and an even
+// prediction keeps four. Smaller errors preserve more of the history.
+pub(crate) const SURPRISE_LIMIT: u32 = 1850;
+
+// Rust and JavaScript math libraries can disagree by a few ULPs. At 1e9
+// adjacent doubles are 2^-23 apart. Round the odds and the input to exp
+// to this grid in both languages before computing the integer rANS mass.
+fn rounded(x: f64) -> f64 {
+    x + 1e9 - 1e9
+}
+
+// Share half-log-odds across columns. Absorbing the factor of two into
+// the learning rates and bias saves a multiplication in the decoder.
+// The decoder computes the same values lazily.
+static ODDS: std::sync::LazyLock<[f64; SCALE as usize]> = std::sync::LazyLock::new(|| {
+    let half = f64::from(SCALE / 2);
+    std::array::from_fn(|p| rounded(((p as f64 - half) / half).atanh()))
+});
 
 pub struct Features<'a> {
     input: &'a [u8],
     columns: Vec<Column>,
-    values: Predictions,
-    odds: Vec<f64>,
+    values: Vec<u16>,
+    history_rows: Vec<(u16, u16)>,
     pub quotes: Vec<u8>,
-}
-
-// Pack the common 16-bit prediction, 8-bit count and owner into four bytes.
-// Wider values in saved parameters use the full tuple instead.
-type Cell = (u32, u16, u16);
-
-trait Slot: Copy + Default {
-    fn read(self) -> Cell;
-
-    fn write(cell: Cell) -> Self;
-}
-
-impl Slot for Cell {
-    fn read(self) -> Cell {
-        self
-    }
-
-    fn write(cell: Cell) -> Self {
-        cell
-    }
-}
-
-impl Slot for u32 {
-    fn read(self) -> Cell {
-        (self & 65535, (self >> 16) as u8 as u16, (self >> 24) as u16)
-    }
-
-    fn write((p, count, owner): Cell) -> Self {
-        p | (count as u32) << 16 | (owner as u32) << 24
-    }
 }
 
 fn zeros<T: Default + Clone>(n: usize) -> Result<Vec<T>, String> {
@@ -138,16 +173,38 @@ fn zeros<T: Default + Clone>(n: usize) -> Result<Vec<T>, String> {
     Ok(values)
 }
 
-// Only a small fraction of the decoder's context space is touched in each
-// column. Map its 32-cell pages into a dense, reusable table. Both a page and
-// its cells carry the column tag, so assigning a new page needs no clearing.
+// Map each column's sparse context space into 32-cell pages. Tag each
+// page once and initialize all 32 predictions together on its first use.
+// The low 24 bits hold the page index, at most 2^21 for 26 context bits.
 const PAGE: usize = 32;
 
 #[derive(Default)]
-pub struct Predictor {
-    table: Vec<u32>,
+struct Table<T> {
+    cells: Vec<T>,
     pages: Vec<u32>,
     tag: u16,
+}
+
+impl<T: Default + Clone> Table<T> {
+    fn prepare(&mut self, cells: usize, pages: usize, columns: usize) -> Result<(), String> {
+        if self.tag + columns as u16 > u16::from(u8::MAX) {
+            self.pages.fill(0);
+            self.tag = 0;
+        }
+        if self.cells.len() < cells {
+            self.cells = zeros(cells)?;
+        }
+        if self.pages.len() != pages {
+            self.pages = zeros(pages)?;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+pub struct Predictor {
+    compact: Table<u16>,
+    wide: Table<u32>,
 }
 
 impl Predictor {
@@ -161,7 +218,9 @@ impl Predictor {
             return Err("predictor input must be ASCII".into());
         }
 
-        let columns: Vec<_> = params.predictors().collect();
+        // Adjacent repeats in saved sparse selectors can share predictions.
+        let mut columns: Vec<_> = params.predictors().collect();
+        columns.dedup();
         let len = input.len().checked_mul(7 * columns.len()).ok_or("input too long")?;
         let size = 1usize << params.context_bits;
 
@@ -170,150 +229,285 @@ impl Predictor {
         let cells = size.min(input.len().saturating_mul(4 * PAGE));
         let pages = if cells < size { size / PAGE } else { 0 };
 
-        let contexts = Contexts::new(input, params.dynamic_models != 0);
-        let values = if params.precision > 16 || params.model_max_count > 255 {
-            let mut values = zeros(len)?;
-            params
-                .predict(&contexts, &columns, &mut zeros::<Cell>(cells)?, &mut zeros(pages)?, 0, |i, p| values[i] = p);
-            Predictions::Wide(values)
+        let contexts = Contexts::new(input, params);
+        // A six-bit count and ten-bit prediction have just 65,536 states.
+        // Share their exact transitions between all columns and workers.
+        // Larger counts and short inputs use the same calculation directly.
+        let base = 1. / f64::from(params.model_recip_base_count);
+        let updates: Vec<_> = if params.model_max_count <= 63 && len >= 2 * 65536 {
+            let states = (u32::from(params.model_max_count) + 1) * SCALE;
+            (0..states).map(|state| [0, 1].map(|bit| params.update(state, bit, base) as u16)).collect()
         } else {
-            let mut values = zeros(len)?;
-            let fill = |predictor: &mut Self, group: &[Column], out: &mut [u16]| {
-                if predictor.tag + group.len() as u16 > 255 {
-                    predictor.pages.fill(0);
-                    predictor.table.fill(0);
-                    predictor.tag = 0;
-                }
-                if predictor.table.len() < cells {
-                    predictor.table = vec![0; cells];
-                }
-                if predictor.pages.len() < pages {
-                    predictor.pages = zeros(pages)?;
-                }
-                params.predict(
-                    &contexts,
-                    group,
-                    &mut predictor.table,
-                    &mut predictor.pages[..pages],
-                    predictor.tag,
-                    |i, p| out[i] = p as u16,
-                );
-                predictor.tag += group.len() as u16;
-                Ok::<_, String>(())
-            };
-            // Search already uses its workers across candidates. For a saved build,
-            // cap extra predictor tables at 64 MiB and avoid spawning for tiny inputs.
-            let scratch = (cells + pages) * size_of::<u32>();
-            let workers = threads.min(4).min(1 + (64 << 20) / scratch.max(1));
-            if workers > 1 && columns.len() > 1 && input.len() >= 4096 {
-                let width = columns.len().div_ceil(workers);
-                let (local, rest) = values.split_at_mut(width * input.len() * 7);
-                let mut chunks = columns[width..].chunks(width).zip(rest.chunks_mut(local.len()));
-                // Write disjoint column ranges in mixer order, keeping the first
-                // range on the calling thread. Each worker needs its own tags.
-                std::thread::scope(|scope| {
-                    let mut handles = Vec::new();
-                    let mut result = chunks.try_for_each(|(group, out)| {
-                        let worker = move || fill(&mut Self::default(), group, out);
-                        handles
-                            .push(std::thread::Builder::new().spawn_scoped(scope, worker).map_err(|e| e.to_string())?);
-                        Ok(())
-                    });
-                    result = result.and_then(|_| fill(self, &columns[..width], local));
-                    for handle in handles {
-                        result = result.and(handle.join().unwrap_or_else(|_| Err("prediction thread failed".into())));
-                    }
-                    result
-                })?;
-            } else {
-                fill(self, &columns, &mut values)?;
-            }
-            Predictions::Normal(values)
+            Vec::new()
         };
-
-        let scale = 1u32 << params.precision;
-        let odds = (0..scale)
-            .map(|p| {
-                let f = p * 2 + 1;
-                (f as f64 / (scale * 2 - f) as f64).ln()
-            })
-            .collect();
-        Ok(Features { input, columns, values, odds, quotes: contexts.quotes })
+        let mut values = zeros(len)?;
+        let fill = |predictor: &mut Self, group: &[Column], out: &mut [u16]| {
+            if updates.is_empty() {
+                let table = &mut predictor.wide;
+                table.prepare(cells, pages, group.len())?;
+                params.predict(&contexts, group, table, SCALE / 2, |state, bit| params.update(state, bit, base), out);
+            } else {
+                let table = &mut predictor.compact;
+                table.prepare(cells, pages, group.len())?;
+                let update = |state: u32, bit: u32| updates[state as usize][bit as usize];
+                params.predict(&contexts, group, table, (SCALE / 2) as u16, update, out);
+            }
+            Ok::<_, String>(())
+        };
+        // Search can distribute spare workers across columns. Limit their
+        // extra tables to 64 MiB and avoid spawning for tiny inputs.
+        let cell_bytes = if updates.is_empty() { size_of::<u32>() } else { size_of::<u16>() };
+        let scratch = cells * cell_bytes + pages * size_of::<u32>();
+        let workers = threads.min(4).min(1 + (64 << 20) / scratch.max(1));
+        if workers > 1 && columns.len() > 1 && input.len() >= 4096 {
+            let width = columns.len().div_ceil(workers);
+            let (local, rest) = values.split_at_mut(width * input.len() * 7);
+            let mut chunks = columns[width..].chunks(width).zip(rest.chunks_mut(local.len()));
+            // Write disjoint column ranges in mixer order, keeping the first
+            // range on the calling thread. Each worker needs its own tags.
+            std::thread::scope(|scope| {
+                let mut handles = Vec::new();
+                let mut result = chunks.try_for_each(|(group, out)| {
+                    let worker = move || fill(&mut Self::default(), group, out);
+                    handles.push(std::thread::Builder::new().spawn_scoped(scope, worker).map_err(|e| e.to_string())?);
+                    Ok(())
+                });
+                result = result.and_then(|_| fill(self, &columns[..width], local));
+                for handle in handles {
+                    result = result.and(handle.join().unwrap_or_else(|_| Err("prediction thread failed".into())));
+                }
+                result
+            })?;
+        } else {
+            fill(self, &columns, &mut values)?;
+        }
+        // The decoder reuses these two hashes from the selector loop.
+        // A candidate can share predictions but use a different mixer history.
+        let history_rows = if params.class_models {
+            let [a, b] = params.history_columns();
+            contexts
+                .hashes(a)
+                .zip(contexts.hashes(b))
+                .map(|(class, bracket)| ((class & 8191) as u16, (bracket & 4095) as u16))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        Ok(Features { input, columns, values, history_rows, quotes: contexts.quotes })
     }
 }
 
+// Each predictor hashes named properties of the output array, followed
+// by byte lags in descending order. These names also appear in the decoder.
+// A space coerces to lag zero, where JS stores the previous byte's successor.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Column {
-    Classes(u32),
-    ByteSuccessor,
-    PairSuccessor,
-    Sparse(u32),
-    Word,
+#[repr(u8)]
+pub(crate) enum Property {
+    Open = b's',
+    Kind = b'o',
+    Closed = b'i',
+    Punctuation = b'x',
+    Word = b'w',
+    Byte = b' ',
+    Pair = b'p',
+    Triple = b't',
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Column {
+    pub properties: &'static [Property],
+    mask: u32,
+    pub classes: bool,
+}
+
+impl Column {
+    pub(crate) const fn new(properties: &'static [Property], mask: u32) -> Self {
+        Self { properties, mask, classes: false }
+    }
+
+    pub(crate) const fn classes(properties: &'static [Property], mask: u32) -> Self {
+        Self { properties, mask, classes: true }
+    }
+
+    pub fn lags(self) -> impl Iterator<Item = u32> {
+        (0..31).rev().filter(move |i| self.mask >> i & 1 != 0).map(|i| i + 1)
+    }
+}
+
+// These columns also supply the two history rows in the mixer.
+const CLASS_HISTORY: Column = Column::classes(&[], 7);
+const BRACKET_HISTORY: Column = Column::classes(&[Property::Open], 1);
+
+// A compact selector stores nine lag bits, a property group and a flag for
+// character classes. Only the first nine groups are safe to fold: their
+// values cannot be ASCII letters or digits. A missing successor must be the
+// first property, because adding undefined in the decoder resets the hash.
+pub(crate) const GROUPS: &[&[Property]] = {
+    use Property::*;
+    &[
+        &[],
+        &[Open],
+        &[Kind],
+        &[Closed],
+        &[Punctuation],
+        &[Closed, Open],
+        &[Punctuation, Open],
+        &[Punctuation, Kind],
+        &[Closed, Kind],
+        &[Byte],
+        &[Pair],
+        &[Triple],
+        &[Word],
+        &[Punctuation, Word],
+        &[Kind, Word],
+        &[Closed, Word],
+        &[Byte, Word],
+        &[Open, Triple],
+        &[Open, Word],
+        &[Pair, Word],
+        &[Triple, Word],
+        &[Pair, Open],
+        &[Byte, Open],
+        &[Kind, Triple],
+        &[Closed, Triple],
+        &[Punctuation, Triple],
+        &[Pair, Triple],
+        &[Byte, Triple],
+        &[Byte, Kind],
+        &[Pair, Kind],
+    ]
+};
+pub(crate) const FOLDED: u16 = 1 << 15;
+
+impl Column {
+    pub(crate) fn context(code: u16) -> Self {
+        let group = ((code & !FOLDED) >> 9) as usize;
+        Self { properties: GROUPS[group], mask: (code & 511) as u32, classes: code >= FOLDED }
+    }
+
+    pub(crate) fn code(self) -> u16 {
+        let group = GROUPS.iter().position(|&g| g == self.properties).unwrap() as u16;
+        (if self.classes { FOLDED } else { 0 }) | (group << 9) | self.mask as u16
+    }
 }
 
 impl CompressionParams {
-    // Keep this order aligned with the decoder's selector list.
-    fn predictors(&self) -> impl Iterator<Item = Column> + '_ {
-        use Column::*;
-        crate::params::CLASS_MASKS
-            .into_iter()
-            .filter(move |_| self.class_models)
-            .map(Classes)
-            .chain(
-                [self.byte_successor.then_some(ByteSuccessor), self.pair_successor.then_some(PairSuccessor)]
-                    .into_iter()
-                    .flatten(),
-            )
-            .chain(self.sparse_selectors.iter().copied().map(Sparse))
-            .chain(self.word_model.then_some(Word))
+    // Fresh searches always use the full model. Make its first 17 columns
+    // explicit before replacing any of them or pooling their predictions.
+    pub(crate) fn init_contexts(&mut self) {
+        if self.context_selectors.is_empty() {
+            self.context_selectors = self.predictors().take(17).map(Column::code).collect();
+        }
+    }
+
+    pub(crate) fn valid_contexts(&self) -> bool {
+        let keys = &self.context_selectors;
+        keys.is_empty()
+            || (self.class_models
+                && self.word_model
+                && self.byte_successor
+                && self.pair_successor
+                && keys.len() == 17
+                && keys.iter().enumerate().all(|(i, &v)| {
+                    if i < 8 { (FOLDED..FOLDED + 9 * 512).contains(&v) } else { usize::from(v >> 9) < GROUPS.len() }
+                }))
+    }
+
+    fn history_columns(&self) -> [Column; 2] {
+        match self.context_selectors.as_slice() {
+            [_, a, _, b, ..] => [Column::context(*a), Column::context(*b)],
+            _ => [CLASS_HISTORY, BRACKET_HISTORY],
+        }
+    }
+
+    // One ordered list drives the Rust predictor and the JS selector string.
+    // The mixer reads columns 1 and 3 even when the search changes them.
+    pub(crate) fn predictors(&self) -> impl Iterator<Item = Column> + '_ {
+        use Property::*;
+        let class = self.class_models;
+        let words = class && self.word_model;
+        let byte = self.byte_successor;
+        let pair = self.pair_successor;
+        [
+            (class, Column::classes(&[], 3)),
+            (class, CLASS_HISTORY),
+            (class, Column::classes(&[], 255)),
+            (class, BRACKET_HISTORY),
+            (class, Column::classes(&[Open], 3)),
+            (class, Column::classes(&[Open], 0)),
+            (class, Column::classes(&[Closed, Open], 1)),
+            (words, Column::classes(&[Punctuation, Open], 0)),
+            (words, Column::new(&[Punctuation, Word], 1)),
+            (words, Column::new(&[Kind, Word], 1)),
+            (words, Column::new(&[Closed, Word], 1)),
+            (byte, Column::new(&[Byte], 1)),
+            (byte && self.word_model, Column::new(&[Byte, Word], 0)),
+            (pair, Column::new(&[Pair], 0)),
+            (pair, Column::new(&[Pair], 6)),
+            (pair, Column::new(&[Triple], 1)),
+            (pair && class, Column::new(&[Open, Triple], 0)),
+        ]
+        .into_iter()
+        .filter_map(|(enabled, column)| enabled.then_some(column))
+        .filter(|_| self.context_selectors.is_empty())
+        .chain(self.context_selectors.iter().copied().map(Column::context))
+        .chain(self.sparse_selectors.iter().map(|&mask| Column::new(&[], mask)))
+        .chain(self.word_model.then_some(Column::new(&[Word], 0)))
     }
 
     // Reuse requires the same prepared input and the same updates to each
     // requested column. Dropping columns can change the resolved context width.
     pub(crate) fn can_reuse(&self, base: &Self) -> bool {
+        let available: Vec<_> = base.predictors().collect();
         self.context_bits == base.context_bits
             && self.dynamic_models == base.dynamic_models
-            && self.miss_cap == base.miss_cap
+            && self.history_columns() == base.history_columns()
+            && self.dictionary_order == base.dictionary_order
             && self.model_max_count == base.model_max_count
             && self.model_recip_base_count == base.model_recip_base_count
             && self.num_abbreviations == base.num_abbreviations
-            && self.precision == base.precision
             && self.surprise == base.surprise
-            && self.predictors().all(|col| base.predictors().any(|other| col == other))
+            && self.predictors().all(|col| available.contains(&col))
     }
 
-    fn predict<S: Slot>(
+    fn update(&self, state: u32, bit: u32, base: f64) -> u32 {
+        let half = (SCALE / 2) as i32;
+        let p = state & (SCALE - 1);
+        let count = (state / SCALE) as u16;
+        let delta = (bit * SCALE) as i32 - p as i32;
+        // A large prediction error lowers the effective sample count,
+        // so a confident mistake adapts faster than a near tie.
+        let mut count = (count + 1).min(self.model_max_count);
+        if self.surprise {
+            count = count.min(1 + (SURPRISE_LIMIT / delta.unsigned_abs().max(1)) as u16);
+        }
+        // The signed conversion rounds towards one half, just as in the decoder.
+        let next = f64::from(p as i32 - half) + f64::from(delta) / (f64::from(count) + base);
+        u32::from(count) * SCALE + (half + next as i32) as u32
+    }
+
+    fn predict<T: Copy + Into<u32>>(
         &self,
         contexts: &Contexts<'_>,
         columns: &[Column],
-        table: &mut [S],
-        pages: &mut [u32],
-        first: u16,
-        mut save: impl FnMut(usize, u32),
+        table: &mut Table<T>,
+        initial: T,
+        update: impl Fn(u32, u32) -> T,
+        out: &mut [u16],
     ) {
-        let base = 1. / self.model_recip_base_count as f64;
-        let scale = 1u32 << self.precision;
-        let shift = 29 - self.precision;
         let mask = (1usize << self.context_bits) - 1;
-
-        // Truncate the floating quotient before the arithmetic shift, as in the decoder.
-        let update = |p: u32, bit: u32, count: u16| {
-            let delta = ((bit * scale) as i32 - p as i32) << shift;
-            let change = (delta as f64 / (count as f64 + base)) as i32 >> shift;
-            (p as i32 + change) as u32
-        };
-        // A new context always starts at 50% and reaches count one, even on a miss.
-        let initial = [0, 1].map(|bit| update(scale / 2, bit, 1));
-
-        let mut col = 0;
-        let mut predict = |hashes: &mut dyn Iterator<Item = u32>| {
+        let Table { cells, pages, tag } = table;
+        for (col, &column) in columns.iter().enumerate() {
             let mut next = 0;
-            let owner = first + col as u16 + 1;
+            *tag += 1;
+            let owner = u32::from(*tag);
+            if pages.is_empty() {
+                cells[..=mask].fill(initial);
+            }
             // Write each model contiguously instead of striding across the whole matrix.
             let mut index = col * contexts.data.len() * 7;
-            col += 1;
 
-            for (&byte, h) in contexts.data.iter().zip(hashes) {
+            for (&byte, h) in contexts.data.iter().zip(contexts.hashes(column)) {
                 let symbol = 128 + u32::from(byte);
                 for k in (0..7).rev() {
                     let bit = (byte >> k & 1) as u32;
@@ -321,139 +515,159 @@ impl CompressionParams {
                     let mut address = h.wrapping_add(prefix) as usize & mask;
                     if !pages.is_empty() {
                         let page = &mut pages[address / PAGE];
-                        // Eight tag bits and up to 2^21 page numbers (26 context bits).
-                        if *page >> 24 != u32::from(owner) {
-                            *page = (u32::from(owner) << 24) | next;
+                        if *page >> 24 != owner {
+                            *page = (owner << 24) | next;
+                            cells[next as usize * PAGE..][..PAGE].fill(initial);
                             next += 1;
                         }
                         address = (*page as usize & 0xffffff) * PAGE + address % PAGE;
                     }
 
-                    let slot = &mut table[address];
-                    let (p, count, tag) = slot.read();
-                    if tag != owner {
-                        save(index, scale / 2);
-                        index += 1;
-                        *slot = S::write((initial[bit as usize], 1, owner));
-                        continue;
-                    }
-                    save(index, p);
+                    let slot = &mut cells[address];
+                    let state = (*slot).into();
+                    out[index] = (state & (SCALE - 1)) as u16;
+                    *slot = update(state, bit);
                     index += 1;
-
-                    let miss = if self.surprise {
-                        (bit * scale).abs_diff(p) > 3 * scale / 8
-                    } else {
-                        (p >= scale / 2) != (bit != 0)
-                    };
-                    let limit = if self.miss_cap != 0 && miss { self.miss_cap } else { self.model_max_count };
-                    let count = (count + 1).min(limit);
-                    *slot = S::write((update(p, bit, count), count, owner));
                 }
             }
-        };
-
-        for &column in columns {
-            match column {
-                Column::Classes(mask) => predict(&mut contexts.history(Some(mask), true)),
-                Column::ByteSuccessor => predict(&mut contexts.successors(false)),
-                Column::PairSuccessor => predict(&mut contexts.successors(true)),
-                Column::Sparse(mask) => predict(&mut contexts.hashes(Some(mask))),
-                Column::Word => predict(&mut contexts.hashes(None)),
-            }
         }
-        debug_assert_eq!(col, columns.len());
     }
 }
 
 impl Features<'_> {
     pub fn mix(&self, params: &CompressionParams) -> Vec<i32> {
-        // Specialize the common widths so LLVM can unroll the ordered sum.
-        let columns = params.columns();
-        match &self.values {
-            Predictions::Normal(v) if columns == 16 => self.mix_width::<16>(params, v),
-            Predictions::Normal(v) if columns == 23 => self.mix_width::<23>(params, v),
-            Predictions::Normal(v) if columns == 20 => self.mix_width::<20>(params, v),
-            Predictions::Normal(v) => self.mix_width::<0>(params, v),
-            Predictions::Wide(v) => self.mix_width::<0>(params, v),
+        // Fixed widths let LLVM unroll the ordered sum.
+        // Most large scripts use class history, transitions and a single
+        // learning rate. Specialize that combination to elide the two
+        // unused pair rows from both passes through the mixer.
+        let compact = params.history == 3
+            && params.class_models
+            && params.transition_model
+            && !params.lag3_pairs
+            && params.pair_recip_learning_rate == params.recip_learning_rate;
+        match params.columns() {
+            29 if compact => self.mix_width::<29, true>(params),
+            30 if compact => self.mix_width::<30, true>(params),
+            27 => self.mix_width::<27, false>(params),
+            28 => self.mix_width::<28, false>(params),
+            29 => self.mix_width::<29, false>(params),
+            30 => self.mix_width::<30, false>(params),
+            _ => self.mix_width::<0, false>(params),
         }
     }
 
-    fn mix_width<const WIDTH: usize>(&self, params: &CompressionParams, values: &[impl Copy + Into<u32>]) -> Vec<i32> {
+    fn mix_width<const WIDTH: usize, const COMPACT: bool>(&self, params: &CompressionParams) -> Vec<i32> {
+        let transition_model = COMPACT || params.transition_model;
+        let lag3_pairs = !COMPACT && params.lag3_pairs;
+        let half_log_odds = &*ODDS;
         let m = if WIDTH == 0 { params.columns() } else { WIDTH };
         let mut chars = vec![0.; 128 * m];
         let mut pairs = vec![0.; 128 * 128 * m];
-        let pair_cells = if params.lag3_pairs { 128 * 128 * m } else { m };
+        let pair_cells = if lag3_pairs { 128 * 128 * m } else { m };
         // Give each pair involving the third byte back its own mixer weights.
         let mut skip_pairs = vec![0.; pair_cells];
         let mut old_pairs = vec![0.; pair_cells];
-        let mut transitions = vec![0.; if params.transition_model { 128 * 128 * m } else { m }];
+        let mut transitions = vec![0.; if transition_model { 128 * 128 * m } else { m }];
         let mut prefixes = vec![0.; 128 * m];
-        let mut contextual = vec![0.; if params.history > 0 { 128 * m } else { m }];
+        let class_rows = COMPACT || params.history == 3 && params.class_models;
+        let rows = if class_rows {
+            8192
+        } else if params.history > 0 {
+            128
+        } else {
+            1
+        };
+        let mut contextual = vec![0.; rows * m];
+        let mut stack_weights = vec![0.; if class_rows { 4096 * m } else { m }];
         let mut output = Vec::with_capacity(self.input.len() * 7);
 
         let theta = 2i32 << params.precision;
         let lr = params.recip_learning_rate as f64;
-        let ratio = lr / params.pair_recip_learning_rate as f64;
-        let bias = if params.mixer_bias { 0.1 } else { 0. };
+        let ratio = if COMPACT { 1. } else { lr / params.pair_recip_learning_rate as f64 };
+        let bias = if params.mixer_bias { 0.15 } else { 0. };
         let (mut prev, mut older) = (0, 0);
         let stride = self.input.len() * 7;
         let columns: Vec<_> = params
             .predictors()
             .map(|column| {
                 let i = self.columns.iter().position(|&c| c == column).unwrap();
-                &values[i * stride..][..stride]
+                &self.values[i * stride..][..stride]
             })
             .collect();
         debug_assert_eq!(columns.len(), m);
         let mut odds = vec![0.; m];
+        let mut combined = vec![0.; m];
 
         for (position, &byte) in self.input.iter().enumerate() {
-            let extra = if params.history == 0 || position < params.history as usize {
-                0
+            let lag = |n: usize| if position >= n { self.input[position - n] as usize } else { 0 };
+            let (extra, stack_index) = if class_rows {
+                let (class, bracket) = self.history_rows[position];
+                (usize::from(class) * m, usize::from(bracket) * m)
+            } else if params.history == 0 {
+                (0, 0)
             } else {
-                self.input[position - params.history as usize] as usize * m
+                (lag(params.history as usize) * m, 0)
             };
-            let global = &mut contextual[extra..extra + m];
-            let third = if position < 3 { 0 } else { self.input[position - 3] as usize };
-            let pair_start = |byte: usize| if params.lag3_pairs { (byte * 128 + third) * m } else { 0 };
+            let global = &mut contextual[extra..][..m];
+            let stack = &mut stack_weights[stack_index..][..m];
+            let third = lag(3);
+            let pair_start = |byte: usize| if lag3_pairs { (byte * 128 + third) * m } else { 0 };
             let skip = &mut skip_pairs[pair_start(prev)..][..m];
             let old = &mut old_pairs[pair_start(older)..][..m];
             let char_row = &mut chars[prev * m..][..m];
             let pair_row = &mut pairs[(prev * 128 + older) * m..][..m];
 
+            // All seven bits use these same rows. Recompute their sum while
+            // updating the weights, leaving only the prefix-dependent terms
+            // in the ordered reduction. Keep the decoder's addition order.
+            for i in 0..m {
+                combined[i] = global[i] + stack[i] + bias + char_row[i] + pair_row[i];
+            }
             let mut prefix = 1;
             for k in (0..7).rev() {
                 let bit = (byte >> k) & 1;
                 let prefix_row = &mut prefixes[prefix * m..][..m];
-                let start = if params.transition_model { (prev * 128 + prefix) * m } else { 0 };
+                let start = if transition_model { (prev * 128 + prefix) * m } else { 0 };
                 let transition = &mut transitions[start..start + m];
 
                 // Gather the odds once for both the ordered sum and the weight updates.
                 let index = position * 7 + (6 - k);
                 for (x, col) in odds.iter_mut().zip(&columns) {
-                    *x = self.odds[col[index].into() as usize];
+                    *x = half_log_odds[col[index] as usize];
                 }
                 let mut logit = 0.;
+                let mut last = 0.;
                 // Match the decoder's addition order exactly, including rounding.
                 for (i, &x) in odds.iter().enumerate() {
-                    let weight = global[i] + bias + char_row[i] + pair_row[i] + prefix_row[i];
-                    logit -= (weight + (transition[i] + skip[i] + old[i])) * x;
+                    let weight = combined[i] + prefix_row[i];
+                    last = (weight + if COMPACT { transition[i] } else { transition[i] + skip[i] + old[i] }) * x;
+                    logit -= last;
                 }
 
-                let prob = (((theta - 1) as f64 / (1. + logit.exp())) as i32) | 1;
+                // Increase the final word contribution, preserving the
+                // decoder's floating-point rounding order.
+                if params.word_model {
+                    logit -= last * 3.;
+                }
+                let prob = (((theta - 1) as f64 / (1. + rounded(logit).exp())) as i32) | 1;
                 output.push(if bit == 1 { prob } else { prob - theta });
 
-                let error = bit as f64 - prob as f64 / theta as f64;
+                let error = (bit as f64 - prob as f64 / theta as f64) / lr;
                 for (i, &x) in odds.iter().enumerate() {
-                    let delta = x / lr * error;
+                    let delta = error * x;
                     global[i] += delta;
-                    char_row[i] += delta;
-                    pair_row[i] += delta * ratio;
-                    prefix_row[i] += delta;
-                    if params.transition_model {
-                        transition[i] += delta * 2.;
+                    if class_rows {
+                        stack[i] += delta;
                     }
-                    if params.lag3_pairs {
+                    // The previous byte recurs more frequently than its pairs.
+                    char_row[i] += delta / 2.;
+                    pair_row[i] += delta * ratio;
+                    combined[i] = global[i] + stack[i] + bias + char_row[i] + pair_row[i];
+                    prefix_row[i] += delta;
+                    if transition_model {
+                        transition[i] += delta;
+                    }
+                    if lag3_pairs {
                         skip[i] += delta;
                         old[i] += delta;
                     }
@@ -468,27 +682,31 @@ impl Features<'_> {
 
 #[test]
 fn paged_predictions_match_dense_across_tag_wrap() {
-    let input = b"let a='abc';a+=a;".repeat(8);
-    let contexts = Contexts::new(&input, true);
+    let input = b"let a='abc';a+=a;".repeat(64);
+    // Use a dense reference table and compute its updates directly.
+    let contexts = Contexts::new(&input, &CompressionParams::initial_search(1));
     let mut predictor = Predictor::default();
 
-    for (precision, runs) in [(8, 23), (17, 1)] {
-        let params = CompressionParams { context_bits: 16, precision, ..CompressionParams::initial_search(1) };
-        let mut expected = vec![0; input.len() * 7 * params.columns()];
+    for (model_max_count, runs) in [(63, 23), (32767, 1)] {
+        let params = CompressionParams { context_bits: 18, model_max_count, ..CompressionParams::initial_search(1) };
+        let mut columns: Vec<_> = params.predictors().collect();
+        columns.dedup();
+        let mut expected = vec![0; input.len() * 7 * columns.len()];
+        let mut table = Table::default();
+        table.prepare(1 << 18, 0, columns.len()).unwrap();
+        let base = 1. / f64::from(params.model_recip_base_count);
         params.predict(
             &contexts,
-            &params.predictors().collect::<Vec<_>>(),
-            &mut vec![Cell::default(); 1 << 16],
-            &mut [],
-            0,
-            |i, p| expected[i] = p,
+            &columns,
+            &mut table,
+            SCALE / 2,
+            |state, bit| params.update(state, bit, base),
+            &mut expected,
         );
 
         for _ in 0..runs {
-            match predictor.features(&params, &input, 1).unwrap().values {
-                Predictions::Normal(v) => assert!(v.into_iter().map(u32::from).eq(expected.iter().copied())),
-                Predictions::Wide(v) => assert_eq!(v, expected),
-            }
+            let actual = predictor.features(&params, &input, 1).unwrap();
+            assert_eq!(actual.values, expected);
         }
     }
 }
@@ -498,19 +716,44 @@ fn shared_columns_match_independent_predictions() {
     let data = b"let a='abc';a+=a;".repeat(256);
     let mut predictor = Predictor::default();
     let mut base = CompressionParams { context_bits: 20, ..CompressionParams::initial_search(1) };
-    base.sparse_selectors.push(513); // Leave a partial group on the last worker.
+    base.sparse_selectors.push(513); // 31 columns leave a partial group on the last worker.
     let shared = predictor.features(&base, &data, 1).unwrap();
+    // The decoder reuses these exact selector slots for mixer rows.
+    assert!(shared.columns[1] == CLASS_HISTORY);
+    assert!(shared.columns[3] == BRACKET_HISTORY);
+    let mut custom = base.clone();
+    custom.init_contexts();
+    assert!(custom.valid_contexts());
+    assert!(custom.predictors().eq(base.predictors()));
+    assert!(custom.can_reuse(&base));
+    custom.dictionary_order = vec![1, 0];
+    assert!(!custom.can_reuse(&base));
+    custom.dictionary_order.clear();
+    custom.context_selectors.swap(2, 4);
+    assert!(custom.can_reuse(&base));
+    assert_eq!(shared.mix(&custom), predictor.features(&custom, &data, 1).unwrap().mix(&custom));
+    // Swapping a mixer row changes the history keys, even though every
+    // predictor in the new layout is present in the original table.
+    custom.context_selectors.swap(1, 3);
+    assert!(!custom.can_reuse(&base));
+    custom.context_selectors.swap(7, 8);
+    assert!(!custom.valid_contexts());
     for threads in [2, 4] {
         let parallel = predictor.features(&base, &data, threads).unwrap();
-        let (Predictions::Normal(a), Predictions::Normal(b)) = (&shared.values, parallel.values) else {
-            panic!("expected normal predictions");
-        };
-        assert_eq!(*a, b);
+        assert_eq!(shared.values, parallel.values);
     }
+    // The two common widths must match the general mixer bit for bit.
+    let mut compact = CompressionParams { lag3_pairs: false, ..base.clone() };
+    for n in [12, 11] {
+        compact.sparse_selectors.truncate(n);
+        assert_eq!(shared.mix(&compact), shared.mix_width::<0, false>(&compact));
+    }
+
     let subset = CompressionParams {
         byte_successor: false,
         class_models: false,
         history: 0,
+        precision: 15,
         mixer_bias: false,
         recip_learning_rate: 1000,
         sparse_selectors: vec![6, 1, 0],

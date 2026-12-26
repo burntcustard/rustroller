@@ -1,5 +1,5 @@
 use std::num::NonZeroU64;
-use zopfli::{BlockPlan, compress};
+use zopfli::{BlockPlan, PrefixCache, compress};
 
 fn iterations(n: u64) -> NonZeroU64 {
     NonZeroU64::new(n).unwrap()
@@ -49,6 +49,46 @@ fn independent_blocks_preserve_original_stream() {
     });
 
     assert_eq!(plan.encode(), (compress(iterations(25), &data), 25));
+
+    // The six-bit solver shares the decoder across pages, but each of its
+    // eight searches needs independent state. This prefix gives different
+    // parses for different seeds, including ties in the final byte count.
+    let mut page: Vec<_> = (0..175).flat_map(|i| format!("let a{i}={};", i * 5).into_bytes()).collect();
+    page.extend_from_slice(b"('");
+    let prefix = page.len();
+    page.extend(data[..6800].iter().map(|&b| b + 31));
+    page.extend_from_slice(b"'))</script>");
+    let mut other = page.clone();
+    other[prefix] ^= 1;
+
+    let levels = [100, 200, 500, 1000];
+    let cache = PrefixCache::new(iterations(2000), &levels);
+    let plans = [cache.plan(&page), cache.plan(&other)];
+    assert!(plans.iter().all(|p| p.lengths().eq([prefix; 8])));
+    std::thread::scope(|scope| {
+        for i in (0..8).rev() {
+            let p = &plans[i % 2];
+            scope.spawn(move || p.solve(i));
+        }
+    });
+
+    for (page, plan) in [&page, &other].into_iter().zip(plans) {
+        let serial = BlockPlan::new(iterations(2000), page, &levels);
+        let checkpoints = |p: &BlockPlan<'_>| p.checkpoints().map(|c| c.encode()).collect::<Vec<_>>();
+        let streams = checkpoints(&plan);
+        assert_eq!(streams, checkpoints(&serial));
+        let restarts: Vec<_> = streams.iter().filter(|(_, level)| level % 250 == 0).collect();
+        assert!(restarts.iter().map(|(_, level)| *level).eq((1..=8).map(|i| i * 250)));
+        assert!(restarts.iter().any(|(stream, _)| *stream != restarts[0].0));
+
+        let winner = streams.iter().min_by_key(|(s, n)| (s.len(), std::cmp::Reverse(*n))).unwrap();
+        assert_eq!(&plan.encode(), winner);
+        let screen = compress(iterations(100), page);
+        assert!(winner.0.len() <= screen.len());
+        for stream in streams.iter().map(|(s, _)| s).chain([&screen]) {
+            assert_eq!(miniz_oxide::inflate::decompress_to_vec(stream).unwrap(), *page);
+        }
+    }
 }
 
 #[test]

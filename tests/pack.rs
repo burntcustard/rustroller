@@ -7,31 +7,55 @@ const INLINE: &str = "<body><script></script>";
 
 #[test]
 fn context_budgets() {
-    let limits = [500, 512, 1000, 1024, 2000, 2048];
-
-    // Five class models, two successor models and the word model add eight columns.
-    for (width, expected_mb) in [(8, [420, 420, 810, 810, 1620, 1620]), (12, [252, 510, 510, 1020, 1020, 2040])] {
-        for (limit, mb) in limits.into_iter().zip(expected_mb) {
-            let mut params = CompressionParams::initial_search(limit);
-            params.sparse_selectors = (0..width).collect();
-            params.resolve().unwrap();
-            assert_eq!(params.max_memory_mb, limit);
-            let expected = mb * 1_000_000;
-            assert_eq!(params.context_bytes(), expected, "limit={limit}, width={width}");
-        }
-    }
-
-    for limit in [1, 11, 733, 999, 1536, 4801] {
+    // The full predictor adds eighteen columns. Large budgets hit the decoder's address limit.
+    for (limit, width, mb) in [(500, 4, 380), (500, 8, 440), (1000, 8, 880), (4801, 8, 1760)] {
         let mut params = CompressionParams::initial_search(limit);
+        params.sparse_selectors = (0..width).collect();
         params.resolve().unwrap();
-        assert!(params.context_bytes() <= u64::from(limit) * 1_000_000);
+        assert_eq!(params.context_bytes(), mb * 1_000_000, "limit={limit}, width={width}");
     }
+
+    // The 64th observation needs a seventh count bit. At the same budget
+    // a 32-bit entry fits half as many contexts as the 16-bit layout.
+    for (count, bits, bytes) in [(63, 24, 1_020_000_000), (64, 23, 1_008_000_000), (32767, 23, 1_008_000_000)] {
+        let mut params = CompressionParams::initial_search(DEFAULT_MEMORY_MB);
+        params.model_max_count = count;
+        let json = serde_json::to_string(&params).unwrap();
+        let loaded = CompressionParams::from_json(&json).unwrap().unwrap();
+        assert_eq!(loaded.context_bytes(), bytes);
+        params.resolve().unwrap();
+        assert_eq!(params.context_bits, bits);
+        assert_eq!(params.context_bytes(), bytes);
+    }
+
+    // A two-digit allocation would round up to 260 MB. One extra digit
+    // lets all 29 columns keep their 22 bits under a 250 MB budget.
+    let mut tight = CompressionParams::initial_search(250);
+    tight.sparse_selectors.pop();
+    tight.resolve().unwrap();
+    assert_eq!((tight.context_bits, tight.context_bytes()), (22, 244_000_000));
 
     let mut forced = CompressionParams::initial_search(1);
     forced.context_bits = 24;
     assert!(forced.resolve().is_err());
+    assert_eq!(forced.context_bytes(), u64::MAX);
     assert!(CompressionParams::initial_search(0).resolve().is_err());
-    let mut invalid = CompressionParams { sparse_selectors: vec![1 << 31], ..CompressionParams::default() };
+    for context_bits in [0, 24] {
+        for sparse_selectors in [vec![], vec![1 << 31]] {
+            let mut invalid = CompressionParams { context_bits, sparse_selectors, ..CompressionParams::default() };
+            assert!(invalid.resolve().is_err());
+            assert_eq!(invalid.context_bytes(), u64::MAX);
+        }
+    }
+
+    let mut invalid = CompressionParams::initial_search(1);
+    for selectors in [vec![0; 16], vec![u16::MAX; 17], vec![0; 17]] {
+        invalid.context_selectors = selectors;
+        assert!(invalid.resolve().is_err());
+        assert_eq!(invalid.context_bytes(), u64::MAX);
+    }
+    invalid.context_selectors.clear();
+    invalid.dictionary_order = vec![0; 129];
     assert!(invalid.resolve().is_err());
 }
 
@@ -61,47 +85,39 @@ fn cli_discovery_is_deterministic_and_replayable() {
         (out.stdout, stats)
     };
 
-    assert!(!cli(&["-o", "game/index.html"]).status.success());
-    assert!(!cli(&["--scores", "game/input.js"]).status.success());
-    assert!(!cli(&["-o", "game/./rustroller.json"]).status.success());
-    assert!(!cli(&["--scores", "./packed.zip"]).status.success());
-    assert!(!cli(&["--scores", "-o"]).status.success());
-    assert!(!cli(&["--memory=1", "-o", "."]).status.success());
-    assert!(!cli(&["-t", "1", "--threads=2"]).status.success());
+    let reject = |args: &[&str]| assert!(!cli(args).status.success(), "{args:?}");
+    reject(&["-o", "game/index.html"]);
+    reject(&["--scores", "game/input.js"]);
+    reject(&["-o", "game/./rustroller.json"]);
+    reject(&["--scores", "./packed.zip"]);
+    reject(&["--scores", "-o"]);
+    reject(&["--memory=1", "-o", "."]);
+    reject(&["-t", "1", "--threads=2"]);
+    reject(&["-O1", "-01"]);
+    reject(&["-O2", "-OO"]);
+    for flag in ["-O3", "-O1=2", "--memory=0", "--unknown", "--threads=257"] {
+        reject(&[flag]);
+    }
     let archive = dir.join("packed.zip");
     assert!(!params_path.exists() && !archive.exists());
 
-    let (original, stats) = run(&["--memory=1", "--threads=1", "--scores", "one.json"]);
+    let (original, stats) = run(&["-O1", "--memory=1", "--threads=1", "--scores", "one.json"]);
     let read = |file: &str| fs::read(dir.join(file)).unwrap();
     let json = |file| serde_json::from_slice::<serde_json::Value>(&read(file)).unwrap();
     let serial = json("one.json");
     let zip = read("packed.zip");
     assert_eq!(stats["zipBytes"], zip.len());
     assert_eq!(stats["threads"], 1);
-    let rounds = serial["rounds"].as_array().unwrap();
-    for round in rounds {
-        let params = round["params"].as_array().unwrap();
-        assert_eq!(params.len(), round["sizes"].as_array().unwrap().len());
-        assert!(round["winner"].as_u64().unwrap() < params.len() as u64);
-    }
-    let predictors = rounds.iter().find(|r| r["phase"] == "predictors").unwrap();
-    for field in
-        ["wordModel", "classModels", "byteSuccessor", "pairSuccessor", "mixerBias", "transitionModel", "lag3Pairs"]
-    {
-        for enabled in [true, false] {
-            assert!(predictors["params"].as_array().unwrap().iter().any(|params| params[field] == enabled), "{field}");
-        }
-    }
-    assert_eq!(stats["candidates"], 132);
     assert!(stats["probes"].as_u64().unwrap() > 0);
     assert!(stats["contextBytes"].as_u64().unwrap() <= 1_000_000);
     let winner = fs::read(&params_path).unwrap();
     let params = json("game/rustroller.json");
     assert!(!params.as_object().unwrap().keys().any(|key| key.to_ascii_lowercase().contains("memory")));
     assert!(params.get("contextBits").is_none());
+    assert!(params.get("optimization").is_none());
 
     fs::write(&archive, "old build").unwrap();
-    let (replay, stats) = run(&["--memory=1", "--scores", "saved.json"]);
+    let (replay, stats) = run(&["-O2", "--memory=1", "--scores", "saved.json"]);
     let saved = json("saved.json");
     assert!(saved.get("screen").is_none());
     assert_eq!(saved["release"]["iterations"], 2000);
@@ -115,8 +131,9 @@ fn cli_discovery_is_deterministic_and_replayable() {
 
     // Reuse the same parameters at the default budget without a new search.
     let (_, stats) = run(&[]);
-    assert_eq!(stats["memoryMB"], 1024);
-    assert!((1_000_001..=1_024_000_000).contains(&stats["contextBytes"].as_u64().unwrap()));
+    assert_eq!(stats["memoryMB"], DEFAULT_MEMORY_MB);
+    let limit = u64::from(DEFAULT_MEMORY_MB) * 1_000_000;
+    assert!((1_000_001..=limit).contains(&stats["contextBytes"].as_u64().unwrap()));
     assert_eq!(stats["probes"], 0);
     assert_eq!(fs::read(&params_path).unwrap(), winner);
 
@@ -124,7 +141,7 @@ fn cli_discovery_is_deterministic_and_replayable() {
     {
         fs::hard_link(dir.join("game/input.js"), dir.join("linked.js")).unwrap();
         for flag in ["-o", "--scores"] {
-            assert!(!cli(&[flag, "linked.js"]).status.success());
+            reject(&[flag, "linked.js"]);
         }
     }
 
@@ -135,7 +152,7 @@ fn cli_discovery_is_deterministic_and_replayable() {
         let mut permissions = original.clone();
         permissions.set_readonly(true);
         fs::set_permissions(locked, permissions).unwrap();
-        assert!(!cli(&["--memory=1", "-o", "out.js", "--scores", "scores.json"]).status.success());
+        reject(&["--memory=1", "-o", "out.js", "--scores", "scores.json"]);
         fs::set_permissions(locked, original).unwrap();
         assert!(!dir.join("out.js").exists() && !dir.join("scores.json").exists());
         assert!(fs::read(locked).unwrap().is_empty());
@@ -146,9 +163,12 @@ fn cli_discovery_is_deterministic_and_replayable() {
     assert_eq!(read("packed.zip"), b"previous");
     assert!(!fs::read_dir(&dir).unwrap().any(|f| f.unwrap().path().extension().is_some_and(|e| e == "tmp")));
 
-    fs::remove_file(&params_path).unwrap();
+    // A blank parameter file must trigger the same search as a missing file.
+    fs::write(&params_path, "  \n").unwrap();
     fs::remove_file(&archive).unwrap();
-    run(&["-m", "1", "-t=3", "-s", "three.json", "-o", "three.zip"]);
+    let (html, _) = run(&["-01", "-m", "1", "-t=3", "-s", "three.json", "-o", "three.zip"]);
+    assert_eq!(html, original);
+    assert_eq!(fs::read(&params_path).unwrap(), winner);
     let parallel = json("three.json");
     assert_eq!(parallel["screen"]["threads"], 3);
     assert_eq!(serial["rounds"], parallel["rounds"]);
@@ -157,15 +177,11 @@ fn cli_discovery_is_deterministic_and_replayable() {
     assert_eq!(read("three.zip"), zip);
     assert!(!archive.exists());
 
-    for empty in ["", "  \n", "{}"] {
-        fs::write(&params_path, empty).unwrap();
-        assert_eq!(run(&["--memory=1"]).0, original);
-        assert_eq!(fs::read(&params_path).unwrap(), winner);
-    }
-
     assert_eq!(read("rustroller.json"), b"unrelated parameters");
 
-    for invalid in ["{", "[]", r#"{"unknown": true}"#, r#"{"precision": 22}"#, r#"{"ansOffset": 4194304}"#] {
+    for invalid in
+        ["{", "[]", r#"{"unknown": true}"#, r#"{"missCap": 2}"#, r#"{"precision": 22}"#, r#"{"ansOffset": 4194304}"#]
+    {
         fs::write(&params_path, invalid).unwrap();
         let out = cli(&[]);
         assert!(!out.status.success());
@@ -173,10 +189,24 @@ fn cli_discovery_is_deterministic_and_replayable() {
         assert_eq!(fs::read(&params_path).unwrap(), invalid.as_bytes());
     }
 
-    fs::remove_file(&params_path).unwrap();
-    for flag in ["--memory=0", "--unknown", "--threads=257"] {
-        assert!(!cli(&[flag]).status.success(), "{flag}");
-    }
+    fs::write(&params_path, "{}").unwrap();
+    let (refined, stats) = run(&["-02", "--memory=500", "--threads=2", "-s", "refined.json"]);
+    let report = json("refined.json");
+    let extra = &report["rounds"][3];
+    assert_eq!(extra["phase"], "refine");
+    let sizes = extra["sizes"].as_array().unwrap();
+    assert!(sizes.len() > 1);
+    let i = extra["winner"].as_u64().unwrap() as usize;
+    assert_eq!(stats["zipBytes"], sizes[i]);
+    assert_eq!(stats["zipBytes"].as_u64(), sizes.iter().filter_map(|n| n.as_u64()).min());
+    let params = json("game/rustroller.json");
+    assert_eq!(extra["params"][i], params);
+    assert_eq!(params["sparseSelectors"].as_array().unwrap().len(), 11);
+    let zip = read("packed.zip");
+    let (replay, stats) = run(&["-OO", "-m", "500"]);
+    assert_eq!(stats["probes"], 0);
+    assert_eq!(refined, replay);
+    assert_eq!(read("packed.zip"), zip);
     fs::remove_dir_all(dir).unwrap();
 }
 
@@ -206,16 +236,11 @@ fn finish_rescores_first_and_tied_winners() {
     let source = "<body><script>let abc=4;abc*=abc;</script>";
     let result = pack_html(source, &options).unwrap();
     let scores = result.scores;
-    let first = &scores.rounds[0];
-    assert_eq!(first.phase, Phase::Proposals);
-    assert_eq!(first.params.len(), 8);
-    let (on, off) = first.params.split_at(4);
-    for (a, b) in on.iter().zip(off) {
-        assert!(a.surprise && !b.surprise);
-        assert_eq!(
-            *b,
-            CompressionParams { surprise: false, model_recip_base_count: b.model_recip_base_count, ..a.clone() }
-        );
+    let rounds = &scores.rounds;
+    assert!(rounds.iter().map(|r| r.phase).eq([Phase::Proposals, Phase::Contexts, Phase::Predictors]));
+    for round in rounds {
+        assert_eq!(round.params.len(), round.sizes.len());
+        assert_eq!(round.sizes[round.winner], *round.sizes.iter().min().unwrap());
     }
 
     let screen = scores.screen.unwrap();

@@ -5,13 +5,9 @@ use crate::{
     lz77::{Token, greedy, histograms},
 };
 
-// Exhaustive on small ranges. On large ones, narrow to the best of nine
-// samples, stopping when the new estimate is worse than the last round.
-fn minimum(mut start: usize, mut end: usize, mut cost: impl FnMut(usize) -> u64) -> (u64, usize) {
+// Narrow to the best of nine samples until a round fails to match the previous estimate.
+fn sample(mut start: usize, mut end: usize, mut cost: impl FnMut(usize) -> u64) -> (u64, usize) {
     let mut candidate = |i| (cost(i), i);
-    if end - start < 1024 {
-        return (start..end).map(&mut candidate).min().unwrap();
-    }
     let mut best = (u64::MAX, start);
     while end - start > 9 {
         let step = (end - start) / 10;
@@ -33,6 +29,7 @@ pub fn split(store: &[Token], shared: Option<&crate::PrefixCache>) -> Vec<usize>
     if store.len() < 10 {
         return Vec::new();
     }
+    const SMALL_PAGE: usize = 1024;
     let histogram = histograms(store);
     let mut cache = HeaderCache::default();
     // Score ranges independently until we have a complete sequence of blocks.
@@ -42,13 +39,26 @@ pub fn split(store: &[Token], shared: Option<&crate::PrefixCache>) -> Vec<usize>
     let (mut start, mut end) = (0, store.len());
     while end - start >= 10 && points.len() < 4 {
         let mut decide = || {
-            let (cost, pos) = minimum(start + 1, end, |i| score(start, i) + score(i, end));
-            (pos != start + 1 && cost <= score(start, end)).then_some(pos)
+            let unsplit = score(start, end);
+            let mut cost = |i| score(start, i) + score(i, end);
+            let len = end - start;
+            let (bits, pos) = if len > SMALL_PAGE {
+                sample(start + 1, end, cost)
+            } else {
+                // The decoder left after splitting off the rANS payload rarely
+                // needs another split. Screen medium ranges before trying
+                // every token boundary. Still refine promising splits exactly.
+                if len > 256 && store.len() > SMALL_PAGE && sample(start + 1, end, &mut cost).0 > unsplit {
+                    return None;
+                }
+                (start + 1..end).map(|i| (cost(i), i)).min().unwrap()
+            };
+            (pos != start + 1 && bits <= unsplit).then_some(pos)
         };
-        // Short prefixes use the exhaustive splitter. A cached result is
-        // valid only for identical tokens and the same fixed-code policy.
+        // Reuse a split only when both the search strategy and fixed-code
+        // policy agree and every token in the prefix is identical.
         let pos = match shared {
-            Some(cache) if start == 0 && end <= 1024 && store.len() > 1000 => {
+            Some(cache) if start == 0 && end <= SMALL_PAGE && store.len() > SMALL_PAGE => {
                 let cell = crate::shared(&cache.splits, &store[..end]);
                 *cell.get_or_init(decide)
             }

@@ -138,7 +138,8 @@ try {
 
   // Ship the README’s linked files at their original relative paths.
   for (const file of [
-    'benchmark/README.md', 'benchmark/comparison.svg', 'benchmark/unicorn-mining-co.svg',
+    'benchmark/README.md', 'benchmark/unicorn-mining-co.svg',
+    'benchmark/zip-size.svg', 'benchmark/build-time.svg', 'benchmark/decode-time.svg', 'benchmark/memory.svg',
     'vendor/zopfli/README.md', 'vendor/zopfli/CONTRIBUTORS', 'vendor/zopfli/COPYING', 'vendor/zopfli/NOTICE'
   ]) {
     const destination = join(stage, file)

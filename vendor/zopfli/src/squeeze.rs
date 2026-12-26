@@ -36,7 +36,7 @@ impl Histogram {
     }
 }
 
-fn entropy<const N: usize>(counts: &[usize; N]) -> [f64; N] {
+pub(crate) fn entropy<const N: usize>(counts: &[usize; N]) -> [f64; N] {
     // Charge an unseen symbol as if it had appeared once.
     static LOGS: LazyLock<[f64; 1024]> = LazyLock::new(|| std::array::from_fn(|i| (i.max(1) as f64).log2()));
     let logs = &*LOGS;
@@ -65,12 +65,12 @@ impl Costs {
     }
 }
 
-// Paths hold matches in reverse order. Fill in the literal gaps and
-// convert block-relative offsets to absolute page positions once.
-fn materialize(data: &[u8], start: usize, path: &[Token], store: &mut Vec<Token>) {
+// Fill the gaps between matches in stream order, converting block-relative
+// offsets to absolute page positions once.
+pub(crate) fn materialize(data: &[u8], start: usize, path: impl IntoIterator<Item = Token>, store: &mut Vec<Token>) {
     store.clear();
     let mut pos = start;
-    for &item in path.iter().rev() {
+    for item in path {
         let at = start + item.start as usize;
         store.extend((pos..at).map(|i| Token::literal(i, data[i])));
         store.push(Token { start: at as u32, ..item });
@@ -189,73 +189,23 @@ fn parse(
 }
 
 pub fn fixed(data: &[u8], start: usize) -> Vec<Token> {
-    let costs = Costs { ll: FIXED_LL.map(f64::from), d: FIXED_D.map(f64::from) };
+    with_lengths(data, start, &FIXED_LL, &FIXED_D)
+}
+
+pub fn with_lengths(data: &[u8], start: usize, ll: &[u32; LL], d: &[u32; D]) -> Vec<Token> {
+    // Give absent symbols the longest literal price from tree refinement.
+    // The writer builds a fresh tree for any changed parse.
+    let price = |bits| if bits == 0 { 9. } else { f64::from(bits) };
+    let costs = Costs { ll: ll.map(price), d: d.map(price) };
     let mut path = Vec::new();
     parse(data, start, &mut Hash::new(), None, &costs, &mut path);
     let mut tokens = Vec::new();
-    materialize(data, start, &path, &mut tokens);
+    materialize(data, start, path.into_iter().rev(), &mut tokens);
     tokens
 }
 
 const NO_EDGE: u32 = u32::MAX;
 const RUN_TAG: u16 = 512;
-
-struct LiteralRuns {
-    increments: [u32; 256],
-    exponent: u32,
-}
-
-impl LiteralRuns {
-    // Within one f32 exponent the rounding grid is uniform, so adding a
-    // literal advances any starting value by the same number of steps.
-    // Fall back to scalar additions for exponent changes or halfway ties
-    // (which depend on parity). Costs are nonnegative, so if the sum fits,
-    // every intermediate step fits too.
-    #[inline]
-    fn advance(&mut self, mut here: f64, run: &[u8], costs: &[f64; LL]) -> f64 {
-        const UNIT: u32 = 1 << 23;
-        let bits = (here as f32).to_bits();
-        let e = bits & !(UNIT - 1);
-        // Avoid rebuilding the table for the many small initial ranges.
-        if e >= 4096f32.to_bits() {
-            if e != self.exponent {
-                self.exponent = e;
-                let base = f64::from(f32::from_bits(e));
-                for (inc, &cost) in self.increments.iter_mut().zip(costs) {
-                    let y = base + cost;
-                    // Narrowing to f32 discards 52 - 23 low mantissa bits.
-                    let tie = y.to_bits() & ((1 << 29) - 1) == 1 << 28;
-                    *inc = if tie { UNIT } else { (y as f32).to_bits() - e };
-                }
-            }
-            let delta = run.iter().map(|&c| u64::from(self.increments[c as usize])).sum::<u64>();
-            if delta < u64::from(UNIT - (bits - e)) {
-                return f64::from(f32::from_bits(bits + delta as u32));
-            }
-        }
-        for &c in run {
-            here = f64::from((here + costs[c as usize]) as f32);
-        }
-        here
-    }
-}
-
-#[test]
-fn literal_runs_round_at_every_step() {
-    let mut costs = std::array::from_fn(|i| (i + 1) as f64 / 19.0);
-    let seq: [u8; 256] = std::array::from_fn(|i| (i * 57) as u8);
-    for base in [2048f32, 4096., 8192., 65536., 131072.] {
-        costs[0] = 5.0 + f64::from(base) / 16777216.0;
-        let mut runs = LiteralRuns { increments: [0; 256], exponent: 0 };
-        for offset in [0, 1, 2, 100, 4000000, 8388607] {
-            let start = f64::from(f32::from_bits(base.to_bits() + offset));
-            for run in [&seq[..], &seq[1..], &seq[..7], &seq[3..20]] {
-                let want = run.iter().fold(start, |x, &c| f64::from((x + costs[c as usize]) as f32));
-                assert_eq!(runs.advance(start, run, &costs).to_bits(), want.to_bits());
-            }
-        }
-    }
-}
 
 struct Edge {
     item: Token,
@@ -268,8 +218,8 @@ struct Edge {
 struct Graph {
     edges: Vec<Edge>,
     counts: Vec<u16>,
-    back: Vec<u32>,
-    costs: Vec<f32>,
+    // Cheapest arrival at each byte and the edge that reached it.
+    best: Vec<(f32, u32)>,
 }
 
 impl Graph {
@@ -306,53 +256,52 @@ impl Graph {
                 return None;
             }
         }
-        // Fold only runs with neither outgoing matches nor incoming targets.
+        // Edges are in source order. Only gaps outside every match can
+        // be skipped, even when several matches overlap.
         if size >= 2048 && edges.len() < size / 5 {
-            const INCOMING: u16 = 1 << 15;
-            for e in &edges {
-                counts[e.item.start as usize + e.item.value as usize - 1] |= INCOMING;
-            }
-            for span in counts.split_mut(|n| *n != 0) {
-                for run in span.chunks_mut(256) {
-                    if run.len() >= 2 {
-                        run[0] = RUN_TAG + run.len() as u16;
-                    }
+            let mut end = 0;
+            for edge in &edges {
+                let i = edge.item.start as usize;
+                if i > end {
+                    Self::mark_gap(&mut counts[end..i]);
                 }
+                end = end.max(i + edge.item.value as usize);
             }
-            for count in &mut counts {
-                *count &= !INCOMING;
-            }
+            Self::mark_gap(&mut counts[end..]);
         }
-        Some(Self { edges, counts, back: vec![NO_EDGE; size + 1], costs: vec![f32::INFINITY; size + 1] })
+        Some(Self { edges, counts, best: vec![(f32::INFINITY, NO_EDGE); size + 1] })
+    }
+
+    fn mark_gap(gap: &mut [u16]) {
+        for run in gap.chunks_mut((u16::MAX - RUN_TAG) as usize) {
+            run[0] = RUN_TAG + run.len() as u16;
+        }
     }
 
     fn solve(&mut self, bytes: &[u8], costs: &Costs, path: &mut Vec<Token>) {
-        let min = costs.lower_bound();
         let mut index = 0;
         let mut here = 0f64;
         let mut prev = NO_EDGE;
         let mut j = 0;
-        let mut runs = LiteralRuns { increments: [0; 256], exponent: 0 };
         while j < bytes.len() {
-            let count = self.counts[j];
-            if count >= RUN_TAG {
-                let next = j + (count - RUN_TAG) as usize;
-                here = runs.advance(here, &bytes[j..next], &costs.ll);
-                j = next;
+            let count = self.counts[j] as usize;
+            if count >= RUN_TAG as usize {
+                // All paths meet before the gap, and no edge crosses it.
+                // Discard the common cost to keep precision for later ties.
+                here = 0.;
+                j += count - RUN_TAG as usize;
                 continue;
             }
             if count > 0 {
-                for edge in &mut self.edges[index..index + count as usize] {
-                    let dest = j + edge.item.value as usize;
-                    let best = &mut self.costs[dest];
-                    if f64::from(*best) > here + min {
-                        let step = f64::from(edge.extra) + costs.ll[edge.ll as usize] + costs.d[edge.d as usize];
-                        let candidate = step + here;
-                        if candidate < f64::from(*best) {
-                            *best = candidate as f32;
-                            self.back[dest] = index as u32;
-                            edge.prev = prev;
-                        }
+                // Edges cover consecutive lengths from 3 up. Their precomputed
+                // symbols make direct pricing cheaper than checking a lower bound.
+                let slots = &mut self.best[j + 3..j + 3 + count];
+                for (edge, slot) in self.edges[index..index + count].iter_mut().zip(slots) {
+                    let step = f64::from(edge.extra) + costs.ll[edge.ll as usize] + costs.d[edge.d as usize];
+                    let candidate = step + here;
+                    if candidate < f64::from(slot.0) {
+                        *slot = (candidate as f32, index as u32);
+                        edge.prev = prev;
                     }
                     index += 1;
                 }
@@ -362,12 +311,12 @@ impl Graph {
             let literal = here + costs.ll[bytes[j] as usize];
             // Each destination is consumed once. Folded runs have no incoming
             // matches, so we can reset slots here instead of filling the table.
-            let pending = std::mem::replace(&mut self.costs[j + 1], f32::INFINITY);
+            let (pending, back) = std::mem::replace(&mut self.best[j + 1], (f32::INFINITY, NO_EDGE));
             if literal < f64::from(pending) {
                 here = f64::from(literal as f32);
             } else {
                 here = f64::from(pending);
-                prev = self.back[j + 1];
+                prev = back;
             }
             j += 1;
         }
@@ -379,10 +328,31 @@ impl Graph {
     }
 }
 
+#[test]
+fn sparse_runs_preserve_overlapping_matches() {
+    // Consecutive big-endian words give distinct triples. Copy runs near
+    // each end to leave a gap too long to fit in a single run marker.
+    let mut data: Vec<_> = (0..32768u16).flat_map(u16::to_be_bytes).collect();
+    data.copy_within(16..48, 64);
+    data.copy_within(64000..64048, 65450);
+    let mut hash = Hash::new();
+    let mut graph = Graph::build(&data, 0, &mut hash).unwrap();
+    assert!(graph.counts.contains(&u16::MAX));
+
+    // Integer prices have no rounding ties from the common prefix.
+    let costs = Costs { ll: FIXED_LL.map(f64::from), d: FIXED_D.map(f64::from) };
+    let mut path = Vec::new();
+    graph.solve(&data, &costs, &mut path);
+    let mut expected = Vec::new();
+    parse(&data, 0, &mut hash, None, &costs, &mut expected);
+    assert!(!path.is_empty() && path == expected);
+}
+
 pub fn optimal(
     data: &[u8],
     start: usize,
     iterations: u64,
+    seed: usize,
     mut before_improvement: impl FnMut(u64, &mut Vec<Token>),
 ) -> Vec<Token> {
     let bytes = &data[start..];
@@ -393,7 +363,7 @@ pub fn optimal(
     let mut best_cost = u64::MAX;
     let mut last_cost = 0;
     let mut previous = None;
-    let mut random = (1, 2);
+    let mut random = (1, 2 + seed as u32);
     let mut randomized = false;
     let mut graph = if iterations > 1 { Graph::build(data, start, &mut hash) } else { None };
     if graph.as_ref().is_some_and(|g| g.edges.is_empty()) {
@@ -417,7 +387,7 @@ pub fn optimal(
             parse(data, start, &mut hash, cache.as_mut(), &costs, &mut path);
             if iterations == 1 {
                 // There is no other candidate to score against.
-                materialize(data, start, &path, &mut best);
+                materialize(data, start, path.into_iter().rev(), &mut best);
                 return best;
             }
         }
@@ -435,7 +405,7 @@ pub fn optimal(
         let cost = if previous.as_ref() == Some(&next) { last_cost } else { dynamic_bits(&next) };
         if cost < best_cost {
             before_improvement(i, &mut best);
-            materialize(data, start, &path, &mut best);
+            materialize(data, start, path.iter().rev().copied(), &mut best);
             best_cost = cost;
             best_stats = stats;
         }

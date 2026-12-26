@@ -16,7 +16,7 @@ struct Request {
 fn run(bytes: &[u8]) -> Result<BuildResult, String> {
     let request: Request = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
     let params = CompressionParams::from_json(&request.params).map_err(|e| format!("rustroller.json: {e}"))?;
-    let options = BuildOptions { params, max_memory_mb: request.max_memory_mb, threads: 1 };
+    let options = BuildOptions { params, max_memory_mb: request.max_memory_mb, threads: 1, ..Default::default() };
     Page::parse_inline(&request.html)?.pack(&options)
 }
 
