@@ -14,33 +14,52 @@ fn digit(state: u32) -> u8 {
 
 /// A one-bit has mass +p, a zero-bit has p - 2^(precision+1), with p odd.
 pub fn encode(masses: &[i32], precision: u8, offset: u32) -> String {
-    debug_assert!((1..=21).contains(&precision) && offset < LOWER);
+    let [payload] = encode_many(masses, precision, [offset]);
+    payload
+}
+
+// Offsets share all predictions. Interleave independent states to hide
+// the latency of each update, with just one division per prediction.
+pub fn encode_many<const N: usize>(masses: &[i32], precision: u8, offsets: [u32; N]) -> [String; N] {
+    debug_assert!((1..=21).contains(&precision) && offsets.iter().all(|&o| o < LOWER));
     let scale = u32::from(precision) + 1;
     let total = 1 << scale;
-    let mut state = LOWER + offset;
-    let mut digits = Vec::with_capacity(masses.len() / 12 + 5);
+    let mut states = offsets.map(|o| LOWER + o);
+    let mut digits: [Vec<u8>; N] = std::array::from_fn(|_| Vec::with_capacity(masses.len() / 12 + 5));
+    let shift = STATE_BITS + scale;
 
     for &mass in masses.iter().rev() {
         let size = mass.unsigned_abs();
         debug_assert!(size & 1 == 1 && size < total);
         let start = if mass < 0 { total - size } else { 0 };
 
-        // Renormalize before expansion so the next state still fits in 28 bits.
-        while state >= size << (STATE_BITS - scale) {
-            digits.push(digit(state));
-            state >>= DIGIT_BITS;
+        // Rounding the reciprocal up adds less than 2^-scale to the
+        // quotient, too little to cross its next integer (at least 1/size
+        // away). Renormalization bounds the product to at most 57 bits.
+        let reciprocal = 1 + ((1u64 << shift) - 1) / u64::from(size);
+        let limit = size << (STATE_BITS - scale);
+        for i in 0..N {
+            let mut state = states[i];
+            while state >= limit {
+                digits[i].push(digit(state));
+                state >>= DIGIT_BITS;
+            }
+            let quotient = ((u64::from(state) * reciprocal) >> shift) as u32;
+            states[i] = state + quotient * (total - size) + start;
+            debug_assert!((LOWER..(1 << STATE_BITS)).contains(&states[i]));
         }
-        state = ((state / size) << scale) + state % size + start;
-        debug_assert!((LOWER..(1 << STATE_BITS)).contains(&state));
     }
 
-    while state != 0 {
-        digits.push(digit(state));
-        state >>= DIGIT_BITS;
+    for i in 0..N {
+        while states[i] != 0 {
+            digits[i].push(digit(states[i]));
+            states[i] >>= DIGIT_BITS;
+        }
     }
-
-    digits.reverse();
-    String::from_utf8(digits).unwrap()
+    digits.map(|mut d| {
+        d.reverse();
+        String::from_utf8(d).unwrap()
+    })
 }
 
 #[test]
@@ -71,8 +90,10 @@ fn round_trip_all_precisions() {
             masses.push(if seed >> 31 == 1 { p as i32 } else { p as i32 - total as i32 });
         }
 
-        for offset in [0, 917_503, LOWER - 1] {
-            let payload = encode(&masses, precision, offset);
+        let offsets = [0, 1, 123, 1855, 917_503, LOWER / 2, LOWER - 2, LOWER - 1];
+        let streams = encode_many(&masses, precision, offsets);
+        for (offset, payload) in offsets.into_iter().zip(streams) {
+            assert_eq!(payload, encode(&masses, precision, offset));
             let mut digits = payload.bytes().map(|c| u32::from(c & 63));
             let mut state = 0;
 

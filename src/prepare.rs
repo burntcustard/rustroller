@@ -7,14 +7,14 @@ mod lexer;
 use lexer::Kind;
 use std::borrow::Cow;
 use std::cmp::Reverse;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fmt::Write;
 
 #[derive(Clone, Debug)]
 pub struct Prepared {
     /// ASCII packed stream before prediction (dictionary followed by program).
     pub code: String,
-    /// Dictionary entries in decoding order, without the separator spaces.
+    /// Dictionary entries in decoding order.
     pub abbrs: Vec<(String, u8)>,
     pub max_abbreviations: usize,
     /// Restore NUL-prefixed UTF-16 units after expanding the dictionary.
@@ -72,120 +72,102 @@ fn separator(kind: Kind, left: &str, next: Kind, right: &str) -> bool {
         || matches!((left, right), ("+", "+" | "++") | ("-", "-" | "--") | ("!", "--") | ("--", ">"))
 }
 
-// One dictionary space separates every occurrence of a pair. Pick the most
-// useful space first, breaking ties by character then preferring trailing.
-fn after(c: u8) -> usize {
-    c as usize * 2
+// Count literal spellings in strings and templates as well as executable code.
+// Rank repeated words by bytes saved, breaking ties by first appearance.
+fn rank_words(text: &str, limit: usize) -> Vec<String> {
+    let mut counts = HashMap::new();
+    for part in text.split(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, '$' | '_' | '\\')) {
+        let word = part.trim_start_matches(|c: char| c.is_ascii_digit());
+        if word.len() > 1 {
+            let order = counts.len();
+            counts.entry(word).or_insert((0usize, order)).0 += 1;
+        }
+    }
+    let mut ranked: Vec<_> = counts
+        .into_iter()
+        .filter_map(|(word, (count, order))| {
+            (count > 1).then_some((Reverse((word.len() - 1) * (count - 1)), order, word))
+        })
+        .collect();
+    ranked.sort_unstable();
+    ranked.into_iter().take(limit).map(|(_, _, word)| word.to_owned()).collect()
 }
 
-fn before(c: u8) -> usize {
-    after(c) + 1
+// Normalization and word ranking depend on the quote model, but every
+// dictionary size for that model can start from the same program.
+pub(crate) struct Program {
+    text: String,
+    words: Vec<String>,
+    free: Vec<u8>,
+    restore_unicode: bool,
 }
 
-fn cover(mut pairs: HashSet<(usize, usize)>, spaces: &mut [bool; 256]) {
-    loop {
-        pairs.retain(|&(a, b)| !spaces[a] && !spaces[b]);
-        if pairs.is_empty() {
-            return;
+impl Program {
+    pub fn new(source: &str, dynamic_models: bool) -> Result<Self, String> {
+        let mut text = String::with_capacity(source.len());
+        let (mut previous, mut start) = (Kind::Other, 0);
+        lexer::tokenize(source, |kind, raw| {
+            let word = normalize(kind, raw, dynamic_models);
+            if separator(previous, &text[start..], kind, &word) {
+                text.push(' ');
+            }
+            previous = kind;
+            start = text.len();
+            text.push_str(&word);
+        })?;
+        if text.is_empty() {
+            return Err("No JavaScript to pack".into());
         }
+        debug_assert!(text.is_ascii());
 
-        let mut hits = [0; 256];
-        for &(a, b) in &pairs {
-            hits[a] += 1;
-            hits[b] += 1;
+        let reserved = if dynamic_models { " '\"`" } else { " " };
+        let mut used = [false; 128];
+        for b in text.bytes().chain(reserved.bytes()) {
+            used[b as usize] = true;
         }
-        let best = (0..hits.len()).rev().max_by_key(|&i| hits[i]).unwrap();
-        spaces[best] = true;
+        let free: Vec<_> = (0..128u8).filter(|&b| !used[b as usize]).collect();
+        let words = rank_words(&text, free.len());
+        Ok(Self { text, words, free, restore_unicode: used[0] })
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn word_count(&self) -> usize {
+        self.words.len()
+    }
+
+    pub fn abbreviate(&self, n: usize, order: &[u8]) -> Prepared {
+        // Resolve saved ranks against the current input. An edit may remove
+        // words or use formerly free markers. Empty order means rank order.
+        let count = if order.is_empty() { self.words.len() } else { order.len() };
+        let n = n.min(self.words.len());
+        let mut abbrs = Vec::with_capacity(n);
+        let mut program = Cow::Borrowed(self.text.as_str());
+        let mut code = String::with_capacity(program.len());
+        for i in 0..count {
+            if abbrs.len() == n {
+                break;
+            }
+            let rank = order.get(i).map_or(i, |&rank| usize::from(rank));
+            let Some(word) = self.words.get(rank) else { continue };
+            // An earlier replacement may have consumed part of this word.
+            // Markers are absent from both the program and all dictionary entries.
+            if program.matches(word).nth(1).is_none() {
+                continue;
+            }
+            let byte = self.free[abbrs.len()];
+            let marker = char::from(byte);
+            program = Cow::Owned(program.replace(word, marker.encode_utf8(&mut [0; 4])));
+            code.push_str(word);
+            code.push(marker);
+            abbrs.push((word.clone(), byte));
+        }
+        code.push_str(&program);
+        Prepared { code, abbrs, max_abbreviations: self.words.len(), restore_unicode: self.restore_unicode }
     }
 }
 
 pub fn prepare(source: &str, dynamic_models: bool, num_abbreviations: usize) -> Result<Prepared, String> {
-    let mut free = [true; 128];
-    free[b' ' as usize] = false;
-    if dynamic_models {
-        for &c in b"'\"`" {
-            free[c as usize] = false;
-        }
-    }
-
-    let mut parts = Vec::with_capacity(source.len() / 2);
-    lexer::tokenize(source, |kind, raw| {
-        let text = normalize(kind, raw, dynamic_models);
-        for b in text.bytes() {
-            free[b as usize] = false;
-        }
-        parts.push((kind, text));
-    })?;
-
-    // Rank the same ASCII spelling the dictionary replaces. Break ties by source order.
-    let mut ids = HashMap::new();
-    for (kind, text) in &parts {
-        if *kind == Kind::Id && text.len() > 1 {
-            let order = ids.len();
-            ids.entry(text.as_ref()).or_insert((0usize, order)).0 += 1;
-        }
-    }
-
-    let mut words: Vec<_> = ids
-        .into_iter()
-        .filter_map(|(id, (count, order))| (count > 1).then_some((Reverse(id.len() * (count - 1)), order, id)))
-        .collect();
-    words.sort_unstable();
-
-    let chars = (0..128u8).filter(|&b| free[b as usize]);
-    let max_abbreviations = words.len().min(chars.clone().count());
-    let limit = num_abbreviations.min(max_abbreviations);
-    let mut entries = HashMap::with_capacity(limit);
-    let mut abbrs = Vec::with_capacity(limit);
-    for ((_, _, id), b) in words.into_iter().zip(chars).take(limit) {
-        entries.insert(id, b);
-        abbrs.push((id.to_string(), b));
-    }
-
-    let mut program = String::with_capacity(source.len());
-    let (mut last_kind, mut last, mut last_abbr) = (Kind::Other, "", None);
-    let mut spaces = [false; 256];
-    let mut pairs = HashSet::new();
-    for (kind, text) in &parts {
-        let abbr = if *kind == Kind::Id && text.len() > 1 { entries.get(text.as_ref()).copied() } else { None };
-        if separator(last_kind, last, *kind, text) {
-            match (last_abbr, abbr) {
-                (Some(a), Some(b)) => {
-                    pairs.insert((after(a), before(b)));
-                }
-                (Some(a), None) => spaces[after(a)] = true,
-                (None, Some(b)) => spaces[before(b)] = true,
-                (None, None) => program.push(' '),
-            }
-        }
-
-        if let Some(b) = abbr {
-            program.push(b as char);
-        } else {
-            program.push_str(text);
-        }
-        (last_kind, last, last_abbr) = (*kind, text, abbr);
-    }
-    cover(pairs, &mut spaces);
-
-    let mut code = String::with_capacity(program.len() + 8 * abbrs.len());
-    for (id, b) in &abbrs {
-        if spaces[before(*b)] {
-            code.push(' ');
-        }
-        code.push_str(id);
-        if spaces[after(*b)] {
-            code.push(' ');
-        }
-        code.push(*b as char);
-    }
-    code.push_str(&program);
-
-    if code.is_empty() {
-        return Err("No JavaScript to pack".into());
-    }
-    debug_assert!(code.is_ascii());
-    Ok(Prepared { code, abbrs, max_abbreviations, restore_unicode: !free[0] })
+    Ok(Program::new(source, dynamic_models)?.abbreviate(num_abbreviations, &[]))
 }
 
 #[cfg(test)]
@@ -212,6 +194,8 @@ mod tests {
             ("1 in a; 42 .toString(); 42..toString()", "1 in a;42 .toString();42..toString()"),
             ("/x/i instanceof RegExp", "/x/i instanceof RegExp"),
             ("return/*\n*/42; x/*\u{2028}*/++y", "return\n42;x\n++y"),
+            ("var x/*\n*/ /[' ]/.test(x)", "var x\n/[' ]/.test(x)"),
+            ("x=12\n/3/2", "x=12\n/3/2"),
             ("for (const of of /a +b/.source) f(of)", "for(const of of/a +b/.source)f(of)"),
             (r"x?.default / 2; \u{61} / 2", r"x?.default/2;\u{61}/2"),
             ("class A { #x=4; y(){return this.#x / 2} }", "class A{#x=4;y(){return this.#x/2}}"),
@@ -223,14 +207,22 @@ mod tests {
 
     #[test]
     fn dictionary_ties_and_adjacent_identifiers() {
-        let src = "var key = 3;var key = 2;";
-        let packed = prepare(src, true, 64).unwrap();
+        let program = Program::new("var key = 3;var key = 2;", true).unwrap();
+        let packed = program.abbreviate(64, &[]);
         assert_eq!(packed.abbrs, [("var".into(), 0), ("key".into(), 1)]);
-        assert_eq!(packed.code, "var \0key\x01\0\x01=3;\0\x01=2;");
+        assert_eq!(packed.code, "var\0key\x01\0 \x01=3;\0 \x01=2;");
 
-        let limited = prepare(src, true, 1).unwrap();
+        let limited = program.abbreviate(1, &[]);
         assert_eq!(limited.max_abbreviations, 2);
-        assert_eq!(limited.code, "var \0\0key=3;\0key=2;");
+        assert_eq!(limited.code, "var\0\0 key=3;\0 key=2;");
+
+        let custom = program.abbreviate(64, &[255, 1, 1, 0]);
+        assert_eq!(custom.abbrs, [("key".into(), 0), ("var".into(), 1)]);
+        assert_eq!(custom.code, "key\0var\x01\x01 \0=3;\x01 \0=2;");
+        assert_eq!(program.abbreviate(1, &[1, 0]).abbrs, [("key".into(), 0)]);
+        let edited = Program::new("key+key+String.raw`\0`", true).unwrap().abbreviate(64, &[1, 0]);
+        assert_eq!(edited.abbrs, [("key".into(), 1)]);
+        assert!(edited.restore_unicode);
 
         let ranked = prepare("for(key in target){}for(key in target){}", false, 4).unwrap();
         assert_eq!(ranked.abbrs, [("target".into(), 0), ("for".into(), 1), ("key".into(), 2), ("in".into(), 3)]);

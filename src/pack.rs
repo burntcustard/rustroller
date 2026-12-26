@@ -4,19 +4,32 @@ use crate::{
     html::{Execution, Page},
     model::Predictor,
     optimize::{Finalist, Round, Search, discover},
-    prepare::{Prepared, prepare},
-    rans::encode,
+    prepare::{Prepared, Program},
+    rans::{encode, encode_many},
     render::render,
-    score::{LEVELS, Pass, score},
+    score::{LEVELS, Pass, parallel, score},
 };
 use serde::Serialize;
+
+/// Search effort for a fresh build. Saved compression parameters bypass all three levels.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Optimization {
+    /// Compare a fixed set of candidates and their rANS offsets (-O1).
+    #[default]
+    Fast,
+    /// Refine the fast result for up to 48 batches, targeting under 20 seconds (-O2).
+    Thorough,
+    /// Continue the same search with a five-minute budget (-OO).
+    Max,
+}
 
 /// Controls for one build. The default starts a fresh search.
 #[derive(Clone, Debug, Default)]
 pub struct BuildOptions {
+    pub optimization: Optimization,
     /// Reuse saved compression parameters or search for them when omitted.
     pub params: Option<CompressionParams>,
-    /// Combined limit for the decoder's two context arrays in decimal MB. Defaults to 1024.
+    /// Limit for the decoder's context table in decimal MB. Defaults to 1024.
     pub max_memory_mb: Option<u32>,
     /// Maximum worker threads. Zero selects up to 16 based on available CPUs.
     pub threads: usize,
@@ -45,11 +58,12 @@ pub struct BuildResult {
     pub scores: Scores,
     /// Threads assigned to the compression pass that produced the winning ZIP.
     pub threads: usize,
+    /// Winning Zopfli checkpoint across the release budget, including seeded restarts.
     pub selected_iterations: u32,
 }
 
 impl Page<'_> {
-    fn wrap(&self, script: &str) -> Result<String, String> {
+    pub(crate) fn wrap(&self, script: &str) -> Result<String, String> {
         if script.as_bytes().windows(9).any(|s| {
             s[..8].eq_ignore_ascii_case(b"</script")
                 && matches!(s[8], b'\t' | b'\n' | b'\x0c' | b'\r' | b' ' | b'/' | b'>')
@@ -85,7 +99,7 @@ impl Page<'_> {
 }
 
 // Try the incoming state first. An odd multiplier permutes the entire 22-bit range.
-fn offsets(initial: u32) -> impl Iterator<Item = u32> {
+pub(crate) fn offsets(initial: u32) -> impl Iterator<Item = u32> {
     std::iter::once(initial).chain(
         (1u32..).map(|i| i.wrapping_mul(2_654_435_761) & ((1 << 22) - 1)).filter(move |&x| x != initial).take(32),
     )
@@ -98,8 +112,7 @@ pub fn pack_html(page: &str, options: &BuildOptions) -> Result<BuildResult, Stri
 
 impl Page<'_> {
     pub fn pack(&self, options: &BuildOptions) -> Result<BuildResult, String> {
-        let source = self.source.as_ref();
-        if source.is_empty() {
+        if self.source.is_empty() {
             return Err("no JavaScript to pack".into());
         }
 
@@ -109,6 +122,18 @@ impl Page<'_> {
             _ => return Err("expected 0-256 threads".into()),
         };
 
+        if options.params.is_none() && options.optimization != Optimization::Fast {
+            #[cfg(not(target_arch = "wasm32"))]
+            return crate::refine::search(self, options, thread_limit);
+            #[cfg(target_arch = "wasm32")]
+            return Err("timed searches require a native clock".into());
+        }
+        self.build(options, thread_limit)
+    }
+
+    // A single fast search or a rebuild, also used to verify longer searches.
+    pub(crate) fn build(&self, options: &BuildOptions, thread_limit: usize) -> Result<BuildResult, String> {
+        let source = self.source.as_ref();
         let max_memory_mb = options.max_memory_mb.unwrap_or(DEFAULT_MEMORY_MB);
         let Search { finalists, rounds } = if let Some(mut params) = options.params.clone() {
             // Recalculate the context width when a rebuild changes the memory budget.
@@ -118,7 +143,8 @@ impl Page<'_> {
             }
             params.resolve()?;
 
-            let input = prepare(source, params.dynamic_models != 0, params.num_abbreviations)?;
+            let input = Program::new(source, params.dynamic_models != 0)?
+                .abbreviate(params.num_abbreviations, &params.dictionary_order);
             let f = Predictor::default().features(&params, input.code.as_bytes(), thread_limit)?;
             let masses = f.mix(&params);
             let saved = Finalist { params, masses, quotes: f.quotes, input };
@@ -135,9 +161,23 @@ impl Page<'_> {
             ans_offset: states[i % states.len()],
             ..finalists[i / states.len()].params.clone()
         };
+
+        // Both scoring passes reuse four batches of eight and one remaining
+        // offset per page. Saved builds encode just their chosen offset.
+        let (batches, tail) = states.as_chunks::<8>();
+        let count = batches.len() + usize::from(!tail.is_empty());
+        let encoded = parallel(finalists.len() * count, thread_limit, |i| {
+            let f = &finalists[i / count];
+            let precision = f.params.precision;
+            Ok(match batches.get(i % count) {
+                Some(&offsets) => Vec::from(encode_many(&f.masses, precision, offsets)),
+                None => tail.iter().map(|&offset| encode(&f.masses, precision, offset)).collect(),
+            })
+        })?;
+        let payloads: Vec<_> = encoded.into_iter().flatten().collect();
         let render = |i: usize| {
             let finalist = &finalists[i / states.len()];
-            self.render(&finalist.input, &candidate(i), &finalist.masses, &finalist.quotes)
+            self.wrap(&render(&finalist.input, &candidate(i), &payloads[i], &finalist.quotes)?)
         };
         let total = finalists.len() * states.len();
         let mut ids: Vec<_> = (0..total).collect();

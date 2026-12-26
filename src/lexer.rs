@@ -207,6 +207,10 @@ pub(super) fn tokenize<'a>(input: &'a str, mut emit: impl FnMut(Kind, &'a str)) 
                 postfix = false;
                 if context == Jump {
                     context = Start;
+                } else if context == Value {
+                    // After a bare declaration a slash starts a new statement
+                    // (let x\n/re/). After an expression it may still divide.
+                    context = Ambiguous;
                 }
             }
             i += n;

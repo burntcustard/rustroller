@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1216" height="508" viewBox="0 0 1216 508" role="img" aria-labelledby="title desc">
+  <title id="title">Decoder memory budget</title>
+  <desc id="desc">Mean decode time, peak renderer memory including each game, and extra ZIP bytes per game compared with the default 1,024 MB context budget. The three scales start at zero. Smaller values are farther left.</desc>
+  <style>
+    text { font: 18px Arial, Helvetica, sans-serif; fill: #1e2c40; font-variant-numeric: tabular-nums }
+    .heading { font-size: 38px; font-weight: bold }
+    .subtitle { font-size: 20px; fill: #526276 }
+    .key { font-size: 24px }
+    .flag { font-family: "DejaVu Sans Mono", Consolas, monospace }
+    .ticks text { fill: #526276; text-anchor: middle }
+    .headers text, .budget { font-size: 20px; font-weight: bold; text-anchor: start }
+    .default { font-size: 18px; font-weight: normal; fill: #526276 }
+    .grid { fill: none; stroke: #dce3eb }
+    .stripe { fill: #f3f6fa }
+    .row { text-anchor: end }
+    .row path { stroke: #bac6d6; stroke-width: 3 }
+    #rust { fill: #D34516; stroke: white; stroke-width: 2 }
+  </style>
+  <defs>
+    <circle id="rust" r="9"/>
+  </defs>
+  <rect width="1216" height="508" fill="white"/>
+  <text class="heading" x="24" y="52">Decoder memory budget</text>
+  <text class="subtitle" x="24" y="84">Averages for six Js13kGames entries. Peak renderer memory includes the game.</text>
+  <use xlink:href="#rust" x="1066" y="56"/>
+  <text class="key" x="1087" y="64">Rustroller</text>
+
+  <g class="headers" transform="translate(0 132)">
+    <text class="flag" x="36">--memory</text>
+    <text x="240">Decode time (ms)</text>
+    <text x="562">Peak renderer memory (MB)</text>
+    <text x="884">Extra ZIP bytes per game</text>
+  </g>
+  <g class="ticks" transform="translate(0 166)">
+    <text x="240">0</text><text x="297">100</text><text x="354">200</text><text x="411">300</text><text x="468">400</text><text x="562">0</text><text x="638">200</text><text x="714">400</text><text x="790">600</text><text x="884">0</text><text x="960">50</text><text x="1036">100</text><text x="1112">150</text>
+  </g>
+  <rect class="stripe" x="24" y="184" width="1168" height="50"/>
+  <rect class="stripe" x="24" y="284" width="1168" height="50"/>
+  <rect class="stripe" x="24" y="384" width="1168" height="50"/>
+  <path class="grid" d="M240 184V484 M297 184V484 M354 184V484 M411 184V484 M468 184V484 M562 184V484 M638 184V484 M714 184V484 M790 184V484 M884 184V484 M960 184V484 M1036 184V484 M1112 184V484"/>
+
+  <g class="row" transform="translate(0 209)">
+    <text class="budget" x="36" y="7">1,024 MB<tspan class="default" dx="7">(default)</tspan></text>
+    <path d="M240 0H449.19"/><use xlink:href="#rust" x="449.19"/><text x="516" y="6">367</text>
+    <path d="M562 0H783.16"/><use xlink:href="#rust" x="783.16"/><text x="838" y="6">582</text>
+    <use xlink:href="#rust" x="884"/><text x="1178" y="6">0</text>
+  </g>
+  <g class="row" transform="translate(0 259)">
+    <text class="budget" x="36" y="7">512 MB</text>
+    <path d="M240 0H419.55"/><use xlink:href="#rust" x="419.55"/><text x="516" y="6">315</text>
+    <path d="M562 0H730.72"/><use xlink:href="#rust" x="730.72"/><text x="838" y="6">444</text>
+    <path d="M884 0H900.72"/><use xlink:href="#rust" x="900.72"/><text x="1178" y="6">+11</text>
+  </g>
+  <g class="row" transform="translate(0 309)">
+    <text class="budget" x="36" y="7">256 MB</text>
+    <path d="M240 0H394.47"/><use xlink:href="#rust" x="394.47"/><text x="516" y="6">271</text>
+    <path d="M562 0H690.44"/><use xlink:href="#rust" x="690.44"/><text x="838" y="6">338</text>
+    <path d="M884 0H912.42"/><use xlink:href="#rust" x="912.42"/><text x="1178" y="6">+18.7</text>
+  </g>
+  <g class="row" transform="translate(0 359)">
+    <text class="budget" x="36" y="7">128 MB</text>
+    <path d="M240 0H376.23"/><use xlink:href="#rust" x="376.23"/><text x="516" y="6">239</text>
+    <path d="M562 0H666.12"/><use xlink:href="#rust" x="666.12"/><text x="838" y="6">274</text>
+    <path d="M884 0H929.3"/><use xlink:href="#rust" x="929.3"/><text x="1178" y="6">+29.8</text>
+  </g>
+  <g class="row" transform="translate(0 409)">
+    <text class="budget" x="36" y="7">64 MB</text>
+    <path d="M240 0H362.55"/><use xlink:href="#rust" x="362.55"/><text x="516" y="6">215</text>
+    <path d="M562 0H645.98"/><use xlink:href="#rust" x="645.98"/><text x="838" y="6">221</text>
+    <path d="M884 0H983.86"/><use xlink:href="#rust" x="983.86"/><text x="1178" y="6">+65.7</text>
+  </g>
+  <g class="row" transform="translate(0 459)">
+    <text class="budget" x="36" y="7">32 MB</text>
+    <path d="M240 0H359.13"/><use xlink:href="#rust" x="359.13"/><text x="516" y="6">209</text>
+    <path d="M562 0H643.32"/><use xlink:href="#rust" x="643.32"/><text x="838" y="6">214</text>
+    <path d="M884 0H1053.78"/><use xlink:href="#rust" x="1053.78"/><text x="1178" y="6">+111.7</text>
+  </g>
+</svg>

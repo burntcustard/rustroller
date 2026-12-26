@@ -1,10 +1,7 @@
 //! Decoder and predictor parameters. A search resolves the context width
 //! separately for each proposal, after choosing its number of models.
 
-// Contiguous histories of character classes, in decoder order.
-pub(crate) const CLASS_MASKS: [u32; 5] = [1, 3, 7, 31, 255];
-
-/// Default upper bound for the two context arrays emitted in the decoder.
+/// Default upper bound for the context table emitted in the decoder.
 pub const DEFAULT_MEMORY_MB: u32 = 1024;
 
 /// Compression parameters chosen by the search or loaded from `rustroller.json`.
@@ -22,21 +19,28 @@ pub struct CompressionParams {
     pub class_models: bool,
     #[serde(skip)]
     pub context_bits: u8,
+    /// Alternative predictors for the first 17 columns of the full model.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub context_selectors: Vec<u16>,
+    /// Word ranks to try in marker order. An empty list uses the normal ranking.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub dictionary_order: Vec<u8>,
     pub dynamic_models: u8,
     pub history: u8,
     pub lag3_pairs: bool,
     #[serde(skip)]
     pub max_memory_mb: u32,
-    pub miss_cap: u16,
     pub mixer_bias: bool,
     pub model_max_count: u16,
     pub model_recip_base_count: u32,
     pub num_abbreviations: usize,
     pub pair_recip_learning_rate: u32,
     pub pair_successor: bool,
+    /// Precision of the mixed probability used by rANS.
     pub precision: u8,
     pub recip_learning_rate: u32,
     pub sparse_selectors: Vec<u32>,
+    /// Give new observations more weight after large prediction errors.
     pub surprise: bool,
     pub transition_model: bool,
     pub word_model: bool,
@@ -49,19 +53,20 @@ impl Default for CompressionParams {
             byte_successor: false,
             class_models: false,
             context_bits: 0,
+            context_selectors: vec![],
+            dictionary_order: vec![],
             dynamic_models: 1,
             history: 0,
             lag3_pairs: false,
             max_memory_mb: DEFAULT_MEMORY_MB,
-            miss_cap: 0,
             mixer_bias: false,
             model_max_count: 5,
             model_recip_base_count: 20,
             num_abbreviations: 64,
-            pair_recip_learning_rate: 500,
+            pair_recip_learning_rate: 125,
             pair_successor: false,
             precision: 16,
-            recip_learning_rate: 500,
+            recip_learning_rate: 125,
             sparse_selectors: vec![0, 1, 2, 3, 6, 7, 13, 21, 25, 42, 50, 57],
             surprise: false,
             transition_model: false,
@@ -77,19 +82,15 @@ pub fn rounded_contexts(n: u64) -> (u64, u32, u64) {
         return (0, 0, 0);
     }
 
-    let (mut tens, mut exp) = (1, 0);
-    while n / 100 >= tens {
-        tens *= 10;
-        exp += 1
-    }
+    let exp = n.ilog10().saturating_sub(1);
+    let (mant, _, len) = round_up(n, exp);
+    if mant % 10 == 0 { (mant / 10, exp + 1, len) } else { (mant, exp, len) }
+}
 
-    let mut mant = n.div_ceil(tens);
-    if mant % 10 == 0 {
-        mant /= 10;
-        tens *= 10;
-        exp += 1
-    }
-    (mant, exp, mant.saturating_mul(tens))
+fn round_up(n: u64, exp: u32) -> (u64, u32, u64) {
+    let step = 10u64.pow(exp);
+    let mant = n.div_ceil(step);
+    (mant, exp, mant.saturating_mul(step))
 }
 
 impl CompressionParams {
@@ -111,12 +112,12 @@ impl CompressionParams {
         Self {
             byte_successor: true,
             class_models: true,
-            history: 2,
+            history: 3,
             lag3_pairs: true,
             max_memory_mb,
-            miss_cap: 2,
             mixer_bias: true,
             pair_successor: true,
+            surprise: true,
             transition_model: true,
             word_model: true,
             ..Self::default()
@@ -124,64 +125,89 @@ impl CompressionParams {
     }
 
     pub(crate) fn columns(&self) -> usize {
-        self.sparse_selectors.len()
-            + CLASS_MASKS.len() * usize::from(self.class_models)
-            + usize::from(self.byte_successor)
-            + usize::from(self.pair_successor)
-            + usize::from(self.word_model)
+        self.predictors().count()
     }
 
-    /// Size of the decoder's context arrays. Unrepresentable sizes saturate at `u64::MAX`.
-    pub fn context_bytes(&self) -> u64 {
-        let width = 1u64.checked_shl(self.context_bits.into()).unwrap_or(u64::MAX);
+    // The default layout combines a 10-bit prediction with a six-bit count.
+    // Larger custom counts still fit with the prediction in an Int32Array.
+    pub(crate) fn context_bytes_per_entry(&self) -> u64 {
+        if self.model_max_count <= 63 { 2 } else { 4 }
+    }
+
+    fn context_capacity(&self) -> u64 {
+        u64::from(self.max_memory_mb) * 1_000_000 / self.context_bytes_per_entry()
+    }
+
+    // Keep two significant digits when possible. Near the budget boundary
+    // use a tighter allocation before sacrificing half the contexts.
+    pub(crate) fn allocation(&self, bits: u8) -> (u64, u32, u64) {
+        let width = 1u64.checked_shl(bits.into()).unwrap_or(u64::MAX);
         let n = (self.columns() as u64).saturating_mul(width);
-        let prediction = match self.precision {
-            0..=8 => 1,
-            9..=16 => 2,
-            _ => 4,
-        };
-        let count = if self.model_max_count < 128 { 1 } else { 2 };
-        rounded_contexts(n).2.saturating_mul(prediction + count)
+        let rounded = rounded_contexts(n);
+        let limit = self.context_capacity();
+        if rounded.2 <= limit || n > limit {
+            return rounded;
+        }
+        let tighter = round_up(n, rounded.1.saturating_sub(1));
+        if tighter.2 <= limit { tighter } else { (n, 0, n) }
     }
 
-    fn context_limit(&self) -> Result<u8, String> {
+    /// Size of the decoder's context table, using the current budget for an
+    /// automatic width. Invalid or unrepresentable layouts return `u64::MAX`.
+    pub fn context_bytes(&self) -> u64 {
+        let Ok(bits) = self.context_width() else { return u64::MAX };
+        self.allocation(bits).2.saturating_mul(self.context_bytes_per_entry())
+    }
+
+    fn context_width(&self) -> Result<u8, String> {
         if !(1..=64).contains(&self.sparse_selectors.len()) || self.sparse_selectors.iter().any(|&s| s >= 1 << 31) {
             return Err("expected 1-64 selectors below 2^31".into());
+        }
+        if !self.valid_contexts() || self.dictionary_order.len() > 128 {
+            return Err("invalid context selectors or dictionary order".into());
         }
         if self.max_memory_mb == 0 {
             return Err("expected positive decoder memory".into());
         }
-        Ok(26.min(((1usize << 30) / self.columns()).ilog2() as u8))
+        let columns = self.columns() as u64;
+        // The decoder addresses at most 2^30 entries. Use the exact count
+        // for the budget since allocation() can skip rounding to fit.
+        let address_bits = 26.min(((1u64 << 30) / columns).ilog2() as u8);
+        let memory_bits = (self.context_capacity() / columns).ilog2() as u8;
+        if self.context_bits == 0 {
+            return Ok(address_bits.min(memory_bits));
+        }
+        if self.context_bits > address_bits {
+            return Err("invalid context width".into());
+        }
+        if self.context_bits > memory_bits {
+            return Err("chosen context width exceeds the memory limit".into());
+        }
+        Ok(self.context_bits)
     }
 
     pub fn resolve(&mut self) -> Result<(), String> {
-        if self.context_bits == 0 {
-            self.context_bits = self.context_limit()?;
-            while self.context_bits > 0 && self.context_bytes() > u64::from(self.max_memory_mb) * 1_000_000 {
-                self.context_bits -= 1;
-            }
-        }
-        self.validate()
+        self.context_bits = self.context_width()?;
+        self.validate_mixer()
     }
 
     pub(crate) fn validate(&self) -> Result<(), String> {
-        if !(1..=self.context_limit()?).contains(&self.context_bits) {
-            return Err("invalid context width".into());
+        if self.context_bits == 0 {
+            return Err("unresolved context width".into());
         }
-        if self.context_bytes() > u64::from(self.max_memory_mb) * 1_000_000 {
-            return Err("chosen context width exceeds the memory limit".into());
-        }
+        self.context_width()?;
+        self.validate_mixer()
+    }
 
+    fn validate_mixer(&self) -> Result<(), String> {
         if !(1..=21).contains(&self.precision)
             || !(1..=32767).contains(&self.model_max_count)
             || !(1..=1000).contains(&self.model_recip_base_count)
-            || self.miss_cap > self.model_max_count
             || self.recip_learning_rate == 0
             || self.pair_recip_learning_rate == 0
             || self.dynamic_models > 1
             || self.ans_offset >= 1 << 22
             || self.history > 31
-            || self.surprise && self.miss_cap == 0
         {
             return Err("invalid mixer or context parameters".into());
         }
