@@ -29,7 +29,7 @@
     <text class="flag" x="36">--memory</text>
     <text x="240">Decode time (ms)</text>
     <text x="562">Peak renderer memory (MB)</text>
-    <text x="884">Extra ZIP bytes per game</text>
+    <text x="884">ZIP size increase (bytes)</text>
   </g>
   <g class="ticks" transform="translate(0 166)">
     <text x="240">0</text><text x="297">100</text><text x="354">200</text><text x="411">300</text><text x="468">400</text><text x="562">0</text><text x="638">200</text><text x="714">400</text><text x="790">600</text><text x="884">0</text><text x="960">50</text><text x="1036">100</text><text x="1112">150</text>
@@ -49,7 +49,7 @@
     <text class="budget" x="36" y="7">512 MB</text>
     <path d="M240 0H428.67"/><use xlink:href="#rust" x="428.67"/><text x="516" y="6">331</text>
     <path d="M562 0H731.86"/><use xlink:href="#rust" x="731.86"/><text x="838" y="6">447</text>
-    <path d="M884 0H909.54"/><use xlink:href="#rust" x="909.54"/><text x="1178" y="6">+16.8</text>
+    <path d="M884 0H909.54"/><use xlink:href="#rust" x="909.54"/><text x="1178" y="6">+17</text>
   </g>
   <g class="row" transform="translate(0 309)">
     <text class="budget" x="36" y="7">256 MB</text>
@@ -61,7 +61,7 @@
     <text class="budget" x="36" y="7">128 MB</text>
     <path d="M240 0H387.06"/><use xlink:href="#rust" x="387.06"/><text x="516" y="6">258</text>
     <path d="M562 0H666.12"/><use xlink:href="#rust" x="666.12"/><text x="838" y="6">274</text>
-    <path d="M884 0H940.7"/><use xlink:href="#rust" x="940.7"/><text x="1178" y="6">+37.3</text>
+    <path d="M884 0H940.7"/><use xlink:href="#rust" x="940.7"/><text x="1178" y="6">+37</text>
   </g>
   <g class="row" transform="translate(0 409)">
     <text class="budget" x="36" y="7">64 MB</text>
@@ -73,6 +73,6 @@
     <text class="budget" x="36" y="7">32 MB</text>
     <path d="M240 0H367.68"/><use xlink:href="#rust" x="367.68"/><text x="516" y="6">224</text>
     <path d="M562 0H643.7"/><use xlink:href="#rust" x="643.7"/><text x="838" y="6">215</text>
-    <path d="M884 0H1079.78"/><use xlink:href="#rust" x="1079.78"/><text x="1178" y="6">+128.8</text>
+    <path d="M884 0H1079.78"/><use xlink:href="#rust" x="1079.78"/><text x="1178" y="6">+129</text>
   </g>
 </svg>
