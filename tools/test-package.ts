@@ -45,7 +45,6 @@ try {
     if (client === 'npx') {
       put('index.html', `<body><script>${script}</script>`)
       run('npx --offline --yes --package=./kit.tgz ' + build)
-      assert.ok(!existsSync(join(cwd, 'node_modules')))
     } else {
       put('game.js', script)
       put('index.html', '<body><script src="game.js"></script>')

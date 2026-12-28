@@ -1,21 +1,24 @@
 #![forbid(unsafe_code)]
 
-use rustroller::{BuildOptions, CompressionParams, Page};
+use rustroller::{BuildOptions, CompressionParams, Optimization, Page};
 use serde_json::json;
 use std::{
     collections::{HashMap, HashSet},
     fs,
-    io::{self, Write},
+    io::{self, Read, Write},
     path::{Path, PathBuf},
 };
 
 const HELP: &str = r#"rustroller index.html [options]
 
   -h, --help            Show usage and options, then exit
-  -m, --memory <MB>     Limit total memory for the decoder’s two context arrays
+  -m, --memory <MB>     Limit total memory for the decoder’s context table
                         Default: 1024 MB (decimal)
   -o, --output <file>   Set the archive path if the filename ends in .zip
                         Otherwise, save a copy of the finished HTML to this file
+  -O1, -01              Fast parameter search (default, targets under 1 second)
+  -O2, -02              Thorough parameter search (targets under 20 seconds)
+  -OO                   Infinite search (Ctrl+C saves the best ZIP and parameters)
   -s, --scores <file>   Write search parameters, ZIP sizes and winners as JSON
   -t, --threads <n>     Limit worker threads used for compression (1–256)
                         Default: 0 (use up to 16 based on available CPUs)
@@ -24,23 +27,38 @@ const HELP: &str = r#"rustroller index.html [options]
 Pass HTML with one inline script or a local script src relative to the page.
 Each build writes a ZIP. By default it replaces packed.zip in the working directory.
 The finished HTML goes to stdout unless saved separately.
-The first build saves rustroller.json beside the HTML. Delete it to search again.
+The first build saves rustroller.json beside the HTML. All levels reuse it.
+Delete it to search again.
 With stdin (-), scripts and rustroller.json use the working directory."#;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 type Flags = HashMap<&'static str, String>;
 
-fn arguments() -> Result<(String, Flags)> {
+fn arguments() -> Result<(String, Flags, Optimization)> {
     let mut args = std::env::args().skip(1);
     let mut flags = HashMap::new();
     let mut input = None;
+    let mut optimization = None;
     let mut literal = false;
 
     while let Some(arg) = args.next() {
         if literal || !arg.starts_with('-') || arg == "-" {
             if input.replace(arg).is_some() {
                 return Err("expected one HTML file with an inline or local script".into());
+            }
+            continue;
+        }
+
+        let level = match arg.as_str() {
+            "-O1" | "-01" => Some(Optimization::Fast),
+            "-O2" | "-02" => Some(Optimization::Thorough),
+            "-OO" => Some(Optimization::Infinite),
+            _ => None,
+        };
+        if let Some(level) = level {
+            if optimization.replace(level).is_some() {
+                return Err("duplicate optimization level".into());
             }
             continue;
         }
@@ -75,7 +93,7 @@ fn arguments() -> Result<(String, Flags)> {
         }
     }
 
-    Ok((input.ok_or(HELP)?, flags))
+    Ok((input.ok_or(HELP)?, flags, optimization.unwrap_or_default()))
 }
 
 fn read_params(path: &Path) -> Result<Option<CompressionParams>> {
@@ -205,7 +223,7 @@ fn distinct<'a>(files: impl Iterator<Item = &'a Path>) -> Result<()> {
 }
 
 fn run() -> Result<()> {
-    let (input, flags) = arguments()?;
+    let (input, flags, optimization) = arguments()?;
     let path = |k: &str| flags.get(k).map(String::as_str);
     let dir = Path::new(&input).parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     let params_path = dir.join("rustroller.json");
@@ -221,10 +239,23 @@ fn run() -> Result<()> {
     if max_memory_mb == Some(0) {
         return Err("--memory requires a positive number of decimal MB".into());
     }
-    let options = BuildOptions { params, max_memory_mb, threads: number("--threads")?.unwrap_or(0) as usize };
+    let options = BuildOptions {
+        params,
+        max_memory_mb,
+        threads: number("--threads")?.unwrap_or(0) as usize,
+        optimization,
+        ..Default::default()
+    };
 
+    // Node can't send a catchable SIGINT on Windows. The npm API and benchmark
+    // can leave stdin open after the HTML and close it to request a finish.
+    let input_bytes = if optimization == Optimization::Infinite {
+        std::env::var("RUSTROLLER_STDIN_BYTES").ok().map(|n| n.parse()).transpose()?
+    } else {
+        None
+    };
     let html = if input == "-" {
-        io::read_to_string(io::stdin())?
+        io::read_to_string(io::stdin().take(input_bytes.unwrap_or(u64::MAX)))?
     } else {
         fs::read_to_string(&input).map_err(|e| format!("{input}: {e}"))?
     };
@@ -238,6 +269,20 @@ fn run() -> Result<()> {
             .chain(text)
             .chain([params_path.as_path(), zip]),
     )?;
+
+    #[cfg(not(target_arch = "wasm32"))]
+    if options.params.is_none() && optimization == Optimization::Infinite {
+        use std::sync::atomic::Ordering;
+
+        signal_hook::flag::register(signal_hook::consts::SIGINT, options.stop.clone())?;
+        if input_bytes.is_some() {
+            let stop = options.stop.clone();
+            std::thread::Builder::new().spawn(move || {
+                let _ = io::stdin().read(&mut [0]);
+                stop.store(true, Ordering::Relaxed);
+            })?;
+        }
+    }
 
     let result = page
         .pack(&options)

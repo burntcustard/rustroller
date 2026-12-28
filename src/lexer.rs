@@ -168,7 +168,7 @@ fn quoted(bytes: &[u8], quote: u8) -> Option<usize> {
     None
 }
 
-pub(super) fn tokenize<'a>(input: &'a str, mut emit: impl FnMut(Kind, &'a str)) -> Result<(), String> {
+pub(super) fn tokenize<'a>(input: &'a str, mut emit: impl FnMut(Kind, &'a str, usize)) -> Result<(), String> {
     use Context::*;
 
     let mut stack = Vec::new();
@@ -207,6 +207,10 @@ pub(super) fn tokenize<'a>(input: &'a str, mut emit: impl FnMut(Kind, &'a str)) 
                 postfix = false;
                 if context == Jump {
                     context = Start;
+                } else if context == Value {
+                    // After a bare declaration a slash starts a new statement
+                    // (let x\n/re/). After an expression it may still divide.
+                    context = Ambiguous;
                 }
             }
             i += n;
@@ -215,7 +219,7 @@ pub(super) fn tokenize<'a>(input: &'a str, mut emit: impl FnMut(Kind, &'a str)) 
 
         // Delay until the next token to collapse blank lines and drop trailing newlines.
         if newline {
-            emit(Kind::Other, "\n");
+            emit(Kind::Other, "\n", stack.len());
             newline = false;
         }
         line_start = false;
@@ -224,10 +228,11 @@ pub(super) fn tokenize<'a>(input: &'a str, mut emit: impl FnMut(Kind, &'a str)) 
         // await and yield may be identifiers. If both slash readings are
         // possible, keep the suffix verbatim to avoid rewriting regex data.
         if c == '/' && context == Ambiguous && regex(s).is_some() {
-            emit(Kind::Raw, s);
+            emit(Kind::Raw, s, stack.len());
             return Ok(());
         }
 
+        let depth = stack.len();
         let (n, kind, next) = if c == '/' && context == Start {
             (regex(s).ok_or_else(error)?, Kind::Regex, Value)
         } else if c == '\'' || c == '"' {
@@ -324,7 +329,7 @@ pub(super) fn tokenize<'a>(input: &'a str, mut emit: impl FnMut(Kind, &'a str)) 
 
         context = next;
         postfix = matches!(context, Value | Ambiguous | ControlWord | ForWord);
-        emit(kind, &s[..n]);
+        emit(kind, &s[..n], depth);
         i += n;
     }
 

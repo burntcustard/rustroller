@@ -1,9 +1,9 @@
-// Modified for Rustroller: cumulative counts, lazy matching and hash-chain search.
-use crate::{hash::Hash, symbols::*, util::*};
+// Modified for Rustroller: lazy matching and hash-chain search.
+use crate::{symbols::*, util::*};
 
 // Each literal stores its byte in value and has distance zero. A match
 // stores its length and a positive distance. Offsets fit a ZIP32 entry.
-#[derive(Clone, Copy, Eq, PartialEq, Hash)]
+#[derive(Clone, Copy, Eq, PartialEq)]
 pub struct Token {
     pub start: u32,
     pub value: u16,
@@ -20,14 +20,9 @@ impl Token {
     }
 
     fn score(self) -> u16 {
+        // A distance beyond 1024 needs at least nine extra bits.
         self.value - u16::from(self.distance > 1024)
     }
-}
-
-pub fn byte_range(tokens: &[Token]) -> std::ops::Range<usize> {
-    let last = tokens.last().unwrap();
-    let width = if last.distance == 0 { 1 } else { last.value as usize };
-    tokens[0].start as usize..last.start as usize + width
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -51,75 +46,30 @@ impl Histogram {
     }
 }
 
-// Only the splitter makes enough queries to justify cumulative histograms.
-pub fn histograms(tokens: &[Token]) -> impl Fn(usize, usize) -> Histogram + use<> {
-    let literals = Prefix::<LL, 128>::new(tokens, Token::symbol);
-    let distances = Prefix::<D, 32>::new(tokens, |t| dist_symbol(t.distance));
-    move |start, end| {
-        let mut ll = literals.range(start, end);
-        ll[256] = 1;
-        Histogram { ll, d: distances.range(start, end) }
+// Index every triple once. Positions in a ZIP32 page fit in u32.
+// The lazy parse and the optimal parse walk the same links.
+pub struct Matches(Vec<u32>);
+
+impl Matches {
+    pub fn new(data: &[u8]) -> Self {
+        let mut heads = vec![u32::MAX; WINDOW];
+        let links = data
+            .windows(3)
+            .enumerate()
+            .map(|(i, triple)| {
+                let key = ((triple[0] as usize) << 10 ^ (triple[1] as usize) << 5 ^ triple[2] as usize) & (WINDOW - 1);
+                std::mem::replace(&mut heads[key], i as u32)
+            })
+            .collect();
+        Self(links)
     }
 }
 
-struct Prefix<const N: usize, const STRIDE: usize> {
-    symbols: Vec<u16>,
-    totals: Vec<[usize; N]>,
-}
-
-impl<const N: usize, const STRIDE: usize> Prefix<N, STRIDE> {
-    fn new(tokens: &[Token], symbol: impl Fn(Token) -> u16) -> Self {
-        let symbols: Vec<_> = tokens.iter().copied().map(symbol).collect();
-        let mut totals = Vec::with_capacity(1 + tokens.len() / STRIDE);
-        let mut counts = [0; N];
-        totals.push(counts);
-        for chunk in symbols.as_chunks::<STRIDE>().0 {
-            for &s in chunk {
-                // A literal's distance symbol is u16::MAX.
-                if let Some(n) = counts.get_mut(s as usize) {
-                    *n += 1;
-                }
-            }
-            totals.push(counts);
-        }
-        Self { symbols, totals }
-    }
-
-    fn range(&self, start: usize, end: usize) -> [usize; N] {
-        // Subtract two complete prefixes, then adjust their partial chunks.
-        let (a, b) = (start / STRIDE, end / STRIDE);
-        let mut out = [0; N];
-        let mut from = start;
-        if a != b {
-            out = self.totals[b];
-            if a != 0 {
-                for (n, left) in out.iter_mut().zip(&self.totals[a]) {
-                    *n -= left;
-                }
-            }
-            for &s in &self.symbols[a * STRIDE..start] {
-                if let Some(n) = out.get_mut(s as usize) {
-                    *n -= 1;
-                }
-            }
-            from = b * STRIDE;
-        }
-        for &s in &self.symbols[from..end] {
-            if let Some(n) = out.get_mut(s as usize) {
-                *n += 1;
-            }
-        }
-        out
-    }
-}
-
-pub fn greedy(data: &[u8], start: usize, h: &mut Hash) -> Vec<Token> {
+pub fn greedy(data: &[u8], start: usize, h: &Matches) -> Vec<Token> {
     let mut tokens = Vec::new();
-    h.reset_for(data, start);
     let mut pending: Option<Token> = None;
     let mut pos = start;
     while pos < data.len() {
-        h.update(data, pos);
         let current = longest_match(h, data, pos, None);
         // Postpone a match only if the next one pays for a literal.
         let selected = match pending.take() {
@@ -140,11 +90,7 @@ pub fn greedy(data: &[u8], start: usize, h: &mut Hash) -> Vec<Token> {
             }
         };
         tokens.push(selected);
-        let next = if selected.distance == 0 { pos + 1 } else { selected.start as usize + selected.value as usize };
-        for i in pos + 1..next {
-            h.update(data, i);
-        }
-        pos = next;
+        pos = if selected.distance == 0 { pos + 1 } else { selected.start as usize + selected.value as usize };
     }
     tokens
 }
@@ -170,67 +116,33 @@ fn common_prefix(a: &[u8], b: &[u8]) -> usize {
 // The first distance reaching each length is also the nearest one.
 // All callers search to the full DEFLATE limit in the current block.
 #[inline(always)]
-pub fn longest_match(h: &Hash, data: &[u8], pos: usize, mut sub: Option<&mut [u16]>) -> Token {
+pub fn longest_match(h: &Matches, data: &[u8], pos: usize, mut sub: Option<&mut [u16]>) -> Token {
     let limit = (data.len() - pos).min(MAX_MATCH);
     let mut best = Token::literal(pos, 0);
     if limit < MIN_MATCH {
         return best;
     }
-    best.value = 1;
-    let mut slot = pos & MASK;
-    let run = h.same[slot] as usize;
-    let mut dist = 0;
-    let mut secondary = false;
+    let mut prev = pos;
     for _ in 0..MAX_CHAIN_HITS {
-        dist += h.distance(slot, secondary);
-        // At a window boundary an empty head can also mean distance 32768.
-        // Only try that candidate if the input has a full window of history.
-        if dist > WINDOW || dist > pos {
+        prev = h.0[prev] as usize;
+        if prev < pos.saturating_sub(WINDOW) || prev >= pos {
             break;
         }
-        let prev = pos - dist;
-        slot = prev & MASK;
-        let len = best.value as usize;
-        if data[pos + len] == data[prev + len] && data[pos] == data[prev] {
-            // At exactly WINDOW the current byte has overwritten the old
-            // run length in the ring. Compare the original bytes instead.
-            let skip = if run > 2 && dist < WINDOW { run.min(h.same[slot] as usize).min(limit) } else { 0 };
-            let matched = skip + common_prefix(&data[pos + skip..pos + limit], &data[prev + skip..prev + limit]);
-            if matched > len {
-                if let Some(sub) = &mut sub {
-                    sub[len + 1..=matched].fill(dist as u16);
-                }
-                best = Token { start: pos as u32, value: matched as u16, distance: dist as u16 };
-                if matched == limit {
-                    break;
-                }
-            }
+        let len = (best.value as usize).max(MIN_MATCH - 1);
+        if data[pos + len] != data[prev + len] {
+            continue;
         }
-        // Primary hashes already agree. Check the low run byte before
-        // switching chains so the next link still has our secondary hash.
-        if best.value as usize >= run && run as u8 == h.same[slot] as u8 {
-            secondary = true;
+        let matched = common_prefix(&data[pos..pos + limit], &data[prev..prev + limit]);
+        if matched > len {
+            let distance = (pos - prev) as u16;
+            if let Some(sub) = &mut sub {
+                sub[len + 1..=matched].fill(distance);
+            }
+            best = Token { start: pos as u32, value: matched as u16, distance };
+            if matched == limit {
+                break;
+            }
         }
     }
     best
-}
-
-#[test]
-fn cumulative_counts_agree_with_direct_counting() {
-    let tokens: Vec<_> = (0..1017)
-        .map(|i| {
-            if i % 5 == 0 {
-                Token { start: i, value: (i % 256 + 3) as u16, distance: (i * 27 + 1) as u16 }
-            } else {
-                Token::literal(i as usize, i as u8)
-            }
-        })
-        .collect();
-    let histogram = histograms(&tokens);
-    for start in 0..=tokens.len() {
-        for count in [0, 1, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129, 287, 288, 289, 580, 1024] {
-            let end = (start + count).min(tokens.len());
-            assert_eq!(histogram(start, end), Histogram::new(&tokens[start..end]));
-        }
-    }
 }

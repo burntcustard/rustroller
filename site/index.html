@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Rustroller - HTML &amp; JavaScript packer</title>
-  <meta name="description" content="Pack HTML and JavaScript into a tiny ZIP for js13kGames. Rustroller runs locally in your browser using WebAssembly.">
+  <meta name="description" content="Pack HTML and JavaScript into a tiny ZIP for Js13kGames. Rustroller runs locally in your browser using WebAssembly.">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="style.css">
   <script defer src="../target/site/main.js"></script>
@@ -82,9 +82,13 @@ console.log(stats.zipBytes, 'bytes')</code></pre>
       <p>Pass these options as the second argument to <code>pack()</code>, or omit it to use the defaults.</p>
       <dl>
         <dt>memory <small>(CLI --memory)</small></dt>
-        <dd>Limits the decoder’s two context arrays in whole MB (default 1024 MB). Rustroller recalculates the context width from this limit on every build, even when reusing compression parameters.</dd>
+        <dd>Limits the decoder’s context table in whole decimal MB (default 1024 MB). Lower values can speed up decoding at the cost of a larger ZIP. Set this on each build, even when reusing compression parameters.</dd>
+        <dt>optimization <small>(CLI -O1, -O2, -OO)</small></dt>
+        <dd>For a fresh search, use <code>1</code> for the fast default, <code>2</code> to aim for a smaller ZIP in under 20 seconds or <code>'infinite'</code> to search until stopped. On the CLI, press Ctrl+C to save the best ZIP and parameters. All levels reuse saved parameters. The browser uses the fast search.</dd>
         <dt>threads <small>(CLI --threads)</small></dt>
         <dd>Limits compression to 1–256 threads. The default of <code>0</code> automatically selects up to 16.</dd>
+        <dt>finish</dt>
+        <dd>Pass an <code>AbortSignal</code> to finish an infinite search and return the best build. Use <code>finish: AbortSignal.timeout(60_000)</code> to stop after one minute.</dd>
         <dt>signal</dt>
         <dd>Pass an <code>AbortSignal</code> to cancel a build from JavaScript.</dd>
       </dl>

@@ -4,19 +4,35 @@ use crate::{
     html::{Execution, Page},
     model::Predictor,
     optimize::{Finalist, Round, Search, discover},
-    prepare::{Prepared, prepare},
-    rans::encode,
+    prepare::{Prepared, Program},
+    rans::{encode, encode_many},
     render::render,
-    score::{LEVELS, Pass, score},
+    score::{Pass, Scored, parallel, score},
 };
 use serde::Serialize;
+use std::sync::{Arc, atomic::AtomicBool};
+
+/// Search effort for a fresh build. Saved compression parameters bypass all three levels.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Optimization {
+    /// Compare a fixed set of candidates and their rANS offsets (-O1).
+    #[default]
+    Fast,
+    /// Explore multiple models and dictionaries, targeting under 20 seconds (-O2).
+    Thorough,
+    /// Continue until the caller sets BuildOptions::stop (-OO).
+    Infinite,
+}
 
 /// Controls for one build. The default starts a fresh search.
 #[derive(Clone, Debug, Default)]
 pub struct BuildOptions {
+    pub optimization: Optimization,
+    /// Set this flag to finish an extended search and return its best verified build.
+    pub stop: Arc<AtomicBool>,
     /// Reuse saved compression parameters or search for them when omitted.
     pub params: Option<CompressionParams>,
-    /// Combined limit for the decoder's two context arrays in decimal MB. Defaults to 1024.
+    /// Limit for the decoder's context table in decimal MB. Defaults to 1024.
     pub max_memory_mb: Option<u32>,
     /// Maximum worker threads. Zero selects up to 16 based on available CPUs.
     pub threads: usize,
@@ -26,7 +42,7 @@ pub struct BuildOptions {
 pub struct Scores {
     pub winner: usize,
     pub sizes: Vec<Option<usize>>,
-    /// Only a fresh search needs to rank multiple pages.
+    /// First checkpoint sizes for fresh searches. Every candidate advances.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub screen: Option<Pass>,
     pub release: Pass,
@@ -45,11 +61,12 @@ pub struct BuildResult {
     pub scores: Scores,
     /// Threads assigned to the compression pass that produced the winning ZIP.
     pub threads: usize,
+    /// Winning Zopfli checkpoint in the final pass.
     pub selected_iterations: u32,
 }
 
 impl Page<'_> {
-    fn wrap(&self, script: &str) -> Result<String, String> {
+    pub(crate) fn wrap(&self, script: &str) -> Result<String, String> {
         if script.as_bytes().windows(9).any(|s| {
             s[..8].eq_ignore_ascii_case(b"</script")
                 && matches!(s[8], b'\t' | b'\n' | b'\x0c' | b'\r' | b' ' | b'/' | b'>')
@@ -85,10 +102,9 @@ impl Page<'_> {
 }
 
 // Try the incoming state first. An odd multiplier permutes the entire 22-bit range.
-fn offsets(initial: u32) -> impl Iterator<Item = u32> {
-    std::iter::once(initial).chain(
-        (1u32..).map(|i| i.wrapping_mul(2_654_435_761) & ((1 << 22) - 1)).filter(move |&x| x != initial).take(32),
-    )
+pub(crate) fn offsets<const N: usize>(initial: u32) -> [u32; N] {
+    let mut rest = (1u32..).map(|i| i.wrapping_mul(2_654_435_761) & ((1 << 22) - 1)).filter(|&x| x != initial);
+    std::array::from_fn(|i| if i == 0 { initial } else { rest.next().unwrap() })
 }
 
 /// Pack one HTML page, resolving local scripts from the working directory.
@@ -98,8 +114,7 @@ pub fn pack_html(page: &str, options: &BuildOptions) -> Result<BuildResult, Stri
 
 impl Page<'_> {
     pub fn pack(&self, options: &BuildOptions) -> Result<BuildResult, String> {
-        let source = self.source.as_ref();
-        if source.is_empty() {
+        if self.source.is_empty() {
             return Err("no JavaScript to pack".into());
         }
 
@@ -110,73 +125,80 @@ impl Page<'_> {
         };
 
         let max_memory_mb = options.max_memory_mb.unwrap_or(DEFAULT_MEMORY_MB);
-        let Search { finalists, rounds } = if let Some(mut params) = options.params.clone() {
+        if let Some(mut params) = options.params.clone() {
             // Recalculate the context width when a rebuild changes the memory budget.
             if max_memory_mb != params.max_memory_mb {
                 params.max_memory_mb = max_memory_mb;
                 params.context_bits = 0;
             }
-            params.resolve()?;
+            return self.rebuild(params, thread_limit);
+        }
 
-            let input = prepare(source, params.dynamic_models != 0, params.num_abbreviations)?;
-            let f = Predictor::default().features(&params, input.code.as_bytes(), thread_limit)?;
-            let masses = f.mix(&params);
-            let saved = Finalist { params, masses, quotes: f.quotes, input };
-            Search { finalists: vec![saved], rounds: vec![] }
+        #[cfg(target_arch = "wasm32")]
+        if options.optimization != Optimization::Fast {
+            return Err("extended searches require a native build".into());
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        let start = std::time::Instant::now();
+        let initial = CompressionParams::initial_search(max_memory_mb);
+        let search = discover(self, initial, thread_limit, options.optimization)?;
+        #[cfg(not(target_arch = "wasm32"))]
+        if options.optimization != Optimization::Fast {
+            return crate::refine::search(self, options, thread_limit.min(16), search, start);
+        }
+        // A separate payload block lets all offsets share the compressed
+        // decoder. Otherwise every offset costs a whole-page ZIP search.
+        let f = &search.finalists[0];
+        let html = self.render(&f.input, &f.params, &f.masses, &f.quotes)?;
+        if zopfli::payload(html.as_bytes()).is_some() {
+            self.finish::<257>(search, thread_limit)
         } else {
-            let initial = CompressionParams::initial_search(max_memory_mb);
-            discover(source, self, initial, thread_limit)?
-        };
+            self.finish::<33>(search, thread_limit)
+        }
+    }
 
+    // Verify contenders in a longer search exactly as a saved build would.
+    pub(crate) fn rebuild(&self, mut params: CompressionParams, threads: usize) -> Result<BuildResult, String> {
+        params.resolve()?;
+        let input = Program::new(&self.source, params.dynamic_models != 0)?
+            .abbreviate(params.num_abbreviations, &params.dictionary_order);
+        let f = Predictor::default().features(&params, input.code.as_bytes(), threads)?;
+        let masses = f.mix(&params);
+        let saved = Finalist { params, masses, quotes: f.quotes, input };
+        self.finish::<1>(Search { finalists: vec![saved], rounds: vec![] }, threads)
+    }
+
+    pub(crate) fn finish<const N: usize>(&self, search: Search, thread_limit: usize) -> Result<BuildResult, String> {
+        let Search { finalists, rounds } = search;
         // Each finalist's terminal states share its prediction stream.
         let initial = finalists[0].params.ans_offset;
-        let states: Vec<_> = if rounds.is_empty() { vec![initial] } else { offsets(initial).collect() };
-        let candidate = |i: usize| CompressionParams {
-            ans_offset: states[i % states.len()],
-            ..finalists[i / states.len()].params.clone()
-        };
+        let states = offsets::<N>(initial);
+        let candidate = |i: usize| CompressionParams { ans_offset: states[i % N], ..finalists[i / N].params.clone() };
+
+        let encoded = parallel(finalists.len(), thread_limit, |i| {
+            let f = &finalists[i];
+            let precision = f.params.precision;
+            Ok(encode_many(&f.masses, precision, states))
+        })?;
+        let payloads: Vec<_> = encoded.into_iter().flatten().collect();
         let render = |i: usize| {
-            let finalist = &finalists[i / states.len()];
-            self.render(&finalist.input, &candidate(i), &finalist.masses, &finalist.quotes)
+            let finalist = &finalists[i / N];
+            self.wrap(&render(&finalist.input, &candidate(i), &payloads[i], &finalist.quotes)?)
         };
-        let total = finalists.len() * states.len();
-        let mut ids: Vec<_> = (0..total).collect();
-        let score = |ids: &[usize], levels: &[u64]| score(total, ids, thread_limit, levels, render);
-
-        // Screening skips the extra Huffman search. Revisit its checkpoint in
-        // every release run so saved parameters reproduce the same stream.
-        let mut screen = if ids.len() > 1 {
-            let first = score(&ids, &LEVELS[..1])?;
-            let pass = &first.pass;
-            ids.retain(|&i| i == 0 || pass.sizes[i] == pass.sizes[pass.winner]);
-            Some(first)
-        } else {
-            None
-        };
-
         // Bare Wasm has no clock. The web worker times the whole build.
         #[cfg(not(target_arch = "wasm32"))]
         let start = std::time::Instant::now();
-        let mut last = score(&ids, LEVELS)?;
+        let Scored { screen, release, stream, html } = score(finalists.len(), N, thread_limit, render)?;
         #[cfg(not(target_arch = "wasm32"))]
         let finish_micros = start.elapsed().as_micros() as u64;
         #[cfg(target_arch = "wasm32")]
         let finish_micros = 0;
-        let best = match &mut screen {
-            Some(first) if first.stream.len() < last.stream.len() => first,
-            _ => &mut last,
-        };
-        let Pass { winner, threads, selected_iterations, .. } = best.pass;
-        let html = std::mem::take(&mut best.html);
-        let zip = archive(html.as_bytes(), &best.stream)?;
-        let mut release = last.pass;
-        let mut sizes = release.sizes.clone();
-        sizes[winner] = Some(zip.len());
-        release.kept_first = Some(u64::from(selected_iterations) == LEVELS[0]);
+        let Pass { winner, threads, selected_iterations, .. } = release;
+        let zip = archive(html.as_bytes(), &stream)?;
+        let sizes = release.sizes.clone();
 
         let params = candidate(winner);
         let script_bytes = html.len() - self.prefix.len() - self.suffix.len();
-        let screen = screen.map(|first| first.pass);
         let scores = Scores { winner, sizes, screen, release, rounds, finish_micros };
         Ok(BuildResult { script_bytes, html, zip, params, scores, threads, selected_iterations })
     }

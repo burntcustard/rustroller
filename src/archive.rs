@@ -56,7 +56,7 @@ pub fn archive(page: &[u8], raw: &[u8]) -> Result<Vec<u8>, String> {
 
 #[test]
 fn verifies_the_winning_stream() {
-    let mut raw = zopfli::compress(std::num::NonZeroU64::MIN, b"abc");
+    let mut raw = zopfli::PrefixCache::default().plan(b"abc").encode(b"abc");
     assert!(archive(b"xyz", &raw).is_err());
     assert!(archive(b"abc\0", &raw).is_err());
 
