@@ -33,13 +33,13 @@ assert.ok(thorough.stats.probes > 0)
 
 const prefix = '<body><script>', suffix = '</script>'
 const inline = prefix + source.toString() + suffix
-const replay = await pack(inline, { memory: 7, optimization: 'max' })
+const replay = await pack(inline, { memory: 7, optimization: 'infinite' })
 assert.equal(replay.stats.probes, 0)
 assert.deepEqual(replay.zip, thorough.zip)
 
 unlinkSync('rustroller.json')
 const stopped = await pack(page, {
-  memory: 7, threads: 2, optimization: 'max', finish: AbortSignal.timeout(150), signal: AbortSignal.timeout(10_000)
+  memory: 7, threads: 2, optimization: 'infinite', finish: AbortSignal.timeout(150), signal: AbortSignal.timeout(10_000)
 })
 assert.ok(stopped.stats.probes > 0)
 assert.equal(stopped.stats.candidates, 1)

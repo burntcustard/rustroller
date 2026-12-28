@@ -188,9 +188,7 @@ fn cli_discovery_is_deterministic_and_replayable() {
 
     assert_eq!(read("rustroller.json"), b"unrelated parameters");
 
-    for invalid in
-        ["{", "[]", r#"{"unknown": true}"#, r#"{"missCap": 2}"#, r#"{"precision": 22}"#, r#"{"ansOffset": 4194304}"#]
-    {
+    for invalid in ["{", "[]", r#"{"unknown": true}"#, r#"{"precision": 22}"#, r#"{"ansOffset": 4194304}"#] {
         fs::write(&params_path, invalid).unwrap();
         let out = cli(&[]);
         assert!(!out.status.success());

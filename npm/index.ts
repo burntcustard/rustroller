@@ -27,9 +27,9 @@ export interface BuildOptions {
   threads?: number
   /** Positive whole-number context budget in decimal MB (default 1024). Lower values can speed up decoding at a cost in ZIP bytes. */
   memory?: number
-  /** Fresh search level. 1 is fast (default), 2 is thorough and 'max' searches until stopped. */
-  optimization?: 1 | 2 | 'max'
-  /** Trigger this signal to finish a 'max' search and resolve with the best build. */
+  /** Fresh search level. 1 is fast (default), 2 is thorough and 'infinite' searches until stopped. */
+  optimization?: 1 | 2 | 'infinite'
+  /** Trigger this signal to finish an infinite search and resolve with the best build. */
   finish?: AbortSignal
   /** Cancel the call and reject the promise. */
   signal?: AbortSignal
@@ -72,7 +72,7 @@ function run(args: string[], source: string | Uint8Array, cwd: string, { optimiz
   return new Promise<Omit<BuildResult, 'zip'>>((resolve, reject) => {
     // Keep the pipe open after the HTML so closing it can finish a search on every platform.
     const env = { ...process.env }
-    if (optimization === 'max') env.RUSTROLLER_STDIN_BYTES = String(Buffer.byteLength(source))
+    if (optimization === 'infinite') env.RUSTROLLER_STDIN_BYTES = String(Buffer.byteLength(source))
     const child = execFile(executable, args, {
       cwd, env, signal, windowsHide: true, encoding: 'utf8', maxBuffer: 128 * 1024 * 1024
     }, (err, stdout, stderr) => {
@@ -89,7 +89,7 @@ function run(args: string[], source: string | Uint8Array, cwd: string, { optimiz
     child.stdin?.on('error', (error: NodeJS.ErrnoException) => {
       if (error.code !== 'EPIPE') reject(error)
     })
-    if (optimization === 'max' && !finish?.aborted) {
+    if (optimization === 'infinite' && !finish?.aborted) {
       child.stdin?.write(source)
       const stop = () => child.stdin?.end()
       finish?.addEventListener('abort', stop, { once: true })
@@ -116,10 +116,10 @@ export async function pack(html: string | Uint8Array, options: BuildOptions = {}
   if (finish !== undefined && !(finish instanceof AbortSignal)) throw new TypeError('Expected an AbortSignal for finish')
   const args: string[] = []
   if (optimization !== undefined) {
-    if (optimization !== 1 && optimization !== 2 && optimization !== 'max') {
-      throw new TypeError("Expected 1, 2 or 'max' for optimization")
+    if (optimization !== 1 && optimization !== 2 && optimization !== 'infinite') {
+      throw new TypeError("Expected 1, 2 or 'infinite' for optimization")
     }
-    args.push(optimization === 'max' ? '-OO' : '-O' + optimization)
+    args.push(optimization === 'infinite' ? '-OO' : '-O' + optimization)
   }
   for (const [name, value] of Object.entries({ threads, memory })) {
     if (value === undefined) continue

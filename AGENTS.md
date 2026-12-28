@@ -12,8 +12,7 @@ Use these terms consistently in the UI, CLI help, documentation and code comment
 - **Compression parameters** (`CompressionParams`) are values Rustroller tunes automatically, such as learning rates and context selectors. The CLI and npm API save them in `rustroller.json` for faster rebuilds.
 - **Build result** (`BuildResult`) contains the packed HTML and ZIP. In Rust, pass `result.params` back through `options.params` to reuse the chosen compression parameters.
 - Use **Roadroller** for [Kang Seonghoon’s original project](https://github.com/lifthrasiir/roadroller) and **Roadroller+** for [the version built for Js13kGames 2026](https://github.com/burntcustard/roadroller/tree/85f46f296b122648d997a7c015306164153916d0).
-
-Use **options** and **parameters** when the context is clear. Use `BuildOptions` and `BuildResult` in both Rust and TypeScript. Name values `options`, `result` and `params`. Keep the per-build memory limit and derived context width out of `rustroller.json`.
+- Use **options** and **parameters** when the context is clear. Use `BuildOptions` and `BuildResult` in both Rust and TypeScript. Name values `options`, `result` and `params`. Keep the per-build memory limit and derived context width out of `rustroller.json`.
 
 ## Design choices
 
@@ -21,6 +20,7 @@ Use **options** and **parameters** when the context is clear. Use `BuildOptions`
 - Compression parameters need no backwards compatibility between releases before v1.0.0 or across major versions. Do not add aliases, migrations or fallback logic for obsolete parameters in those cases. Keep rebuilds working with parameters saved by the current version.
 - The CLI resolves scripts and parameters beside the HTML. Stdin and the npm API use the working directory. Even `pack()` can write parameters there. Experiment in temporary directories.
 - Keep compression in Rust and tooling in TypeScript. Node.js runs the tools directly. Prefer low-level dependencies and keep npm runtime dependencies at zero.
+- Do not specify Node.js versions in the README or any other documentation.
 - Separate functions with blank lines. Explain constraints, remove commented-out code and extend existing tests before adding new ones.
 
 ## Code that must stay in sync
@@ -36,6 +36,8 @@ Use **options** and **parameters** when the context is clear. Use `BuildOptions`
 Run `npm ci` once, then `npm test`. See [Development](README.md#development) for Rust checks. The suite runs each game once and compares syntax trees with Acorn. For HTML or decoder changes, run `npm run benchmark -- --browser` and check affected interactions manually. A painted canvas cannot verify event handlers.
 
 Whenever a change could affect performance or ZIP size, rerun all six game benchmarks and update the README charts, their alt text, the comparison figures and the tables in `benchmark/README.md` in the same change. Compare on the same machine with identical inputs and options. Choose a fresh snapshot name.
+
+Describe build speed comparisons as “X% faster build times”. Calculate X as `(baseline time / Rustroller time - 1) × 100`. For the overall comparison, use the two mean build times.
 
 ```sh
 npm run benchmark -- --runs 5 --threads 0 --browser --save before

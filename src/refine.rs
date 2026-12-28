@@ -920,7 +920,7 @@ pub(crate) fn search(
             round = 0;
             continue;
         }
-        // Bound the history of an open-ended search. Keep the current
+        // Bound the history of an infinite search. Keep the current
         // population and both verified endpoints when recycling trials.
         if refinement.params.len() >= 4096 {
             local_start = 0;
@@ -1026,7 +1026,7 @@ pub(crate) fn search(
 }
 
 #[test]
-fn extended_search_revisits_counts_and_mixer_histories() {
+fn infinite_search_revisits_counts_and_mixer_histories() {
     let page = Page::parse_inline("<script>let x=1;x++</script>").unwrap();
     let program = Program::new(&page.source, true).unwrap();
     let mut best = Params { precision: 14, lag3_pairs: false, num_abbreviations: 0, ..Params::initial_search(1) };

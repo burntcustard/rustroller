@@ -18,7 +18,7 @@ const HELP: &str = r#"rustroller index.html [options]
                         Otherwise, save a copy of the finished HTML to this file
   -O1, -01              Fast parameter search (default, targets under 1 second)
   -O2, -02              Thorough parameter search (targets under 20 seconds)
-  -OO                   Search until Ctrl+C, then save the best ZIP and parameters
+  -OO                   Infinite search (Ctrl+C saves the best ZIP and parameters)
   -s, --scores <file>   Write search parameters, ZIP sizes and winners as JSON
   -t, --threads <n>     Limit worker threads used for compression (1–256)
                         Default: 0 (use up to 16 based on available CPUs)
@@ -53,7 +53,7 @@ fn arguments() -> Result<(String, Flags, Optimization)> {
         let level = match arg.as_str() {
             "-O1" | "-01" => Some(Optimization::Fast),
             "-O2" | "-02" => Some(Optimization::Thorough),
-            "-OO" => Some(Optimization::Max),
+            "-OO" => Some(Optimization::Infinite),
             _ => None,
         };
         if let Some(level) = level {
@@ -249,7 +249,7 @@ fn run() -> Result<()> {
 
     // Node can't send a catchable SIGINT on Windows. The npm API and benchmark
     // can leave stdin open after the HTML and close it to request a finish.
-    let input_bytes = if optimization == Optimization::Max {
+    let input_bytes = if optimization == Optimization::Infinite {
         std::env::var("RUSTROLLER_STDIN_BYTES").ok().map(|n| n.parse()).transpose()?
     } else {
         None
@@ -271,7 +271,7 @@ fn run() -> Result<()> {
     )?;
 
     #[cfg(not(target_arch = "wasm32"))]
-    if options.params.is_none() && optimization == Optimization::Max {
+    if options.params.is_none() && optimization == Optimization::Infinite {
         use std::sync::atomic::Ordering;
 
         signal_hook::flag::register(signal_hook::consts::SIGINT, options.stop.clone())?;

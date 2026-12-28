@@ -268,6 +268,7 @@ mod tests {
         let s = "// abc\n\nconst a=\"☕🚀\"; /* ignore */\r\n\r\nlet b=1;\n";
         assert_eq!(code(s, true), "\nconst a=\"\\u2615\\ud83d\\ude80\";\nlet b=1;");
         assert_eq!(code(r"var \u0061=2;let π=3;let 𝔘=4;", false), r"var \u0061=2;let \u03c0=3;let \u{1d518}=4;");
+        assert_eq!(code("let \u{558}\u{5c8}=1;", false), r"let \u0558\u05c8=1;");
 
         let repeated = prepare("let café=1;café", true, 64).unwrap();
         assert_eq!(repeated.abbrs, [(r"caf\u00e9".into(), 0)]);

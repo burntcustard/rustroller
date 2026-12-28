@@ -21,7 +21,7 @@ pub enum Optimization {
     /// Explore multiple models and dictionaries, targeting under 20 seconds (-O2).
     Thorough,
     /// Continue until the caller sets BuildOptions::stop (-OO).
-    Max,
+    Infinite,
 }
 
 /// Controls for one build. The default starts a fresh search.
