@@ -1,8 +1,8 @@
 # Rustroller
 
-Rustroller packs HTML and JavaScript into a tiny ZIP file for competitions like [Js13kGames](https://Js13kGames.com/). It’s a heavily modified Rust port of [Roadroller](https://github.com/lifthrasiir/roadroller) by [Kang Seonghoon](https://github.com/lifthrasiir). With default settings, Rustroller produced smaller ZIPs in less time than Roadroller on [all six benchmark games](#zip-size).
+Rustroller packs HTML and JavaScript into a tiny ZIP file for competitions like [Js13kGames](https://Js13kGames.com/). It is a heavily  modified port of [Roadroller+, a custom fork](https://github.com/burntcustard/roadroller/tree/85f46f296b122648d997a7c015306164153916d0) of the original [Roadroller](https://github.com/lifthrasiir/roadroller) by [Kang Seonghoon](https://github.com/lifthrasiir), plus a [heavily modified](vendor/zopfli/README.md#how-it-works) version of [zopfli-rs](https://github.com/zopfli-rs/zopfli) by [Carol Nichols](https://github.com/carols10cents) and other [contributors](https://github.com/zopfli-rs/zopfli/graphs/contributors).
 
-Rustroller builds on **Roadroller+**, a [custom fork of Roadroller](https://github.com/burntcustard/roadroller/tree/85f46f296b122648d997a7c015306164153916d0) made for [Unicorn Mining Co](https://Js13kGames.com/2026/games/unicorn-mining-co) in Js13kGames 2026. That Roadroller fork added a hierarchical mixer that learns from byte pairs. It can also refine predictions with secondary symbol estimation (SSE) and use Zopfli to score complete HTML pages during parameter search.
+Unlike [Roadroller](https://github.com/lifthrasiir/roadroller), which packs JavaScript and leaves ZIP creation to a separate tool, Rustroller's [integration of Zopfli](vendor/zopfli/README.md#how-it-works) allows it to tune and compress packed data and its JavaScript decoder together and compare complete ZIP sizes during the search. That along with several other optimisations result in ZIP files that are [15% smaller](#zip-size), in [66% less time](#build-time), with [19% shorter decode times](#decode-time). See [Benchmarking](#benchmarks) and [How Rustroller differs from Roadroller](#how-rustroller-differs-from-roadroller) for more info.
 
 ## Usage
 
@@ -52,7 +52,7 @@ rustroller index.html [options]
                         Otherwise, save a copy of the finished HTML to this file
   -O1, -01              Fast parameter search (default, targets under 1 second)
   -O2, -02              Thorough parameter search (targets under 20 seconds)
-  -OO                   Search for up to 5 minutes
+  -OO                   Search until Ctrl+C, then save the best ZIP and parameters
   -s, --scores <file>   Write search parameters, ZIP sizes and winners as JSON
   -t, --threads <n>     Limit worker threads used for compression (1–256)
                         Default: 0 (use up to 16 based on available CPUs)
@@ -61,15 +61,17 @@ rustroller index.html [options]
 
 Use `-` to read HTML from stdin or `--` before a filename starting with a dash.
 
-The first build saves compression parameters in `rustroller.json` beside the HTML file or in the working directory when reading from stdin. **All levels reuse saved parameters.** To search again at a different level, delete the file, leave it blank or replace its contents with `{}`.
+The first build saves compression parameters in `rustroller.json` beside the HTML file or in the working directory when reading from stdin. **All levels reuse saved parameters.** To search again after an upgrade or at a different level, delete the file, leave it blank or replace its contents with `{}`.
 
-Both longer searches start with the `-O1` ZIP and keep it unless they find a smaller one. The time targets are for [games around 13 KB](benchmark/README.md#search-levels). Rustroller checks the time between batches, so the input and hardware affect how much work fits and when the build finishes.
+`-O1` and `-O2` optimisation time targets are intended to give good results very quickly for [games around 13 KB](benchmark/README.md#search-levels).
 
-The CLI sends the finished HTML to stdout unless saved separately, and a JSON build summary to stderr. Use `--scores scores.json` for a detailed report. Every fresh search runs `proposals`, `contexts` and `predictors`. Longer searches add a `refine` round with the fast result and each contender rebuilt as a complete ZIP. Each round’s `winner` is the zero-based index into both `params` and `sizes` (bytes). Rebuilds with saved parameters have an empty `rounds` array.
+`-O2` and `-OO` explore several promising models together. They branch off before `-O1` chooses its finalists, so a longer search can occasionally produce a larger ZIP.
+
+`-OO` has no time limit. Press **Ctrl+C** once to finish the current batch and save the smallest ZIP found and its compression parameters. If you stop before the first ZIP is ready, Rustroller finishes that ZIP and saves it.
+
+The CLI sends the finished HTML to stdout unless saved separately, and a JSON build summary to stderr. Use `--scores scores.json` for a detailed report. Every fresh search runs `proposals`, `contexts` and `predictors`. These rounds estimate ZIP bytes. Longer searches add a `refine` round with complete ZIP sizes. To limit memory use, long searches periodically discard older contenders while keeping the initial and best ZIP results. Each round’s `winner` is the zero-based index into both `params` and `sizes`. Rebuilds with saved parameters have an empty `rounds` array.
 
 For faster decoding, try [`--memory 256`](#choosing-a-memory-budget). Pass the budget on every build. Rustroller recalculates the context width even when reusing saved parameters.
-
-When upgrading to 0.9.0, clear `rustroller.json` before the first build. The predictor now adjusts to the size of each error, so `missCap` is no longer a valid parameter.
 
 ### JavaScript API
 
@@ -97,6 +99,7 @@ console.log(stats.zipBytes, stats.contextBytes)
 | `memory` | `1024` | Set the context budget in whole decimal MB for this build. `stats.contextBytes` gives the size of the context table. |
 | `optimization` | `1` | Choose `1` for `-O1`, `2` for `-O2` or `'max'` for `-OO`. |
 | `threads` | `0` | Limit compression threads to 1–256. The default selects up to 16 automatically. |
+| `finish` | None | Pass an `AbortSignal` to finish a `'max'` search and return the best build. For example, `finish: AbortSignal.timeout(60_000)` requests a stop after one minute. |
 | `signal` | None | Pass an `AbortSignal` to cancel the call. |
 
 ### Rust API
@@ -117,9 +120,7 @@ fn main() -> Result<(), String> {
 }
 ```
 
-Set `BuildOptions.optimization` to `Optimization::Fast` (default), `Optimization::Thorough` or `Optimization::Max`. The timed searches require a native build. The web client uses the fast search.
-
-When updating Rust callers to 0.9.0, add `optimization` to explicit `BuildOptions` initializers. In `CompressionParams` initializers, remove `miss_cap` and use empty vectors for the new `context_selectors` and `dictionary_order` fields. Remove the `Abbreviations`, `Confidence`, `Neighbours` and `Tune` variants from matches on `Phase`.
+Set `BuildOptions.optimization` to `Optimization::Fast` (default), `Optimization::Thorough` or `Optimization::Max`. The two longer searches require a native build. To finish a `Max` search, clone `options.stop` before packing and call `stop.store(true, std::sync::atomic::Ordering::Relaxed)` from another thread. The web client uses the fast search.
 
 ## Benchmarks
 
@@ -127,33 +128,31 @@ We compared Rustroller, Roadroller and Roadroller+ on an Intel Core Ultra X7 358
 
 ### ZIP size versus build time
 
-Each point shows the build time and finished ZIP size for one build of Unicorn Mining Co. All three tools had five minutes for `-OO`. Roadroller and Roadroller+ used [10 advzip iterations](benchmark/README.md#roadroller-comparisons) after each search and 8,000 for Optimized rebuilds.
+Each point shows the build time and finished ZIP size for one build of Unicorn Mining Co. Roadroller and Roadroller+ used [10 advzip iterations](benchmark/README.md#roadroller-comparisons) after each search and 8,000 for Optimized rebuilds.
 
-Rustroller’s `-OO` search saved 97 bytes over `-O1`. The Optimized rebuild reused the `-OO` parameters and took 0.07 s.
-
-![ZIP size and build time for Unicorn Mining Co. The linear time axis skips 25–155 s and 165–295 s. Rustroller produced 12,009 bytes in 0.57 s at -O1, 11,957 bytes in 15.95 s at -O2 and 11,912 bytes in 300 s at -OO. Rebuilding the smallest ZIP took 0.07 s.](benchmark/unicorn-mining-co.svg)
+![ZIP size and build time for Unicorn Mining Co. The linear time axis skips 25–155 s and 165–295 s. Rustroller produced 11,893 bytes in 1.01 s at -O1, 11,851 bytes in 19.61 s at -O2 and 11,846 bytes in 300 s at -OO. The Optimized rebuild produced 11,834 bytes in 0.07 s.](benchmark/unicorn-mining-co.svg)
 
 ### ZIP size
 
 ZIP size counts every byte in the finished archive, including the HTML, the packed game, the JavaScript decoder and the ZIP headers.
 
-Rustroller uses patterns in the code, such as repeated words and nested brackets, to predict which characters come next. It compares complete ZIPs because a slightly longer script can compress better. Rustroller produced the smallest ZIP for every game, [12.4–17.7% smaller than Roadroller’s](benchmark/README.md#zip-size-by-packer).
+Rustroller predicts characters from patterns such as repeated words and nested brackets. It also orders the decoder’s predictor list to give Zopfli longer matches. Rustroller’s ZIPs were [13.3–18.4% smaller than Roadroller’s](benchmark/README.md#zip-size-by-packer).
 
 ![Median ZIP sizes in bytes for six Js13kGames entries. Rustroller produced the smallest ZIP for every game, followed by Roadroller+ and Roadroller.](benchmark/zip-size.svg)
 
 ### Build time
 
-Build time includes searching for compression parameters from scratch and writing the final ZIP. For Roadroller and Roadroller+, we used JSZip followed by [10 advzip iterations](benchmark/README.md#roadroller-comparisons). Rustroller’s [custom Zopfli](vendor/zopfli/README.md#how-it-works) screened candidates at 100 iterations each and used 2,000 iterations per finalist.
+Build time includes searching for compression parameters from scratch and writing the final ZIP. For Roadroller and Roadroller+, we used JSZip followed by [10 advzip iterations](benchmark/README.md#roadroller-comparisons). Rustroller’s [custom Zopfli](vendor/zopfli/README.md#how-it-works) used 96 iterations per distinct decoder in the final pass, split into four searches of 24. These counts cover different parts of the page.
 
-The iteration counts aren’t directly comparable. For each finalist, Rustroller compressed the game data once during the final pass and ran eight searches of 250 iterations on the much shorter decoder. Rustroller also reused predictions across candidates and tested them in parallel, taking [81–83% less time to build](benchmark/README.md#build-time-by-packer) than Roadroller.
+Rustroller reused each compressed decoder across 257 versions of the game data. It scored the versions in parallel and wrote only the winning stream, taking [64–70% less time to build](benchmark/README.md#build-time-by-packer) than Roadroller.
 
-![Median build times in milliseconds for six Js13kGames entries. Rustroller took 462–652 ms, Roadroller took 2,443–3,880 ms and Roadroller+ took 4,979–8,291 ms.](benchmark/build-time.svg)
+![Median build times in milliseconds for six Js13kGames entries. Rustroller took 843–1,280 ms, Roadroller took 2,443–3,880 ms and Roadroller+ took 4,979–8,291 ms.](benchmark/build-time.svg)
 
 ### Decode time
 
 Decode time measures how long the browser takes to reconstruct the game’s JavaScript from the packed HTML. Timing starts when the decoder runs and stops just before the game code begins executing.
 
-Rustroller stores each prediction and its observation count together and caches the results of common calculations. It was fastest on all six games in Chromium. [Average decode time](benchmark/README.md#decode-time-by-packer) was 367 ms for Rustroller, 473 ms for Roadroller and 632 ms for Roadroller+.
+Rustroller stores each prediction and its observation count together and caches the results of common calculations. It was fastest on all six games in Chromium. [Average decode time](benchmark/README.md#decode-time-by-packer) was 382 ms for Rustroller, 474 ms for Roadroller and 639 ms for Roadroller+.
 
 ![Median decode times in milliseconds for six Js13kGames entries in Chromium. Rustroller decoded every game fastest, followed by Roadroller and Roadroller+.](benchmark/decode-time.svg)
 
@@ -161,17 +160,15 @@ Rustroller stores each prediction and its observation count together and caches 
 
 `--memory` limits the decoder’s context table in decimal MB. Smaller tables touch fewer memory pages during decoding, but more predictions have to share entries. This can increase ZIP size.
 
-For the smallest ZIPs, start with the default of 1,024 MB. For [faster startup](benchmark/README.md#choosing-a-memory-budget), `--memory 256` saved 96 ms on average for 19 extra bytes per game.
-
-![Rustroller at six context budgets. Reducing the budget from 1,024 to 256 MB cut average decode time from 367 to 271 ms and peak renderer memory from 582 to 338 MB.](benchmark/memory.svg)
+For the smallest ZIPs, start with the default of 1,024 MB. Across six Js13kGames entries, switching to [`--memory 256`](benchmark/README.md#choosing-a-memory-budget) reduces decode time by 27% (from 382 ms to 280 ms on average) and increases ZIP size by 0.25% (from 10,746 bytes to 10,773 bytes on average).
 
 ## How Rustroller differs from Roadroller
 
 - **Input and output** — Roadroller normally produces packed JavaScript for a separate compression step. Rustroller reads one HTML file, packs its inline or local JavaScript and compresses the resulting page into a ZIP.
 - **Decoder** — Both tools keep decoder variables inside a function by default. Roadroller offers `--dirty` to allow globals. Rustroller always keeps those variables local so they stay out of the game’s scope.
 - **Prediction** — Rustroller tracks words, punctuation and nested expressions. For example, it remembers the byte before a call’s opening parenthesis while predicting the arguments. At the closing parenthesis it restores the outer punctuation history and remembers which call just ended. Other predictors use character classes and the last byte seen after one, two or three bytes of matching history. A confident mistake lowers the effective observation count more than a near miss, so the predictor can adapt quickly. The mixer learns how much to trust each predictor as it decodes the program.
-- **Parameter search** — Rustroller tests four dictionary sizes with and without a separate model for quoted text. It pairs three sets of byte histories with 13 ways to track patterns such as punctuation and enclosing brackets. It then tunes the mixer’s history, learning rates, observation counts and the order of the predictors in the decoder. Longer searches use prediction errors to choose which predictors to replace. They also test which words to abbreviate and which single-byte marker to assign to each word.
-- **ZIP scoring** — Rustroller ranks complete pages by ZIP size using one iteration of [customized Zopfli](vendor/zopfli/README.md). It keeps up to four distinct pages and encodes 33 rANS terminal states per page in batches, scoring up to 132 candidates at 100 iterations each. The first candidate and all candidates tied for the smallest ZIP advance to 2,000 iterations. Rustroller keeps the smallest ZIP across both passes. Saved builds skip parameter search and use the same 2,000-iteration budget. For typical games, Zopfli splits this budget into eight independently seeded searches on the decoder and compresses the payload once. The reported `selectedIterations` identifies the winning checkpoint across those searches. A value of 100 sets `keptFirst` even when the final pass refined that checkpoint’s Huffman tree.
+- **Parameter search** — Rustroller tests four dictionary sizes with and without a separate model for quoted text. It pairs six sets of byte histories with different ways to track patterns such as punctuation and enclosing brackets. It then tunes the mixer’s history, learning rates, observation counts and predictor order. It also swaps dictionary markers and tests words just outside the dictionary. Longer searches use prediction errors to choose which predictors to replace.
+- **ZIP scoring** — At `-O1`, Rustroller compares up to four pages with 257 rANS terminal states each, or 33 for whole-page compression. Its [custom Zopfli](vendor/zopfli/README.md) searches each decoder with four different seeds and shares the compressed blocks across terminal states. It adds the bit counts for the decoder, game data and closing HTML before rounding to bytes. Longer searches screen models with five or nine terminal states. When different predictor orders make identical predictions, Rustroller can compare 2,048 terminal states once for all those orders. In `--scores`, `screen` shows sizes after the first search at `-O1` and `release` shows the best sizes across all four searches. `selectedIterations` reports the winning checkpoint (24, 48, 72 or 96). `keptFirst` is true when the first checkpoint wins.
 - **Memory** — Roadroller’s default context budget is 150 MiB. Rustroller defaults to 1,024 MB (decimal) for the decoder’s context table. Each entry normally holds a ten-bit prediction and a six-bit count. Zero represents equal odds with no observations, so the browser can use the table immediately. Mixer weights, the prediction cache and the game itself use additional memory.
 
 ## Development
@@ -228,7 +225,7 @@ For the first release, sign in to the GitHub CLI and npm, then run `npm run rele
 
 Once npm trusted publishing is configured, select **Actions → Publish to npm → Run workflow** on `main`, or run `gh workflow run publish.yml --ref main`. Both release paths wait for CI on that commit and publish the exact tarball it tested.
 
-## Use of AI
+## AI usage
 
 Most of Rustroller’s code was written, ported from JavaScript, or optimised, by AI. A human has at least reviewed every line of code generated by a large language model. AI also generated the comparison graphs from measured ZIP sizes, build times and decode times.
 
@@ -237,5 +234,3 @@ Most of Rustroller’s code was written, ported from JavaScript, or optimised, b
 [Kang Seonghoon](https://github.com/lifthrasiir) created [Roadroller](https://github.com/lifthrasiir/roadroller). Rustroller is based on [Roadroller+](https://github.com/burntcustard/roadroller/tree/85f46f296b122648d997a7c015306164153916d0) and includes a port of Simon Lydell’s [js-tokens](https://github.com/lydell/js-tokens). Rustroller, Roadroller, Roadroller+ and js-tokens use the [MIT license](LICENSE.txt). The generated decoder is in the public domain.
 
 Rustroller uses a customized [zopfli-rs](https://github.com/zopfli-rs/zopfli) by [Carol Nichols](https://github.com/carols10cents) and [contributors](https://github.com/zopfli-rs/zopfli/graphs/contributors). [Jyrki Alakuijala, Lode Vandevenne and contributors](https://github.com/google/zopfli/blob/master/CONTRIBUTORS) developed [Google’s original Zopfli](https://github.com/google/zopfli). See the [Apache 2.0 license](vendor/zopfli/COPYING) and [change notice](vendor/zopfli/NOTICE).
-
-The npm package includes `LICENSE.txt` and `THIRD_PARTY_NOTICES.txt`.

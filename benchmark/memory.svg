@@ -41,38 +41,38 @@
 
   <g class="row" transform="translate(0 209)">
     <text class="budget" x="36" y="7">1,024 MB<tspan class="default" dx="7">(default)</tspan></text>
-    <path d="M240 0H449.19"/><use xlink:href="#rust" x="449.19"/><text x="516" y="6">367</text>
-    <path d="M562 0H783.16"/><use xlink:href="#rust" x="783.16"/><text x="838" y="6">582</text>
+    <path d="M240 0H457.74"/><use xlink:href="#rust" x="457.74"/><text x="516" y="6">382</text>
+    <path d="M562 0H784.68"/><use xlink:href="#rust" x="784.68"/><text x="838" y="6">586</text>
     <use xlink:href="#rust" x="884"/><text x="1178" y="6">0</text>
   </g>
   <g class="row" transform="translate(0 259)">
     <text class="budget" x="36" y="7">512 MB</text>
-    <path d="M240 0H419.55"/><use xlink:href="#rust" x="419.55"/><text x="516" y="6">315</text>
-    <path d="M562 0H730.72"/><use xlink:href="#rust" x="730.72"/><text x="838" y="6">444</text>
-    <path d="M884 0H900.72"/><use xlink:href="#rust" x="900.72"/><text x="1178" y="6">+11</text>
+    <path d="M240 0H426.96"/><use xlink:href="#rust" x="426.96"/><text x="516" y="6">328</text>
+    <path d="M562 0H731.1"/><use xlink:href="#rust" x="731.1"/><text x="838" y="6">445</text>
+    <path d="M884 0H907.26"/><use xlink:href="#rust" x="907.26"/><text x="1178" y="6">+15.3</text>
   </g>
   <g class="row" transform="translate(0 309)">
     <text class="budget" x="36" y="7">256 MB</text>
-    <path d="M240 0H394.47"/><use xlink:href="#rust" x="394.47"/><text x="516" y="6">271</text>
-    <path d="M562 0H690.44"/><use xlink:href="#rust" x="690.44"/><text x="838" y="6">338</text>
-    <path d="M884 0H912.42"/><use xlink:href="#rust" x="912.42"/><text x="1178" y="6">+18.7</text>
+    <path d="M240 0H399.6"/><use xlink:href="#rust" x="399.6"/><text x="516" y="6">280</text>
+    <path d="M562 0H689.68"/><use xlink:href="#rust" x="689.68"/><text x="838" y="6">336</text>
+    <path d="M884 0H924.74"/><use xlink:href="#rust" x="924.74"/><text x="1178" y="6">+26.8</text>
   </g>
   <g class="row" transform="translate(0 359)">
     <text class="budget" x="36" y="7">128 MB</text>
-    <path d="M240 0H376.23"/><use xlink:href="#rust" x="376.23"/><text x="516" y="6">239</text>
+    <path d="M240 0H384.78"/><use xlink:href="#rust" x="384.78"/><text x="516" y="6">254</text>
     <path d="M562 0H666.12"/><use xlink:href="#rust" x="666.12"/><text x="838" y="6">274</text>
-    <path d="M884 0H929.3"/><use xlink:href="#rust" x="929.3"/><text x="1178" y="6">+29.8</text>
+    <path d="M884 0H941.76"/><use xlink:href="#rust" x="941.76"/><text x="1178" y="6">+38</text>
   </g>
   <g class="row" transform="translate(0 409)">
     <text class="budget" x="36" y="7">64 MB</text>
-    <path d="M240 0H362.55"/><use xlink:href="#rust" x="362.55"/><text x="516" y="6">215</text>
-    <path d="M562 0H645.98"/><use xlink:href="#rust" x="645.98"/><text x="838" y="6">221</text>
-    <path d="M884 0H983.86"/><use xlink:href="#rust" x="983.86"/><text x="1178" y="6">+65.7</text>
+    <path d="M240 0H372.81"/><use xlink:href="#rust" x="372.81"/><text x="516" y="6">233</text>
+    <path d="M562 0H646.74"/><use xlink:href="#rust" x="646.74"/><text x="838" y="6">223</text>
+    <path d="M884 0H997.54"/><use xlink:href="#rust" x="997.54"/><text x="1178" y="6">+74.7</text>
   </g>
   <g class="row" transform="translate(0 459)">
     <text class="budget" x="36" y="7">32 MB</text>
-    <path d="M240 0H359.13"/><use xlink:href="#rust" x="359.13"/><text x="516" y="6">209</text>
-    <path d="M562 0H643.32"/><use xlink:href="#rust" x="643.32"/><text x="838" y="6">214</text>
-    <path d="M884 0H1053.78"/><use xlink:href="#rust" x="1053.78"/><text x="1178" y="6">+111.7</text>
+    <path d="M240 0H364.83"/><use xlink:href="#rust" x="364.83"/><text x="516" y="6">219</text>
+    <path d="M562 0H644.08"/><use xlink:href="#rust" x="644.08"/><text x="838" y="6">216</text>
+    <path d="M884 0H1080.08"/><use xlink:href="#rust" x="1080.08"/><text x="1178" y="6">+129</text>
   </g>
 </svg>

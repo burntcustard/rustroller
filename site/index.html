@@ -84,9 +84,11 @@ console.log(stats.zipBytes, 'bytes')</code></pre>
         <dt>memory <small>(CLI --memory)</small></dt>
         <dd>Limits the decoder’s context table in whole decimal MB (default 1024 MB). Lower values can speed up decoding at the cost of a larger ZIP. Set this on each build, even when reusing compression parameters.</dd>
         <dt>optimization <small>(CLI -O1, -O2, -OO)</small></dt>
-        <dd>For a fresh search, use <code>1</code> for the fast default, <code>2</code> to aim for a smaller ZIP in under 20 seconds or <code>'max'</code> to search for up to five minutes. All levels reuse saved parameters. The browser uses the fast search.</dd>
+        <dd>For a fresh search, use <code>1</code> for the fast default, <code>2</code> to aim for a smaller ZIP in under 20 seconds or <code>'max'</code> to search until stopped. On the CLI, press Ctrl+C to save the best ZIP and parameters. All levels reuse saved parameters. The browser uses the fast search.</dd>
         <dt>threads <small>(CLI --threads)</small></dt>
         <dd>Limits compression to 1–256 threads. The default of <code>0</code> automatically selects up to 16.</dd>
+        <dt>finish</dt>
+        <dd>Pass an <code>AbortSignal</code> to finish a <code>'max'</code> search and return the best build. Use <code>finish: AbortSignal.timeout(60_000)</code> to stop after one minute.</dd>
         <dt>signal</dt>
         <dd>Pass an <code>AbortSignal</code> to cancel a build from JavaScript.</dd>
       </dl>

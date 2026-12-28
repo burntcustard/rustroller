@@ -43,6 +43,9 @@ pub struct CompressionParams {
     /// Give new observations more weight after large prediction errors.
     pub surprise: bool,
     pub transition_model: bool,
+    /// Predictor slots for a tuned transition mixer. The last learns at double rate.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub transition_selectors: Vec<u8>,
     pub word_model: bool,
 }
 
@@ -70,6 +73,7 @@ impl Default for CompressionParams {
             sparse_selectors: vec![0, 1, 2, 3, 6, 7, 13, 21, 25, 42, 50, 57],
             surprise: false,
             transition_model: false,
+            transition_selectors: vec![],
             word_model: false,
         }
     }
@@ -200,6 +204,16 @@ impl CompressionParams {
     }
 
     fn validate_mixer(&self) -> Result<(), String> {
+        if !self.transition_selectors.is_empty()
+            && (!self.class_models
+                || !self.transition_model
+                || self.history != 3
+                || self.lag3_pairs
+                || self.transition_selectors.len() > 3
+                || self.transition_selectors.iter().any(|&i| i as usize >= self.columns()))
+        {
+            return Err("invalid transition selectors".into());
+        }
         if !(1..=21).contains(&self.precision)
             || !(1..=32767).contains(&self.model_max_count)
             || !(1..=1000).contains(&self.model_recip_base_count)

@@ -5,7 +5,7 @@ use serde_json::json;
 use std::{
     collections::{HashMap, HashSet},
     fs,
-    io::{self, Write},
+    io::{self, Read, Write},
     path::{Path, PathBuf},
 };
 
@@ -18,7 +18,7 @@ const HELP: &str = r#"rustroller index.html [options]
                         Otherwise, save a copy of the finished HTML to this file
   -O1, -01              Fast parameter search (default, targets under 1 second)
   -O2, -02              Thorough parameter search (targets under 20 seconds)
-  -OO                   Search for up to 5 minutes
+  -OO                   Search until Ctrl+C, then save the best ZIP and parameters
   -s, --scores <file>   Write search parameters, ZIP sizes and winners as JSON
   -t, --threads <n>     Limit worker threads used for compression (1–256)
                         Default: 0 (use up to 16 based on available CPUs)
@@ -239,11 +239,23 @@ fn run() -> Result<()> {
     if max_memory_mb == Some(0) {
         return Err("--memory requires a positive number of decimal MB".into());
     }
-    let options =
-        BuildOptions { params, max_memory_mb, threads: number("--threads")?.unwrap_or(0) as usize, optimization };
+    let options = BuildOptions {
+        params,
+        max_memory_mb,
+        threads: number("--threads")?.unwrap_or(0) as usize,
+        optimization,
+        ..Default::default()
+    };
 
+    // Node can't send a catchable SIGINT on Windows. The npm API and benchmark
+    // can leave stdin open after the HTML and close it to request a finish.
+    let input_bytes = if optimization == Optimization::Max {
+        std::env::var("RUSTROLLER_STDIN_BYTES").ok().map(|n| n.parse()).transpose()?
+    } else {
+        None
+    };
     let html = if input == "-" {
-        io::read_to_string(io::stdin())?
+        io::read_to_string(io::stdin().take(input_bytes.unwrap_or(u64::MAX)))?
     } else {
         fs::read_to_string(&input).map_err(|e| format!("{input}: {e}"))?
     };
@@ -257,6 +269,20 @@ fn run() -> Result<()> {
             .chain(text)
             .chain([params_path.as_path(), zip]),
     )?;
+
+    #[cfg(not(target_arch = "wasm32"))]
+    if options.params.is_none() && optimization == Optimization::Max {
+        use std::sync::atomic::Ordering;
+
+        signal_hook::flag::register(signal_hook::consts::SIGINT, options.stop.clone())?;
+        if input_bytes.is_some() {
+            let stop = options.stop.clone();
+            std::thread::Builder::new().spawn(move || {
+                let _ = io::stdin().read(&mut [0]);
+                stop.store(true, Ordering::Relaxed);
+            })?;
+        }
+    }
 
     let result = page
         .pack(&options)

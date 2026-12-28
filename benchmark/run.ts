@@ -1,14 +1,14 @@
 // Build once, time fresh CLI processes and validate the games outside the timer.
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
+import { execFile } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { availableParallelism, cpus, hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { parseArgs } from 'node:util'
+import { parseArgs, promisify } from 'node:util'
 import type { BuildResult } from '../npm/index.ts'
 import { buildCLI, root } from '../tools/cargo.ts'
 import { games, readFixture, readPage, readScript, sha256 } from './fixtures.ts'
-import { checkBrowser, loadSnapshot, mean, median, validate, type Output, type Results } from './validate.ts'
+import { checkBrowser, loadSnapshot, mean, median, validate, type Results } from './validate.ts'
 
 const string = { type: 'string' } as const
 const { values, positionals } = parseArgs({
@@ -26,8 +26,10 @@ if (values.help) {
   [--save NAME] [--compare NAME]
 
 The default is three runs for -O1 and one for -O2 or -OO.
+The benchmark stops each -OO search after five minutes.
 The aliases -01 and -02 also work.
-Multiple runs must produce identical results. Snapshots stay in target/benchmark/.`)
+Repeated -O1 builds must match. Timed searches use the output nearest the median build time.
+Snapshots stay in target/benchmark/.`)
   process.exit(0)
 }
 
@@ -47,7 +49,8 @@ assert(['1', '2', 'O'].includes(level), 'Expected -O1, -O2 or -OO')
 const runs = Number(values.runs ?? (level === '1' ? 3 : 1))
 assert(Number.isSafeInteger(runs) && runs > 0, 'Expected a positive whole number of runs')
 assert.equal(new Set(positionals).size, positionals.length, 'Duplicate game')
-const cases = (positionals.length ? positionals : games).map(game => ({ ...readFixture(game), times: [] as number[] }))
+type Trial = Awaited<ReturnType<typeof trial>>
+const cases = (positionals.length ? positionals : games).map(game => ({ ...readFixture(game), builds: [] as Trial[] }))
 
 function buildArgs(optimization: string) {
   const args = ['index.html', '--threads', values.threads ?? '8', '--memory', values.memory ?? '1024']
@@ -61,20 +64,25 @@ const config = {
 }
 const before = values.compare === undefined ? undefined : loadSnapshot(snapshot(values.compare), config)
 const exe = buildCLI()
+const run = promisify(execFile)
 
-function trial(test: { title: string, html: string, source: string }, optimization: string) {
+async function trial(test: { title: string, html: string, source: string }, optimization: string) {
   const flags = buildArgs(optimization)
   // An empty working directory starts a fresh search without saved parameters.
   const cwd = mkdtempSync(join(tmpdir(), 'rustroller-'))
+  let timer: NodeJS.Timeout | undefined
   try {
     writeFileSync(join(cwd, 'input.js'), test.source)
     writeFileSync(join(cwd, 'index.html'), test.html)
 
     const start = performance.now()
-    const result = spawnSync(exe, flags, { cwd })
+    const env = { ...process.env }
+    // The game comes from a file, so the entire stdin pipe is available for the stop request.
+    if (optimization === 'O') env.RUSTROLLER_STDIN_BYTES = '0'
+    const job = run(exe, flags, { cwd, env, encoding: 'buffer' })
+    if (optimization === 'O') timer = setTimeout(() => job.child.stdin?.end(), 300_000)
+    const result = await job
     const ms = performance.now() - start
-    if (result.error) throw result.error
-    assert.equal(result.status, 0, test.title + ' failed: ' + (result.stderr.toString() || result.signal))
 
     const stats: BuildResult['stats'] = JSON.parse(result.stderr.toString())
     const zip = readFileSync(join(cwd, 'packed.zip'))
@@ -82,47 +90,51 @@ function trial(test: { title: string, html: string, source: string }, optimizati
     assert(page.equals(result.stdout), test.title + ' ZIP and HTML differ')
     assert.equal(stats.zipBytes, zip.length)
     assert(stats.probes > 0, test.title + ' skipped the parameter search')
-    // A better set of parameters from an extended search gets its own final ZIP pass.
-    assert(stats.candidates === 132 || (optimization !== '1' && stats.candidates === 1), test.title + ' unexpected candidate count')
+    // The games share decoder blocks across offsets. The deferred
+    // handler needs whole-page compression for each offset.
+    const offsets = 'game' in test ? 257 : 33
+    assert.equal(stats.candidates, optimization === '1' ? 4 * offsets : 1, test.title + ' unexpected candidate count')
     assert.equal(stats.memoryMB, Number(values.memory ?? 1024))
     assert(stats.contextBytes > 0 && stats.contextBytes <= stats.memoryMB * 1_000_000)
 
     const output = { zipBytes: zip.length, zipHash: sha256(zip), htmlHash: sha256(page), contextBytes: stats.contextBytes }
     return { ms, page, output }
   } finally {
+    clearTimeout(timer)
     rmSync(cwd, { recursive: true, force: true })
   }
 }
 
-const pages = new Map<string, Buffer>()
-const outputs: Record<string, Output> = {}
 for (let run = 0; run < runs; run++) {
   for (let i = 0; i < cases.length; i++) {
     const test = cases[(i + run) % cases.length]
-    const { game, title } = test
-    const { ms, page, output } = trial(test, level)
-    test.times.push(ms)
-
-    if (run === 0) {
-      pages.set(game, page)
-      outputs[game] = output
-    } else {
-      assert.deepEqual(output, outputs[game], title + ' produced inconsistent output')
-    }
+    const { title, builds } = test
+    const build = await trial(test, level)
+    const { ms, output } = build
+    if (level === '1' && run > 0) assert.deepEqual(output, builds[0].output, title + ' produced inconsistent output')
+    builds.push(build)
     console.log(`[${run + 1}/${runs}] ${title}  ${output.zipBytes} bytes  ${ms.toFixed(0)} ms`)
   }
 }
 
+const pages = new Map<string, Buffer>()
 const results: Results = {}
-for (const { game, title, source, html, times } of cases) {
-  validate(title, source, readScript(html, pages.get(game)!))
-  results[game] = { ...outputs[game], ms: median(times) }
+for (const { game, title, source, html, builds } of cases) {
+  // A timed search can fit another batch. Check every distinct page and
+  // pair the reported ZIP with the run used for browser measurements.
+  for (const page of new Map(builds.map(b => [b.output.htmlHash, b.page])).values()) {
+    validate(title, source, readScript(html, page))
+  }
+  builds.sort((a, b) => a.ms - b.ms)
+  const { page, output } = builds[Math.floor((runs - 1) / 2)]
+  pages.set(game, page)
+  results[game] = { ...output, ms: median(builds.map(b => b.ms)) }
 }
 
 console.log('Verified ZIPs and decoded scripts')
 if (values.browser) {
   // This fixture checks the handler only. Don't spend a second search budget on it.
-  const { page } = trial({
+  const { page } = await trial({
     title: 'Deferred handler',
     html: '<script defer data-value="ready" src="input.js"></script><button onclick="launch()">Go</button>',
     source: 'const value=document.currentScript.dataset.value,button=document.querySelector("button"),launch=()=>button.textContent=value'

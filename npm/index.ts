@@ -27,8 +27,11 @@ export interface BuildOptions {
   threads?: number
   /** Positive whole-number context budget in decimal MB (default 1024). Lower values can speed up decoding at a cost in ZIP bytes. */
   memory?: number
-  /** Fresh search level. 1 is fast (default), 2 is thorough and 'max' searches for up to five minutes. */
+  /** Fresh search level. 1 is fast (default), 2 is thorough and 'max' searches until stopped. */
   optimization?: 1 | 2 | 'max'
+  /** Trigger this signal to finish a 'max' search and resolve with the best build. */
+  finish?: AbortSignal
+  /** Cancel the call and reject the promise. */
   signal?: AbortSignal
 }
 
@@ -47,27 +50,31 @@ export interface BuildResult {
     /** Nominal byte length of the browser context table. */
     contextBytes: number
     memoryMB: number
-    /** Microseconds spent on the final Zopfli pass. */
+    /** Microseconds spent scoring all offsets and emitting the winning DEFLATE stream. */
     finishMicros: number
     /** Winning Zopfli checkpoint, including cumulative work across seeded searches. */
     selectedIterations: number
     /** Thread count for the compression pass that produced the winning ZIP. */
     threads: number
-    /** Entries in the search rounds, including verified refinements. Zero for a rebuild. */
+    /** Retained entries in the search rounds, including verified refinements. Zero for a rebuild. */
     probes: number
+    /** Candidates that received the full ZIP search. */
     finalists: number
     ansOffset: number
-    /** True when the winning checkpoint was 100, including any final Huffman refinement. */
+    /** True when the first 24-iteration search won after Huffman refinement. */
     keptFirst: boolean
     encoder: 'rust'
     scorer: 'rust'
   }
 }
 
-function run(args: string[], source: string | Uint8Array, cwd: string, signal?: AbortSignal) {
+function run(args: string[], source: string | Uint8Array, cwd: string, { optimization, signal, finish }: BuildOptions) {
   return new Promise<Omit<BuildResult, 'zip'>>((resolve, reject) => {
+    // Keep the pipe open after the HTML so closing it can finish a search on every platform.
+    const env = { ...process.env }
+    if (optimization === 'max') env.RUSTROLLER_STDIN_BYTES = String(Buffer.byteLength(source))
     const child = execFile(executable, args, {
-      cwd, signal, windowsHide: true, encoding: 'utf8', maxBuffer: 128 * 1024 * 1024
+      cwd, env, signal, windowsHide: true, encoding: 'utf8', maxBuffer: 128 * 1024 * 1024
     }, (err, stdout, stderr) => {
       if (err) return reject(err)
       try {
@@ -82,7 +89,14 @@ function run(args: string[], source: string | Uint8Array, cwd: string, signal?: 
     child.stdin?.on('error', (error: NodeJS.ErrnoException) => {
       if (error.code !== 'EPIPE') reject(error)
     })
-    child.stdin?.end(source)
+    if (optimization === 'max' && !finish?.aborted) {
+      child.stdin?.write(source)
+      const stop = () => child.stdin?.end()
+      finish?.addEventListener('abort', stop, { once: true })
+      child.once('close', () => finish?.removeEventListener('abort', stop))
+    } else {
+      child.stdin?.end(source)
+    }
   })
 }
 
@@ -98,7 +112,8 @@ export async function pack(html: string | Uint8Array, options: BuildOptions = {}
   // UTF-8 encoding silently replaces unpaired surrogates with U+FFFD.
   if (typeof html === 'string' && !html.isWellFormed()) throw new TypeError('Unpaired surrogate in HTML source')
 
-  const { threads, memory, optimization, signal } = options
+  const { threads, memory, optimization, signal, finish } = options
+  if (finish !== undefined && !(finish instanceof AbortSignal)) throw new TypeError('Expected an AbortSignal for finish')
   const args: string[] = []
   if (optimization !== undefined) {
     if (optimization !== 1 && optimization !== 2 && optimization !== 'max') {
@@ -116,7 +131,7 @@ export async function pack(html: string | Uint8Array, options: BuildOptions = {}
   const temp = await mkdtemp(resolve(tmpdir(), 'rustroller-'))
   try {
     const archive = join(temp, 'packed.zip')
-    const result = await run(['-', '-o', archive, ...args], html, cwd, signal)
+    const result = await run(['-', '-o', archive, ...args], html, cwd, { optimization, signal, finish })
     const zip = await readFile(archive)
     if (result.stats.zipBytes !== zip.length) throw new Error('Rustroller ZIP length mismatch')
     return { ...result, zip }

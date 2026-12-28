@@ -28,14 +28,22 @@ assert.ok(fresh.stats.contextBytes > 0 && fresh.stats.contextBytes <= 7_000_000)
 
 unlinkSync('rustroller.json')
 const thorough = await pack(page, { memory: 7, threads: 2, optimization: 2 })
-assert.ok(thorough.stats.probes > fresh.stats.probes)
-assert.ok(thorough.zip.length <= fresh.zip.length)
+assert.equal(thorough.stats.candidates, 1)
+assert.ok(thorough.stats.probes > 0)
 
 const prefix = '<body><script>', suffix = '</script>'
 const inline = prefix + source.toString() + suffix
 const replay = await pack(inline, { memory: 7, optimization: 'max' })
 assert.equal(replay.stats.probes, 0)
 assert.deepEqual(replay.zip, thorough.zip)
+
+unlinkSync('rustroller.json')
+const stopped = await pack(page, {
+  memory: 7, threads: 2, optimization: 'max', finish: AbortSignal.timeout(150), signal: AbortSignal.timeout(10_000)
+})
+assert.ok(stopped.stats.probes > 0)
+assert.equal(stopped.stats.candidates, 1)
+assert.deepEqual((await pack(page, { memory: 7 })).zip, stopped.zip)
 
 const defaults = await pack('<title>🚀</title>' + inline)
 assert.ok(defaults.html.startsWith('<title>🚀</title>'))

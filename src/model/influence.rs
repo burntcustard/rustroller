@@ -32,17 +32,17 @@ impl Features<'_> {
         for (t, &b) in self.input.iter().enumerate().rev() {
             let prev = if t >= 1 { self.input[t - 1] as usize } else { 0 };
             let prev2 = if t >= 2 { self.input[t - 2] as usize } else { 0 };
-            let (class, stack) = self.history_rows[t];
+            let [pair, class, stack] = self.history_rows[t].map(usize::from);
             for bit in (0..7).rev() {
                 let i = t * 7 + bit;
                 let prefix = (128 | b as usize) >> (7 - bit);
                 let keys = [
-                    8192 + class as usize,
-                    4096 + stack as usize,
+                    8192 + class,
+                    4096 + stack,
                     128 + prev,
                     16384 + (prev * 128 + prev2),
                     prefix,
-                    32768 + prev * 128 + prefix,
+                    32768 + ((pair + prefix) & 32767),
                 ];
                 let mut x = [0f32; 32];
                 for j in 0..cols.len() {
@@ -66,7 +66,11 @@ impl Features<'_> {
                 let g = -e - v / lr * future;
                 tape[i] = [e / lr, g, v.sqrt()];
                 for &r in &keys {
-                    let k = if (128..256).contains(&r) { g * 0.5 } else { g };
+                    let k = match r {
+                        128..256 => g * 0.5,
+                        32768.. => g * 2.,
+                        _ => g,
+                    };
                     for j in 0..32 {
                         adj[r][j] += x[j] * k;
                     }
@@ -83,16 +87,16 @@ impl Features<'_> {
             let (mut prev, mut prev2) = (0usize, 0usize);
             let mut linear = 0f64;
             for (t, &b) in self.input.iter().enumerate() {
-                let (class, stack) = self.history_rows[t];
-                let a = 8192 + class as usize;
-                let c = 4096 + stack as usize;
+                let [pair, class, stack] = self.history_rows[t].map(usize::from);
+                let a = 8192 + class;
+                let c = 4096 + stack;
                 let d = 128 + prev;
                 let f = 16384 + (prev * 128 + prev2);
-                let mut weight = w[a] + w[c] + 0.15 + w[d] + w[f];
+                let mut weight = w[a] + w[c] + 0.14 + w[d] + w[f];
                 for bit in 0..7 {
                     let i = t * 7 + bit;
                     let prefix = (128 | b as usize) >> (7 - bit);
-                    let tr = 32768 + prev * 128 + prefix;
+                    let tr = 32768 + ((pair + prefix) & 32767);
                     let x = odds[col[i] as usize] as f32;
                     let [e, g, stddev] = tape[i];
                     let z = (weight + w[prefix] + w[tr]) * x;
@@ -104,7 +108,7 @@ impl Features<'_> {
                     w[d] += u / 2.;
                     w[f] += u;
                     w[prefix] += u;
-                    w[tr] += u;
+                    w[tr] += u * 2.;
                     weight += u * 3.5;
                 }
                 prev2 = prev;

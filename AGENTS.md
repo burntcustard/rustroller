@@ -25,14 +25,11 @@ Use **options** and **parameters** when the context is clear. Use `BuildOptions`
 
 ## Code that must stay in sync
 
-- `npm/index.ts` expects HTML on stdout and a single JSON summary on stderr from `src/main.rs`. Extra logging breaks this contract. Keep CLI help and README options aligned.
-- `lexer.rs` and `prepare.rs` must preserve token boundaries, significant newlines and raw tagged templates. Keep decoder temporaries scoped inside the generated function. `pack.rs` uses a fresh classic script for HTML handlers and deferred execution so global bindings and `document.currentScript` work.
-- `model.rs` and `rans.rs` must match the generated decoder bit for bit. Preserve 32-bit wrapping, floating-point operation order and context rounding. `--memory` limits the browser context table in decimal MB.
-- `optimize.rs` compares dictionary sizes and quote handling together, then combines byte histories with structured predictors before tuning mixer history, learning rates and counts. Fresh searches use 14-bit rANS precision. Keep the selector order in `render.rs` aligned with `model.rs` for every combination of class, successor, sparse and word models. Update `CompressionParams::can_reuse` whenever a new parameter changes the prepared input, a column's predictions or the mixer history rows.
-- Native `-O2` and `-OO` start with the complete `-O1` build. The estimates in `refine.rs`, `model/influence.rs` and Zopfli’s `order.rs` only choose trials. Rebuild reordered parameters with the exact mixer and ZIP writer before accepting an improvement. Check the time budget between batches.
-- The full model can replace its first 17 selectors. The decoder folds the first eight to character classes and uses slots 1 and 3 for mixer history. Keep `GROUPS`, `valid_contexts` and the JavaScript round-trip tests aligned. Dictionary order stores ranks in the current program’s word list. A rebuild after a source edit must handle fewer words or available markers.
-- `pack.rs` screens up to four distinct pages × 33 rANS offsets at 100 Zopfli iterations. Candidate zero and all tied winners advance to 2,000 iterations. Saved builds use the same 2,000-iteration budget with internal checkpoints, including 100. Eligible six-bit payloads use eight independently seeded runs of 250 iterations.
-- Keep candidate order deterministic across thread counts. Equal sizes favour the first candidate and the latest checkpoint within a candidate. [Vendored Zopfli](vendor/zopfli/README.md) emits raw DEFLATE. `archive.rs` verifies and wraps the winning stream without recompressing it.
+- On success, `npm/index.ts` expects HTML on stdout and one JSON summary on stderr. Keep CLI help and README options aligned.
+- Keep `model.rs` and `rans.rs` bit-for-bit consistent with the decoder in `render.rs`, including selector order and rounding. If the payload alphabet or delimiters change, check that `vendor/zopfli/src/deflate.rs` still recognises the payload.
+- When changing compression parameters, review `CompressionParams::can_reuse`. Check that shared predictions give the same result as computing them from scratch.
+- Use estimates to choose trials. Compare complete ZIPs to choose the winner. For a fixed set of trials, thread count must not affect the result.
+- Drive exploration by candidate count. Keep `-OO` running until stopped, then return the smallest verified ZIP. The five-minute cutoff belongs in the benchmark runner.
 
 ## Checking changes
 
@@ -46,7 +43,7 @@ npm run benchmark -- --runs 5 --threads 0 --browser --save before
 npm run benchmark -- --runs 5 --threads 0 --browser --compare before
 ```
 
-[Benchmarks](benchmark/README.md) use fresh directories and default to eight threads. Build snapshots stay in ignored `target/benchmark/`. Keep the browser tables separately. All charts use the same five-run medians for the CLI defaults (`--threads 0`). For Unicorn Mining Co, also time five fresh `-O2` builds and one five-minute `-OO` search. For the Optimized point, time five rebuilds in the same directory using the saved `-OO` parameters. Verify that each ZIP is byte-identical to the fresh ZIP and use the median rebuild time.
+[Benchmarks](benchmark/README.md) use fresh directories and default to eight threads. Build snapshots stay in ignored `target/benchmark/`. Keep the browser tables separately. All charts use the same five-run medians for the CLI defaults (`--threads 0`). For Unicorn Mining Co, also time five fresh `-O2` builds and one five-minute `-OO` search. For the Optimized point, time five rebuilds in the same directory using the [best saved parameters](benchmark/unicorn-mining-co/optimized.json) from `-OO` or a longer search. Keep that file in sync with the chart. Verify that each ZIP is byte-identical to the build that supplied the parameters and use the median rebuild time.
 
 ## Distribution and charts
 

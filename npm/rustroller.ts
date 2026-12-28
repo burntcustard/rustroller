@@ -8,9 +8,12 @@ child.on('error', error => {
   process.exitCode = 1
 })
 
-for (const sig of ['SIGINT', 'SIGTERM'] as const) {
-  process.once(sig, () => child.kill(sig))
-}
+// Windows delivers console Ctrl+C to both processes. Calling kill('SIGINT')
+// there would terminate the child before it could save the best ZIP.
+process.once('SIGINT', () => {
+  if (process.platform !== 'win32') child.kill('SIGINT')
+})
+process.once('SIGTERM', () => child.kill('SIGTERM'))
 
 child.on('exit', (code, signal) => {
   process.exitCode = code ?? (signal === 'SIGINT' ? 130 : signal === 'SIGTERM' ? 143 : 1)

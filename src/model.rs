@@ -8,7 +8,7 @@ mod influence;
 // Keep adjacent seven-bit symbols close, then leave room for bit prefixes
 // and the quote offset. Both multipliers were chosen by measuring ZIPs.
 pub(crate) const HASH_MULTIPLIER: u32 = 137;
-pub(crate) const WORD_MULTIPLIER: u32 = 263;
+pub(crate) const WORD_MULTIPLIER: u32 = 97;
 pub(crate) const QUOTE_OFFSET: u32 = 999_999;
 
 struct History {
@@ -139,9 +139,9 @@ fn next_word(word: u32, byte: u8) -> u32 {
 // The predictor learns at a different resolution from the final rANS
 // probability. Ten bits leave six for the observation count in the decoder.
 pub(crate) const SCALE: u32 = 1024;
-// At this scale a near-total miss keeps two observations and an even
-// prediction keeps four. Smaller errors preserve more of the history.
-pub(crate) const SURPRISE_LIMIT: u32 = 1850;
+// In units of 10,000 to match the decoder's compact exponent notation.
+// A near-total miss keeps two observations and an even prediction keeps six.
+pub(crate) const SURPRISE_LIMIT: u32 = 137;
 
 // Rust and JavaScript math libraries can disagree by a few ULPs. At 1e9
 // adjacent doubles are 2^-23 apart. Round the odds and the input to exp
@@ -162,7 +162,7 @@ pub struct Features<'a> {
     input: &'a [u8],
     columns: Vec<Column>,
     values: Vec<u16>,
-    history_rows: Vec<(u16, u16)>,
+    history_rows: Vec<[u16; 3]>,
     pub quotes: Vec<u8>,
 }
 
@@ -173,10 +173,10 @@ fn zeros<T: Default + Clone>(n: usize) -> Result<Vec<T>, String> {
     Ok(values)
 }
 
-// Map each column's sparse context space into 32-cell pages. Tag each
-// page once and initialize all 32 predictions together on its first use.
-// The low 24 bits hold the page index, at most 2^21 for 26 context bits.
-const PAGE: usize = 32;
+// Map each column's sparse context space into 128-cell pages. Tag each
+// page once and initialize all 128 predictions together on its first use.
+// The low 24 bits hold the page index, at most 2^19 for 26 context bits.
+const PAGE: usize = 128;
 
 #[derive(Default)]
 struct Table<T> {
@@ -191,9 +191,8 @@ impl<T: Default + Clone> Table<T> {
             self.pages.fill(0);
             self.tag = 0;
         }
-        if self.cells.len() < cells {
-            self.cells = zeros(cells)?;
-        }
+        self.cells.clear();
+        self.cells.try_reserve_exact(cells).map_err(|e| e.to_string())?;
         if self.pages.len() != pages {
             self.pages = zeros(pages)?;
         }
@@ -224,9 +223,9 @@ impl Predictor {
         let len = input.len().checked_mul(7 * columns.len()).ok_or("input too long")?;
         let size = 1usize << params.context_bits;
 
-        // The first five prefixes lie in 1..=31 and touch at most two 32-cell
-        // pages, even across a wrap. Each remaining prefix can add one page.
-        let cells = size.min(input.len().saturating_mul(4 * PAGE));
+        // All seven prefixes lie in 1..=127 and touch at most two pages,
+        // even when the context wraps around the end of the table.
+        let cells = size.min(input.len().saturating_mul(2 * PAGE));
         let pages = if cells < size { size / PAGE } else { 0 };
 
         let contexts = Contexts::new(input, params);
@@ -281,14 +280,15 @@ impl Predictor {
         } else {
             fill(self, &columns, &mut values)?;
         }
-        // The decoder reuses these two hashes from the selector loop.
+        // The decoder reuses these three hashes from the selector loop.
         // A candidate can share predictions but use a different mixer history.
         let history_rows = if params.class_models {
-            let [a, b] = params.history_columns();
+            let [pair, class, bracket] = params.history_columns();
             contexts
-                .hashes(a)
-                .zip(contexts.hashes(b))
-                .map(|(class, bracket)| ((class & 8191) as u16, (bracket & 4095) as u16))
+                .hashes(pair)
+                .zip(contexts.hashes(class))
+                .zip(contexts.hashes(bracket))
+                .map(|((pair, class), bracket)| [pair as u16, (class & 8191) as u16, (bracket & 4095) as u16])
                 .collect()
         } else {
             Vec::new()
@@ -303,14 +303,14 @@ impl Predictor {
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub(crate) enum Property {
-    Open = b's',
-    Kind = b'o',
-    Closed = b'i',
+    Open = b'e',
+    Kind = b'n',
+    Closed = b't',
     Punctuation = b'x',
-    Word = b'w',
+    Word = b'a',
     Byte = b' ',
-    Pair = b'p',
-    Triple = b't',
+    Pair = b'l',
+    Triple = b'i',
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -334,7 +334,8 @@ impl Column {
     }
 }
 
-// These columns also supply the two history rows in the mixer.
+// These columns also supply the mixer histories.
+const PAIR_HISTORY: Column = Column::classes(&[], 3);
 const CLASS_HISTORY: Column = Column::classes(&[], 7);
 const BRACKET_HISTORY: Column = Column::classes(&[Property::Open], 1);
 
@@ -413,15 +414,15 @@ impl CompressionParams {
                 }))
     }
 
-    fn history_columns(&self) -> [Column; 2] {
+    fn history_columns(&self) -> [Column; 3] {
         match self.context_selectors.as_slice() {
-            [_, a, _, b, ..] => [Column::context(*a), Column::context(*b)],
-            _ => [CLASS_HISTORY, BRACKET_HISTORY],
+            [pair, class, _, bracket, ..] => [*pair, *class, *bracket].map(Column::context),
+            _ => [PAIR_HISTORY, CLASS_HISTORY, BRACKET_HISTORY],
         }
     }
 
     // One ordered list drives the Rust predictor and the JS selector string.
-    // The mixer reads columns 1 and 3 even when the search changes them.
+    // The mixer reads columns 0, 1 and 3 even when the search changes them.
     pub(crate) fn predictors(&self) -> impl Iterator<Item = Column> + '_ {
         use Property::*;
         let class = self.class_models;
@@ -429,7 +430,7 @@ impl CompressionParams {
         let byte = self.byte_successor;
         let pair = self.pair_successor;
         [
-            (class, Column::classes(&[], 3)),
+            (class, PAIR_HISTORY),
             (class, CLASS_HISTORY),
             (class, Column::classes(&[], 255)),
             (class, BRACKET_HISTORY),
@@ -479,7 +480,8 @@ impl CompressionParams {
         // so a confident mistake adapts faster than a near tie.
         let mut count = (count + 1).min(self.model_max_count);
         if self.surprise {
-            count = count.min(1 + (SURPRISE_LIMIT / delta.unsigned_abs().max(1)) as u16);
+            let error = delta.unsigned_abs().pow(2).max(1);
+            count = u32::from(count).min(1 + SURPRISE_LIMIT * 10_000 / error) as u16;
         }
         // The signed conversion rounds towards one half, just as in the decoder.
         let next = f64::from(p as i32 - half) + f64::from(delta) / (f64::from(count) + base);
@@ -498,31 +500,36 @@ impl CompressionParams {
         let mask = (1usize << self.context_bits) - 1;
         let Table { cells, pages, tag } = table;
         for (col, &column) in columns.iter().enumerate() {
-            let mut next = 0;
+            cells.clear();
             *tag += 1;
             let owner = u32::from(*tag);
             if pages.is_empty() {
-                cells[..=mask].fill(initial);
+                cells.resize(mask + 1, initial);
             }
             // Write each model contiguously instead of striding across the whole matrix.
             let mut index = col * contexts.data.len() * 7;
 
             for (&byte, h) in contexts.data.iter().zip(contexts.hashes(column)) {
                 let symbol = 128 + u32::from(byte);
-                for k in (0..7).rev() {
-                    let bit = (byte >> k & 1) as u32;
-                    let prefix = symbol >> (k + 1);
-                    let mut address = h.wrapping_add(prefix) as usize & mask;
+                let [lo, hi] = [h, h.wrapping_add(127)].map(|key| {
+                    let address = key as usize & mask;
                     if !pages.is_empty() {
                         let page = &mut pages[address / PAGE];
                         if *page >> 24 != owner {
-                            *page = (owner << 24) | next;
-                            cells[next as usize * PAGE..][..PAGE].fill(initial);
-                            next += 1;
+                            *page = (owner << 24) | (cells.len() / PAGE) as u32;
+                            cells.resize(cells.len() + PAGE, initial);
                         }
-                        address = (*page as usize & 0xffffff) * PAGE + address % PAGE;
+                        (*page as usize & 0xffffff) * PAGE
+                    } else {
+                        address & !(PAGE - 1)
                     }
-
+                });
+                for k in (0..7).rev() {
+                    let bit = (byte >> k & 1) as u32;
+                    let prefix = symbol >> (k + 1);
+                    let address = h as usize % PAGE + prefix as usize;
+                    let start = if address < PAGE { lo } else { hi };
+                    let address = (start + address % PAGE) & mask;
                     let slot = &mut cells[address];
                     let state = (*slot).into();
                     out[index] = (state & (SCALE - 1)) as u16;
@@ -545,18 +552,25 @@ impl Features<'_> {
             && params.transition_model
             && !params.lag3_pairs
             && params.pair_recip_learning_rate == params.recip_learning_rate;
-        match params.columns() {
-            29 if compact => self.mix_width::<29, true>(params),
-            30 if compact => self.mix_width::<30, true>(params),
-            27 => self.mix_width::<27, false>(params),
-            28 => self.mix_width::<28, false>(params),
-            29 => self.mix_width::<29, false>(params),
-            30 => self.mix_width::<30, false>(params),
-            _ => self.mix_width::<0, false>(params),
+        match (params.columns(), compact, params.transition_selectors.len()) {
+            (30, true, 2) => self.mix_width::<30, true, 2>(params),
+            (30, true, 3) => self.mix_width::<30, true, 3>(params),
+            (_, _, 2) => self.mix_width::<0, false, 2>(params),
+            (_, _, 3) => self.mix_width::<0, false, 3>(params),
+            (29, true, _) => self.mix_width::<29, true, 1>(params),
+            (30, true, _) => self.mix_width::<30, true, 1>(params),
+            (27, _, _) => self.mix_width::<27, false, 1>(params),
+            (28, _, _) => self.mix_width::<28, false, 1>(params),
+            (29, _, _) => self.mix_width::<29, false, 1>(params),
+            (30, _, _) => self.mix_width::<30, false, 1>(params),
+            _ => self.mix_width::<0, false, 1>(params),
         }
     }
 
-    fn mix_width<const WIDTH: usize, const COMPACT: bool>(&self, params: &CompressionParams) -> Vec<i32> {
+    fn mix_width<const WIDTH: usize, const COMPACT: bool, const ROWS: usize>(
+        &self,
+        params: &CompressionParams,
+    ) -> Vec<i32> {
         let transition_model = COMPACT || params.transition_model;
         let lag3_pairs = !COMPACT && params.lag3_pairs;
         let half_log_odds = &*ODDS;
@@ -567,9 +581,11 @@ impl Features<'_> {
         // Give each pair involving the third byte back its own mixer weights.
         let mut skip_pairs = vec![0.; pair_cells];
         let mut old_pairs = vec![0.; pair_cells];
-        let mut transitions = vec![0.; if transition_model { 128 * 128 * m } else { m }];
         let mut prefixes = vec![0.; 128 * m];
         let class_rows = COMPACT || params.history == 3 && params.class_models;
+        let folded = class_rows && !lag3_pairs;
+        let transition_rows = if folded { 32768 } else { 16384 };
+        let mut transitions = vec![0.; if transition_model { transition_rows * m } else { m }];
         let rows = if class_rows {
             8192
         } else if params.history > 0 {
@@ -584,7 +600,7 @@ impl Features<'_> {
         let theta = 2i32 << params.precision;
         let lr = params.recip_learning_rate as f64;
         let ratio = if COMPACT { 1. } else { lr / params.pair_recip_learning_rate as f64 };
-        let bias = if params.mixer_bias { 0.15 } else { 0. };
+        let bias = if params.mixer_bias { 0.14 } else { 0. };
         let (mut prev, mut older) = (0, 0);
         let stride = self.input.len() * 7;
         let columns: Vec<_> = params
@@ -597,16 +613,29 @@ impl Features<'_> {
         debug_assert_eq!(columns.len(), m);
         let mut odds = vec![0.; m];
         let mut combined = vec![0.; m];
+        // These keys affect the mix, never the predictions. Derive them here
+        // so every transition trial can use the same matrix of columns.
+        let mut hashes = Vec::new();
+        if ROWS > 1 || params.transition_selectors.first().is_some_and(|&x| x != 0) {
+            let contexts = Contexts::new(self.input, params);
+            hashes.resize(self.input.len(), [0u16; ROWS]);
+            for (i, &slot) in params.transition_selectors.iter().enumerate() {
+                let col = params.predictors().nth(slot as usize).unwrap();
+                for (row, h) in hashes.iter_mut().zip(contexts.hashes(col)) {
+                    row[i] = h as u16;
+                }
+            }
+        }
 
         for (position, &byte) in self.input.iter().enumerate() {
             let lag = |n: usize| if position >= n { self.input[position - n] as usize } else { 0 };
-            let (extra, stack_index) = if class_rows {
-                let (class, bracket) = self.history_rows[position];
-                (usize::from(class) * m, usize::from(bracket) * m)
+            let (extra, stack_index, pair) = if class_rows {
+                let [pair, class, bracket] = self.history_rows[position].map(usize::from);
+                (class * m, bracket * m, pair)
             } else if params.history == 0 {
-                (0, 0)
+                (0, 0, 0)
             } else {
-                (lag(params.history as usize) * m, 0)
+                (lag(params.history as usize) * m, 0, 0)
             };
             let global = &mut contextual[extra..][..m];
             let stack = &mut stack_weights[stack_index..][..m];
@@ -623,23 +652,31 @@ impl Features<'_> {
             for i in 0..m {
                 combined[i] = global[i] + stack[i] + bias + char_row[i] + pair_row[i];
             }
+            // Folded transitions combine two character classes with the bits
+            // decoded so far. With lag-three pairs, keep the upper half
+            // of each 256-row group free for the extra pair weights.
+            let base = if folded { pair } else { prev * 128 };
+            let keys = if hashes.is_empty() { [base; ROWS] } else { hashes[position].map(usize::from) };
             let mut prefix = 1;
             for k in (0..7).rev() {
                 let bit = (byte >> k) & 1;
                 let prefix_row = &mut prefixes[prefix * m..][..m];
-                let start = if transition_model { (prev * 128 + prefix) * m } else { 0 };
-                let transition = &mut transitions[start..start + m];
+                let rows = keys.map(|key| if transition_model { ((key + prefix) & 32767) * m } else { 0 });
+                let start = rows[ROWS - 1];
+                let transition = &transitions[start..start + m];
 
                 // Gather the odds once for both the ordered sum and the weight updates.
                 let index = position * 7 + (6 - k);
-                for (x, col) in odds.iter_mut().zip(&columns) {
-                    *x = half_log_odds[col[index] as usize];
-                }
                 let mut logit = 0.;
                 let mut last = 0.;
                 // Match the decoder's addition order exactly, including rounding.
-                for (i, &x) in odds.iter().enumerate() {
-                    let weight = combined[i] + prefix_row[i];
+                for (i, slot) in odds.iter_mut().enumerate() {
+                    let x = half_log_odds[columns[i][index] as usize];
+                    *slot = x;
+                    let mut weight = combined[i] + prefix_row[i];
+                    for &row in &rows[..ROWS - 1] {
+                        weight += transitions[row + i];
+                    }
                     last = (weight + if COMPACT { transition[i] } else { transition[i] + skip[i] + old[i] }) * x;
                     logit -= last;
                 }
@@ -665,7 +702,11 @@ impl Features<'_> {
                     combined[i] = global[i] + stack[i] + bias + char_row[i] + pair_row[i];
                     prefix_row[i] += delta;
                     if transition_model {
-                        transition[i] += delta;
+                        // Different keys can alias. Apply both updates in decoder order.
+                        for &row in &rows[..ROWS - 1] {
+                            transitions[row + i] += delta;
+                        }
+                        transitions[start + i] += if folded { delta * 2. } else { delta };
                     }
                     if lag3_pairs {
                         skip[i] += delta;
@@ -682,7 +723,7 @@ impl Features<'_> {
 
 #[test]
 fn paged_predictions_match_dense_across_tag_wrap() {
-    let input = b"let a='abc';a+=a;".repeat(64);
+    let input = b"let a='abc';a+=a;".repeat(48);
     // Use a dense reference table and compute its updates directly.
     let contexts = Contexts::new(&input, &CompressionParams::initial_search(1));
     let mut predictor = Predictor::default();
@@ -709,6 +750,7 @@ fn paged_predictions_match_dense_across_tag_wrap() {
             assert_eq!(actual.values, expected);
         }
     }
+    assert!(!predictor.compact.pages.is_empty() && !predictor.wide.pages.is_empty());
 }
 
 #[test]
@@ -719,6 +761,7 @@ fn shared_columns_match_independent_predictions() {
     base.sparse_selectors.push(513); // 31 columns leave a partial group on the last worker.
     let shared = predictor.features(&base, &data, 1).unwrap();
     // The decoder reuses these exact selector slots for mixer rows.
+    assert!(shared.columns[0] == PAIR_HISTORY);
     assert!(shared.columns[1] == CLASS_HISTORY);
     assert!(shared.columns[3] == BRACKET_HISTORY);
     let mut custom = base.clone();
@@ -734,6 +777,9 @@ fn shared_columns_match_independent_predictions() {
     assert_eq!(shared.mix(&custom), predictor.features(&custom, &data, 1).unwrap().mix(&custom));
     // Swapping a mixer row changes the history keys, even though every
     // predictor in the new layout is present in the original table.
+    custom.context_selectors.swap(0, 2);
+    assert!(!custom.can_reuse(&base));
+    custom.context_selectors.swap(0, 2);
     custom.context_selectors.swap(1, 3);
     assert!(!custom.can_reuse(&base));
     custom.context_selectors.swap(7, 8);
@@ -746,8 +792,12 @@ fn shared_columns_match_independent_predictions() {
     let mut compact = CompressionParams { lag3_pairs: false, ..base.clone() };
     for n in [12, 11] {
         compact.sparse_selectors.truncate(n);
-        assert_eq!(shared.mix(&compact), shared.mix_width::<0, false>(&compact));
+        assert_eq!(shared.mix(&compact), shared.mix_width::<0, false, 1>(&compact));
     }
+
+    compact.transition_selectors = vec![1, 3, 0];
+    assert!(compact.can_reuse(&base));
+    assert_eq!(shared.mix(&compact), predictor.features(&compact, &data, 1).unwrap().mix(&compact));
 
     let subset = CompressionParams {
         byte_successor: false,

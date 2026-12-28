@@ -58,6 +58,10 @@ fn normalize(kind: Kind, text: &str, quotes: bool) -> Cow<'_, str> {
     }
 
     if from == 0 {
+        // Use one delimiter for simple keys and values without introducing escapes.
+        if kind == Kind::Quoted('\'') && !text.contains(['"', '\\']) {
+            return Cow::Owned(text.replace('\'', "\""));
+        }
         return Cow::Borrowed(text);
     }
     out.push_str(&text[from..]);
@@ -66,6 +70,8 @@ fn normalize(kind: Kind, text: &str, quotes: bool) -> Cow<'_, str> {
 
 fn separator(kind: Kind, left: &str, next: Kind, right: &str) -> bool {
     (next == Kind::Id && matches!(kind, Kind::Id | Kind::Number | Kind::Regex))
+        // Give destructuring declarations the same prefix as ordinary declarations.
+        || (matches!(right, "{" | "[") && matches!(left, "var" | "let" | "const"))
         || (kind == Kind::Id && next == Kind::Number && !right.starts_with('.'))
         || (kind == Kind::Number && right == "." && left.bytes().all(|b| b.is_ascii_digit() || b == b'_'))
         || (left == "/" && right.starts_with('/'))
@@ -106,11 +112,33 @@ impl Program {
     pub fn new(source: &str, dynamic_models: bool) -> Result<Self, String> {
         let mut text = String::with_capacity(source.len());
         let (mut previous, mut start) = (Kind::Other, 0);
-        lexer::tokenize(source, |kind, raw| {
+        let mut after_return = false;
+        let mut returns = Vec::new();
+        lexer::tokenize(source, |kind, raw, depth| {
+            // A uniform return(...) gives the mixer a predictable context.
+            // Wait for an unambiguous end at the same nesting depth. A line
+            // break could end the statement before the next semicolon.
+            if raw == "\n" {
+                returns.clear();
+            } else if let Some(&(level, from)) = returns.last()
+                && depth == level
+                && matches!(raw, ";" | "}")
+            {
+                text.replace_range(from..from + 1, "(");
+                text.push(')');
+                returns.pop();
+            }
             let word = normalize(kind, raw, dynamic_models);
-            if separator(previous, &text[start..], kind, &word) {
+            // Reserve one space in place of each opening parenthesis.
+            // Nested returns can then be wrapped without shifting text.
+            if after_return && (kind != Kind::Other || matches!(raw, "[" | "{" | "!" | "+" | "-" | "~")) {
+                returns.push((depth, text.len()));
+                text.push(' ');
+            } else if separator(previous, &text[start..], kind, &word) {
                 text.push(' ');
             }
+            // Exclude member names, property keys, fields and methods.
+            after_return = raw == "return" && matches!(&text[start..], "{" | "}" | ";" | ")");
             previous = kind;
             start = text.len();
             text.push_str(&word);
@@ -193,12 +221,18 @@ mod tests {
             ("x + ++y; x - --y", "x+ ++y;x- --y"),
             ("1 in a; 42 .toString(); 42..toString()", "1 in a;42 .toString();42..toString()"),
             ("/x/i instanceof RegExp", "/x/i instanceof RegExp"),
+            ("let{x}=a;const[y]=b", "let {x}=a;const [y]=b"),
             ("return/*\n*/42; x/*\u{2028}*/++y", "return\n42;x\n++y"),
+            ("function f(){return x\n++y}", "function f(){return x\n++y}"),
+            ("function f(){return x=>{return x}}", "function f(){return(x=>{return(x)})}"),
+            ("function f(s){if(s)return {a:/}/.test(s)};return}", "function f(s){if(s)return({a:/}/.test(s)});return}"),
+            ("class C{return=0; x(){return (this.return)}}", "class C{return=0;x(){return(this.return)}}"),
+            ("obj.return[key];({return:1,return(){return;}})", "obj.return[key];({return:1,return(){return;}})"),
             ("var x/*\n*/ /[' ]/.test(x)", "var x\n/[' ]/.test(x)"),
             ("x=12\n/3/2", "x=12\n/3/2"),
             ("for (const of of /a +b/.source) f(of)", "for(const of of/a +b/.source)f(of)"),
             (r"x?.default / 2; \u{61} / 2", r"x?.default/2;\u{61}/2"),
-            ("class A { #x=4; y(){return this.#x / 2} }", "class A{#x=4;y(){return this.#x/2}}"),
+            ("class A { #x=4; y(){return this.#x / 2} }", "class A{#x=4;y(){return(this.#x/2)}}"),
             ("`x${a ? `${b}` : {c:d}.c}a${y}z`", "`x${a?`${b}`:{c:d}.c}a${y}z`"),
         ] {
             assert_eq!(prepare(raw, true, 0).unwrap().code, expected);
@@ -240,6 +274,7 @@ mod tests {
         assert!(!repeated.restore_unicode);
 
         let q = r#"const q="a\"b";const s='foo\'bar';"#;
+        assert_eq!(code(r#"x={'key':'value',y:'"'}"#, true), r#"x={"key":"value",y:'"'}"#);
         assert_eq!(code(q, true), r#"const q="a\x22b";const s='foo\x27bar';"#);
         assert_eq!(code(q, false), q);
     }

@@ -86,8 +86,8 @@ try {
   }
 
   // Cycle through every property group, with both selector encodings. The
-  // first eight columns fold raw bytes to classes. Columns 1 and 3 also
-  // supply mixer rows. Reuse the dictionary when the input changes.
+  // first eight columns fold raw bytes to classes. Exercise each mixer
+  // width, including two transitions updating the same row.
   const custom = cases.overlaps + ';' + words
   for (const [format, sparseSelectors] of Object.entries(formats)) {
     for (let start = 0; start < 30; start += 9) {
@@ -95,8 +95,10 @@ try {
         const group = i < 8 ? 64 + (i + start / 9) % 9 : (i - 8 + start) % 30
         return group * 512 + [0, 1, 3, 31, 511][i % 5]
       })
+      const transitionSelectors = [[], [5], [0, 0], [1, 8, 0]][start / 9]
       writeParams({
-        contextSelectors, sparseSelectors, dictionaryOrder: [2, 1, 8, 0], history: 3, transitionModel: true,
+        contextSelectors, sparseSelectors: [...sparseSelectors, 2, 6, 10, 15, 25, 42, 50],
+        transitionSelectors, surprise: true, dictionaryOrder: [2, 1, 8, 0], history: 3, transitionModel: true,
         classModels: true, wordModel: true, byteSuccessor: true, pairSuccessor: true, precision: 14
       })
       validate('custom ' + format + ' ' + start, custom, pack(custom))

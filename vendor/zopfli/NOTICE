@@ -4,6 +4,7 @@ See CONTRIBUTORS for the Rust and C authors and COPYING for Apache 2.0.
 
 Rustroller specializes this copy for raw DEFLATE in memory. It removes
 the standalone CLI, streaming API, format wrappers and optional build
-modes. It changes block splitting, LZ77 matching and parsing, Huffman
-coding, cost calculation and bit emission. Its BlockPlan API supports
-parallel block compression and comparison of intermediate parses.
+modes. It splits pages at the decoder and payload boundaries and
+changes LZ77 matching and parsing, Huffman coding, cost calculation
+and bit emission. It shares compressed decoder blocks across pages
+and compares independently seeded parses.

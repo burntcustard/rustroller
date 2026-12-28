@@ -2,26 +2,47 @@
 
 This is a compact fork of [zopfli-rs 0.8.4](https://github.com/zopfli-rs/zopfli), the Rust port of [Google’s Zopfli](https://github.com/google/zopfli). See the [contributors](CONTRIBUTORS), [license](COPYING) and [change notice](NOTICE).
 
-Rustroller already has the complete HTML page in memory and writes its own ZIP container. This crate takes a byte slice and an iteration count and returns just the raw DEFLATE stream. It uses the Rust standard library and has no dependencies. The upstream CLI, streaming API, gzip and zlib wrappers, logging and optional build modes are omitted.
+Rustroller already has the complete HTML page in memory and writes its own ZIP container. This crate scores byte slices and emits the winning raw DEFLATE stream. It uses the Rust standard library and has no dependencies. The upstream CLI, streaming API, gzip and zlib wrappers, logging and optional build modes are omitted.
 
 ## How it works
 
-- A greedy LZ77 parse suggests up to five blocks. Each block can look back 32 KiB, including across block boundaries. For ranges over 1,024 tokens, the splitter narrows the search around nine samples per round. On large pages, it also screens ranges of 257–1,024 tokens this way before trying every split point in promising ranges. The encoder still compares stored, fixed-Huffman and dynamic-Huffman blocks because any of them can win.
-- For one iteration the parser records the winning distances directly. For repeated passes it reuses a graph of possible matches on sparse blocks and a bounded match cache on dense or large blocks. In sparse graphs, intervals containing only forced literals separate independent shortest-path problems. Skipping their common cost avoids repeated additions and reduces rounding error in later comparisons. On repetitive input, it reuses match costs and skips comparisons when even the cheapest match cannot improve the current parse.
-- The splitter caches the last four Huffman header costs, checking both code-length tables for exact equality. It looks up the repeat counts for each run of zero code lengths. A two-queue Huffman builder falls back to package-merge when the code lengths exceed the DEFLATE limits. The writer emits the selected tree and its matching parse directly into a byte buffer.
-- During a scoring pass, `PrefixCache` shares split decisions for identical token prefixes and solved first blocks for identical byte prefixes. Later blocks depend on the preceding dictionary, so each page solves them separately.
-- When parsing stalls, Zopfli perturbs the token counts to explore a new parse. Each search has a fixed seed so scheduling does not change its results.
-- Rustroller’s six-bit rANS payload often has a nearly uniform distribution. The encoder looks for the last `('` in the first 4,096 bytes and the last `'))` in the final 64 bytes. To qualify, the payload between those markers must be 4,096–65,535 bytes long and pass checks for alphabet, frequencies and repetition. Other inputs use the general splitter and parser.
-- For qualifying pages, the encoder solves the decoder prefix with iterative LZ77 and the payload once with a dynamic Huffman tree. It compares short matches, distance alphabets and the cost of making one literal longer, including the exact tree header. The closing HTML uses a fixed-code block that can refer back to the preceding bytes.
-- With a separate payload, the 2,000-iteration release pass runs eight independent 250-iteration searches on the decoder prefix. The first uses the same seed as the screen. The other seven explore different parses. Keeping every 250-iteration boundary as a checkpoint gives ties the same result regardless of scheduling.
-- At 2,000 iterations the writer also refines Huffman lengths at each checkpoint. It balances the cost of encoding the tree against the cost of using it, then tries reparsing the decoder at those prices. For general blocks it can put up to 32 trailing tokens in a separate fixed-code block.
-- Workers first solve independent blocks in a `BlockPlan`, then encode distinct checkpoints in parallel. Identical parses share work. The comparison uses complete streams, including any second split and final padding. Equal byte lengths favor the latest checkpoint.
+Rustroller knows where the decoder ends and the game data starts. For a typical game the encoder writes three DEFLATE blocks, with no padding between them.
 
-## Scoring selector orders
+**Decoder and opening HTML**
 
-For pages with a separate six-bit payload, Rustroller can try other orders for the decimal selectors in the decoder. `best_order` uses a byte range supplied by Rustroller. It estimates the price of literals and matches from one parse, then scores thousands of permutations by reparsing only those digits. It recompresses the whole decoder for the most promising orders and adds the estimated cost of the payload and closing HTML.
+Rustroller emits matching loop headers and uses the same expressions to read and update predictor weights. DEFLATE can encode each repetition as a length and a distance back to the earlier text. A hash table links each three-byte sequence to earlier occurrences within DEFLATE’s 32 KiB window. A greedy parse gives initial prices for literals and matches. Zopfli then finds the cheapest path through the same matches at each iteration, updates the prices and varies them when the search stalls. It compares stored, fixed-Huffman and dynamic-Huffman encodings.
 
-Changing predictor order can affect floating-point rounding and the payload itself. Rustroller rebuilds a candidate with the chosen compression parameters and compares complete ZIPs before accepting an improvement.
+**Game data**
+
+The rANS encoder writes six-bit digits as consecutive byte values 14 through 77 in a JavaScript template literal. This gives the Huffman header a long run of equal lengths. Most digits cost six bits. Splitting one leaf makes room for a seven-bit digit, a three-byte match code and the end marker.
+
+The encoder compares several choices of the longer digit and distance codes, including the cost of sending the tree. For a given distance run, moving the seven-bit digit changes the header cost by at most seven bits. The encoder tests digits within seven occurrences of the rarest and caches header costs by digit and distance run. It prices each payload once and expands literal runs only for the winning page.
+
+The decoder reads each digit with `charCodeAt` and masks it with 63, so missing digits read as zero. Rustroller omits a trailing digit only after verifying that the remaining bits decode correctly with zero padding. It limits the replay to the last 256 bits of the input.
+
+Rustroller encodes the payload backwards. Once two offsets reach the same rANS state beyond the padding check, the rest of their work is identical. The encoder finishes that part once and copies the shared digits into both payloads.
+
+**Closing HTML**
+
+A fixed-Huffman block can reuse text from earlier in the page without paying for another tree.
+
+The encoder locates the payload by its delimiters and checks the alphabet, repetition and whether positions fit the 16-bit match table. Pages without a suitable payload use one LZ77 parse for the whole page. A dense match graph falls back to the greedy parse to bound memory use.
+
+## Search and scoring
+
+`PrefixCache` shares compressed decoder blocks across all terminal states with the same prefix. Four searches of 24 iterations use different seeds and share the same match graph. On pages without a separate payload, the same searches cover the entire page. We chose the split and seeds by comparing ZIP sizes on the six benchmark games, including intermediate candidates.
+
+For each distinct decoder parse, the writer refines Huffman lengths in two passes and tries parsing again at the resulting prices. The first pass uses typical decoder header costs. The second uses the winning header’s own prices and tries to avoid very short codes that make the header longer. Both passes compare the actual cost of the header and data.
+
+The same function counts and emits runs of code lengths. It compares two ways of encoding short runs of zeros, with and without DEFLATE repeat code 17. Code 16 can repeat the previous length three to six times. When eight repeats remain, groups of five and three avoid two leftover literals.
+
+The cache retains the final partial byte of each decoder. The scorer adds the exact bit counts for the payload and closing HTML before rounding up to a byte. Equal sizes favor the latest checkpoint for a given page, then the earliest page in input order. Only the winner needs its payload written out.
+
+Rustroller also asks `best_order` to find a compact spelling of the predictor list. For each new order it tries every pairwise swap within the folded, structured and sparse groups, keeping the cheapest distinct orders for the next round. Slots 0, 1 and 3 supply mixer histories, so they stay fixed along with the final word predictor.
+
+A quick estimate prices the literals and short matches in the list. When more than three orders remain, three Zopfli iterations per order narrow the list to three. The encoder compares the remaining orders at eight iterations each. It refines the Huffman tree of the winning parse directly to estimate the decoder’s bit count.
+
+Changing the order of predictions can affect floating-point rounding and the payload itself. The fast search uses one Zopfli iteration to compare dictionary and context choices. It selects the predictor order before mixing and reuses the reordered decoder’s bit count when ranking the resulting pages. Both fast and extended searches add the cost of the payload and closing HTML before rounding up to whole bytes. Finalists go through the exact mixer and ZIP writer.
 
 ## Verification
 

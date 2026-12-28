@@ -57,6 +57,15 @@ fn context_budgets() {
     invalid.context_selectors.clear();
     invalid.dictionary_order = vec![0; 129];
     assert!(invalid.resolve().is_err());
+
+    let mut mixer = CompressionParams::initial_search(1);
+    mixer.transition_selectors = vec![0];
+    assert!(mixer.resolve().is_err()); // Lag-three pairs use a different transition table.
+    mixer.lag3_pairs = false;
+    for slots in [vec![0, 1, 2, 3], vec![mixer.sparse_selectors.len() as u8 + 18]] {
+        mixer.transition_selectors = slots;
+        assert!(mixer.resolve().is_err());
+    }
 }
 
 #[test]
@@ -120,9 +129,9 @@ fn cli_discovery_is_deterministic_and_replayable() {
     let (replay, stats) = run(&["-O2", "--memory=1", "--scores", "saved.json"]);
     let saved = json("saved.json");
     assert!(saved.get("screen").is_none());
-    assert_eq!(saved["release"]["iterations"], 2000);
+    assert_eq!(saved["release"]["iterations"], zopfli::ITERATIONS);
     assert_eq!(stats["selectedIterations"], saved["release"]["selectedIterations"]);
-    assert_eq!(stats["keptFirst"], stats["selectedIterations"] == 100);
+    assert_eq!(stats["keptFirst"], stats["selectedIterations"] == zopfli::STEP);
     assert_eq!(read("packed.zip"), zip);
     assert_eq!(replay, original);
     assert_eq!(stats["memoryMB"], 1);
@@ -192,6 +201,10 @@ fn cli_discovery_is_deterministic_and_replayable() {
     fs::write(&params_path, "{}").unwrap();
     let (refined, stats) = run(&["-02", "--memory=500", "--threads=2", "-s", "refined.json"]);
     let report = json("refined.json");
+    assert_eq!(stats["candidates"], 1);
+    assert!(report.get("screen").is_none());
+    assert_eq!(report["rounds"][2]["phase"], "predictors");
+    assert!(matches!(report["rounds"][2]["params"].as_array().unwrap().len(), 18 | 36));
     let extra = &report["rounds"][3];
     assert_eq!(extra["phase"], "refine");
     let sizes = extra["sizes"].as_array().unwrap();
@@ -231,7 +244,7 @@ fn rejects_invalid_script_inputs() {
 }
 
 #[test]
-fn finish_rescores_first_and_tied_winners() {
+fn finish_scores_every_offset_and_replays_the_winner() {
     let mut options = BuildOptions { max_memory_mb: Some(1), threads: 3, ..Default::default() };
     let source = "<body><script>let abc=4;abc*=abc;</script>";
     let result = pack_html(source, &options).unwrap();
@@ -245,14 +258,12 @@ fn finish_rescores_first_and_tied_winners() {
 
     let screen = scores.screen.unwrap();
     let release = scores.release;
-    assert_eq!((screen.iterations, release.iterations), (100, 2000));
-
-    let best = screen.sizes[screen.winner].unwrap();
-    assert_eq!(screen.sizes.len(), 132);
-    for (i, size) in release.sizes.iter().enumerate() {
-        assert_eq!(size.is_some(), i == 0 || screen.sizes[i] == Some(best));
+    assert_eq!((screen.iterations, release.iterations), (24, 96));
+    assert_eq!(release.sizes.len(), 132);
+    for (first, last) in screen.sizes.iter().zip(&release.sizes) {
+        assert!(last.unwrap() <= first.unwrap());
     }
-    assert!(result.zip.len() <= best);
+    assert_eq!(release.sizes.iter().flatten().min(), Some(&result.zip.len()));
     assert_eq!(scores.sizes[scores.winner], Some(result.zip.len()));
     assert!(result.html.starts_with("<body><script>") && result.html.ends_with("</script>"));
 
