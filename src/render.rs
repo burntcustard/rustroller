@@ -24,24 +24,23 @@ fn ratio(n: u32, d: u32) -> String {
     if x < 1e-6 { format!("{x:e}") } else { x.to_string() }
 }
 
-// Single-digit lags can share a string with 0 as the separator. With just
-// a few models, literal arrays save the cost of parsing that string.
-fn short_selectors(columns: &[Column]) -> bool {
-    columns.len() > 4 && columns.iter().all(|c| c.lags().all(|lag| lag < 10))
-}
-
-fn selectors(columns: &[Column]) -> String {
-    let short = short_selectors(columns);
-    let mut keys = Vec::with_capacity(columns.len());
+// Adding lags 1 through 31 to '0' gives '1' through 'O', below all
+// lowercase property names. One character per lag lets every model use
+// the same loop. Zero ends each column, including empty histories.
+fn selectors(columns: &[Column]) -> (String, &'static str) {
+    let mut keys = String::new();
+    let mut index = "λ-ν";
     for column in columns {
-        let properties = column.properties.iter().map(|&property| {
-            let name = property as u8 as char;
-            if short { name.to_string() } else { format!("`{name}`") }
-        });
-        let parts: Vec<_> = properties.chain(column.lags().map(|lag| lag.to_string())).collect();
-        keys.push(parts.join(if short { "" } else { "," }));
+        keys.extend(column.properties.iter().map(|&property| property as u8 as char));
+        for lag in column.lags() {
+            if lag >= 10 {
+                index = "λ+48-ν.charCodeAt()";
+            }
+            keys.push((b'0' + lag as u8) as char);
+        }
+        keys.push('0');
     }
-    if short { format!("`{}0`", keys.join("0")) } else { format!("[[{}]]", keys.join("],[")) }
+    (keys, index)
 }
 
 fn quote_start(quotes: &[u8]) -> String {
@@ -173,7 +172,6 @@ fn remember_byte(params: &CompressionParams, quotes: &[u8]) -> String {
 
 // Update the history keys and hash each column once for all seven bits.
 fn hash_columns(params: &CompressionParams, columns: &[Column], quotes: &[u8]) -> String {
-    let n = columns.len();
     let classes = columns.iter().take_while(|c| c.classes).count();
     // With no separate row for the second lag, read the low bits of
     // the previous marked byte before replacing it with the new one.
@@ -201,29 +199,21 @@ fn hash_columns(params: &CompressionParams, columns: &[Column], quotes: &[u8]) -
         top.push_str(",ο.n=Γ[0]&3");
     }
 
-    // In string selectors the single-digit lags precede every
-    // property name. Compare characters to avoid converting names to NaN.
-    let symbol = if short_selectors(columns) { "ο[ν<`a`?λ-ν:ν]" } else { "ο[ν>=0?λ-ν:ν]" };
+    let (keys, index) = selectors(columns);
+    let symbol = format!("ο[ν<`a`?{index}:ν]");
     // Only fold the initial class columns. The digit test also occurs in
     // the word model, giving DEFLATE a second copy of the same expression.
     let (read, symbol) = if classes > 0 {
         (format!("ν={symbol},"), format!("(Δ>{}?ν:ν>47&ν<58?48:(ν|32)-97>>>0<26?96&ν:ν)", classes - 1))
     } else if params.byte_successor || params.pair_successor || params.word_model {
-        (String::new(), symbol.to_owned())
+        (String::new(), symbol)
     } else {
-        (String::new(), "ο[λ-ν]".to_owned())
+        (String::new(), format!("ο[{index}]"))
     };
     let salt = if quotes.is_empty() { String::new() } else { format!("+(χ&&{QUOTE_OFFSET})") };
-    let selectors = selectors(columns);
-    // One zero ends each column, including empty histories. The numeric
-    // form keeps multi-digit lags unambiguous for custom parameters.
     let hash = format!("{read}α={HASH_MULTIPLIER}*α+{symbol}|0");
     let value = format!("{HASH_MULTIPLIER}*α{salt}");
-    if short_selectors(columns) {
-        format!("{top};for(ν of(α=Δ=0,{selectors}))ν<`1`?(ω[Δ++]={value},α=0):({hash});")
-    } else {
-        format!("{top};for(Δ=0;Δ<{n};Δ++){{for(ν of(α=0,{selectors}[Δ])){hash};ω[Δ]={value}}}")
-    }
+    format!("{top};for(ν of(α=Δ=0,`{keys}`))ν<`1`?(ω[Δ++]={value},α=0):({hash});")
 }
 
 // Emit the sum and the corresponding updates together. Keep the same
@@ -511,15 +501,17 @@ mod tests {
 
     #[test]
     fn compact_decoder_expressions() {
-        let selectors = |p: &CompressionParams| selectors(&p.predictors().collect::<Vec<_>>());
-        let mut params = CompressionParams {
-            word_model: true,
-            sparse_selectors: vec![0, 1, 5, 256],
-            ..CompressionParams::default()
-        };
-        assert_eq!(selectors(&params), "`01031090a0`");
-        params.sparse_selectors.push(513);
-        assert_eq!(selectors(&params), "[[],[1],[3,1],[9],[10,1],[`a`]]");
+        let hashes = |p: &CompressionParams| hash_columns(p, &p.predictors().collect::<Vec<_>>(), &[]);
+        let mut params =
+            CompressionParams { word_model: true, sparse_selectors: vec![0, 1, 5], ..CompressionParams::default() };
+        assert!(hashes(&params).contains("`010310a0`"));
+        params.sparse_selectors.push(256);
+        assert!(hashes(&params).contains("`01031090a0`"));
+        assert!(!hashes(&params).contains("charCodeAt"));
+        params.sparse_selectors.extend([513, 1 << 30]);
+        let long = hashes(&params);
+        assert!(long.contains("`01031090:10O0a0`"));
+        assert!(long.contains("λ+48-ν.charCodeAt()"));
 
         assert_eq!(quote_start(&[96, 34]), "ν%62==34&&ν");
         assert_eq!(ratio(1, 1_000_000), "0.000001");

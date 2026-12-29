@@ -13,8 +13,8 @@ use std::{
 const HELP: &str = "rustroller index.html [options]
 
   -h, --help            Show usage and options, then exit
-  -m, --memory <MB>     Limit total memory for the decoder’s context table
-                        Default: 1024 MB (decimal)
+  -m, --memory <MB>     Limit space for prediction cells (default 1024 decimal MB)
+                        Successor storage and padding can make the array larger
   -o, --output <file>   Set the archive path if the filename ends in .zip
                         Otherwise, save a copy of the finished HTML to this file
   -O1, -01              Fast parameter search (default, targets under 1 second)

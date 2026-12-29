@@ -2,7 +2,7 @@
 
 Rustroller packs HTML and JavaScript into a tiny ZIP file for competitions like [Js13kGames](https://Js13kGames.com/). It is a heavily  modified port of [Roadroller+, a custom fork](https://github.com/burntcustard/roadroller/tree/85f46f296b122648d997a7c015306164153916d0) of the original [Roadroller](https://github.com/lifthrasiir/roadroller) by [Kang Seonghoon](https://github.com/lifthrasiir), plus a [heavily modified](vendor/zopfli/README.md#how-it-works) version of [zopfli-rs](https://github.com/zopfli-rs/zopfli) by [Carol Nichols](https://github.com/carols10cents) and other [contributors](https://github.com/zopfli-rs/zopfli/graphs/contributors).
 
-Rustroller integrates [Zopfli](vendor/zopfli/README.md#how-it-works) into its search so it can compare complete ZIP files, including the decoder. Across [six Js13kGames entries](#benchmarks), the default settings produced [15% smaller ZIP files](#zip-size), [204% faster build times](#build-time) and [18% shorter decode times](#decode-time) on average compared with Roadroller.
+Rustroller integrates [Zopfli](vendor/zopfli/README.md#how-it-works) into its search so it can compare complete ZIP files, including the decoder. Across [six Js13kGames entries](#benchmarks), the default settings produced [15% smaller ZIP files](#zip-size), [222% faster build times](#build-time) and [19% shorter decode times](#decode-time) on average compared with Roadroller.
 
 ## Usage
 
@@ -46,8 +46,8 @@ Inlining removes the original `src` and `defer` attributes and changes the scrip
 rustroller index.html [options]
 
   -h, --help            Show usage and options, then exit
-  -m, --memory <MB>     Limit total memory for the decoder’s context table
-                        Default: 1024 MB (decimal)
+  -m, --memory <MB>     Limit space for prediction cells (default 1024 decimal MB)
+                        Successor storage and padding can make the array larger
   -o, --output <file>   Set the archive path if the filename ends in .zip
                         Otherwise, save a copy of the finished HTML to this file
   -O1, -01              Fast parameter search (default, targets under 1 second)
@@ -65,7 +65,7 @@ The first build saves compression parameters in `rustroller.json` beside the HTM
 
 The default `-O1` search compares several ways to prepare and predict the script. The longer searches refine the strongest models and compare the best refinement with the opening winner using both finished ZIPs.
 
-On the [six benchmark inputs](benchmark/README.md#search-levels), fresh builds averaged 970 ms at `-O1` and 19.71 s at `-O2`. For a given input, `-O1` tries a fixed set of candidates. At `-O2`, Rustroller checks elapsed time between batches. These are targets for small scripts on the benchmark machine. Larger inputs and slower machines can take longer.
+On the [six benchmark inputs](benchmark/README.md#search-levels), fresh builds averaged 785 ms at `-O1` and 19.75 s at `-O2`. For a given input, `-O1` tries a fixed set of candidates. At `-O2`, Rustroller checks elapsed time between batches. These are targets for small scripts on the benchmark machine. Larger inputs and slower machines can take longer.
 
 `-OO` runs an infinite search. Press **Ctrl+C** once to finish the current batch and save the smallest ZIP found and its compression parameters.
 
@@ -96,7 +96,7 @@ console.log(stats.zipBytes, stats.contextBytes)
 
 | Option | Default | Effect |
 | --- | --- | --- |
-| `memory` | `1024` | Set the context budget in whole decimal MB for this build. `stats.contextBytes` gives the size of the context table. |
+| `memory` | `1024` | Set the [prediction cell budget](#choosing-a-memory-budget) in whole decimal MB for this build. `stats.contextBytes` reports the rounded size of those cells. |
 | `optimization` | `1` | Choose `1` for `-O1`, `2` for `-O2` or `'infinite'` for `-OO`. |
 | `threads` | `0` | Limit compression threads to 1–256. The default selects up to 16 automatically. |
 | `finish` | None | Pass an `AbortSignal` to finish an infinite search and return the best build. For example, `finish: AbortSignal.timeout(60_000)` requests a stop after one minute. |
@@ -124,13 +124,13 @@ Set `BuildOptions.optimization` to `Optimization::Fast` (default), `Optimization
 
 ## Benchmarks
 
-We compared Rustroller, Roadroller and Roadroller+ on an Intel Core Ultra X7 358H. For the [six Js13kGames entries](benchmark/README.md#examples), we used each tool’s default settings and took the median of five runs per game.
+We compared Rustroller, Roadroller and Roadroller+ on an Intel Core Ultra X7 358H laptop in performance mode. For the [six Js13kGames entries](benchmark/README.md#examples), we used each tool’s default settings and took the median of five runs per game.
 
 ### ZIP size versus build time
 
 Each point shows the build time and finished ZIP size for Unicorn Mining Co. Roadroller and Roadroller+ used [10 advzip iterations](benchmark/README.md#roadroller-comparisons) after each search and 8,000 for Optimized rebuilds.
 
-![ZIP size and build time for Unicorn Mining Co. The linear time axis skips 25–155 s and 165–295 s. Rustroller produced 11,847 bytes in 1.06 s at -O1, 11,814 bytes in 19.68 s at -O2 and 11,813 bytes in 300 s at -OO. The Optimized rebuild produced 11,811 bytes in 0.13 s.](benchmark/unicorn-mining-co.svg)
+![ZIP size and build time for Unicorn Mining Co. The linear time axis skips 25–135 s and 145–295 s. Rustroller produced 11,847 bytes in 0.85 s at -O1, 11,814 bytes in 19.74 s at -O2 and 11,813 bytes in 300 s at -OO. The Optimized rebuild produced 11,811 bytes in 0.08 s.](benchmark/unicorn-mining-co.svg)
 
 ### ZIP size
 
@@ -144,21 +144,21 @@ Rustroller predicts characters from patterns such as repeated words and nested b
 
 Build time includes searching for compression parameters from scratch and writing the final ZIP. For Roadroller and Roadroller+, we used JSZip followed by [10 advzip iterations](benchmark/README.md#roadroller-comparisons). Rustroller’s [custom Zopfli](vendor/zopfli/README.md#how-it-works) used four searches of 24 iterations per distinct decoder during ZIP scoring. It reused the best parse to tune the winning page’s Huffman trees and write the ZIP.
 
-Rustroller shared predictions across candidate models and used prediction errors to choose new byte histories. Each decoder search served 257 versions of the game data. Rustroller scored those versions in parallel and wrote the winning stream. Across the six games, Rustroller achieved [172–285% faster build times](benchmark/README.md#build-time-by-packer) than Roadroller.
+Rustroller shared predictions across candidate models and used prediction errors to choose new byte histories. Each decoder search served 257 versions of the game data. Rustroller scored those versions in parallel and wrote the winning stream. Across the six games, Rustroller achieved [188–326% faster build times](benchmark/README.md#build-time-by-packer) than Roadroller.
 
-![Median build times in milliseconds for six Js13kGames entries. Rustroller took 885–1,057 ms, Roadroller took 2,443–3,880 ms and Roadroller+ took 4,979–8,291 ms.](benchmark/build-time.svg)
+![Median build times in milliseconds for six Js13kGames entries. Rustroller took 729–848 ms, Roadroller took 2,109–3,385 ms and Roadroller+ took 4,384–7,166 ms.](benchmark/build-time.svg)
 
 ### Decode time
 
 Decode time measures how long the browser takes to reconstruct the game’s JavaScript from the packed HTML. Timing starts when the decoder runs and stops just before the game code begins executing.
 
-![Median decode times in milliseconds for six Js13kGames entries in Chromium. Rustroller took 342–482 ms and was fastest on all six games.](benchmark/decode-time.svg)
+![Median decode times in milliseconds for six Js13kGames entries in Chromium. Rustroller took 324–457 ms and was fastest on all six games.](benchmark/decode-time.svg)
 
 ## Choosing a memory budget
 
-`--memory` sets an upper limit for the decoder’s context table in decimal MB. The default is 1,024 MB. For scripts up to 128 KiB, Rustroller can use a smaller table with [direct indexing](benchmark/README.md#direct-indexing-and-block-mapping). Larger budgets can give each predictor more slots, reducing collisions at the cost of more memory and longer decode times. Each ZIP includes only the code for the chosen layout.
+`--memory` limits space for prediction cells in decimal MB (default 1,024). `contextBytes` reports their rounded size. [Successor storage and padding](benchmark/README.md#direct-indexing-and-block-mapping) can make the array larger. With `--memory 256`, games decoded 74.5 ms faster on average for 20 extra bytes per ZIP.
 
-![Average decode time rose from 384 ms at 1,024 MB to 437 ms at 2,048 MB and 539 ms at 4,096 MB. Reducing the context budget from 1,024 to 32 MB cut average decode time from 384 to 246 ms and added 124 bytes per ZIP. Peak renderer memory averaged 447 MB at the default and 216 MB at 32 MB.](benchmark/memory.svg)
+![Average decode time and peak renderer memory for six games. At the default 1,024 MB, decoding took 367 ms and peak memory was 447 MB. At 32 MB these fell to 239 ms and 217 MB for 124 extra bytes per ZIP. At 4,096 MB decoding took 513 ms for 12 fewer bytes.](benchmark/memory.svg)
 
 ## How Rustroller differs from Roadroller
 
@@ -192,7 +192,7 @@ In `--scores`, `screen` shows first-checkpoint sizes at `-O1`. The winning size 
 
 ### Memory
 
-Roadroller’s default context budget is 150 MiB. Rustroller defaults to 1,024 MB (decimal) for the decoder’s context table. Each entry normally holds a ten-bit prediction and a six-bit count. Zero represents equal odds with no observations, so the browser can use the table immediately. Mixer weights, the game and the block directory for large tables use additional memory. The decoder uses spare cells for successor tables when possible and reserves extra space for them when needed.
+Roadroller’s default context budget is 150 MiB. Rustroller defaults to [1,024 MB](#choosing-a-memory-budget). Each cell normally holds a ten-bit prediction and a six-bit count. Zero represents equal odds with no observations, so the browser can use the table immediately. Mixer weights, the game and the block directory for large tables use additional memory.
 
 ## Development
 

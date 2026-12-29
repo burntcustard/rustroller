@@ -25,7 +25,7 @@ export const executable = join(__dirname, 'native', target, process.platform ===
 export interface BuildOptions {
   /** Worker thread limit per call. The default of 0 selects up to 16 automatically. */
   threads?: number
-  /** Positive whole-number context budget in decimal MB (default 1024). Lower values can speed up decoding at a cost in ZIP bytes. */
+  /** Positive whole-number budget for prediction cells in decimal MB (default 1024). Successor storage and padding can use extra space. */
   memory?: number
   /** Fresh search level. 1 is fast (default), 2 is thorough and 'infinite' searches until stopped. */
   optimization?: 1 | 2 | 'infinite'
@@ -47,7 +47,7 @@ export interface BuildResult {
     scriptBytes: number
     /** Candidates in the winning build's ZIP scoring pass. A verified refinement or a rebuild has one. */
     candidates: number
-    /** Nominal byte length of the browser context table. */
+    /** Rounded size of prediction cells in bytes, excluding successor storage and layout padding. */
     contextBytes: number
     memoryMB: number
     /** Microseconds spent scoring all offsets and emitting the winning DEFLATE stream. */

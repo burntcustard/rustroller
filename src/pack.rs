@@ -32,7 +32,8 @@ pub struct BuildOptions {
     pub stop: Arc<AtomicBool>,
     /// Reuse saved compression parameters or search for them when omitted.
     pub params: Option<CompressionParams>,
-    /// Limit for the decoder's context table in decimal MB. Defaults to 1024.
+    /// Budget for prediction cells in decimal MB (default 1024).
+    /// Successor storage and padding can make the decoder's array larger.
     pub max_memory_mb: Option<u32>,
     /// Maximum worker threads. Zero selects up to 16 based on available CPUs.
     pub threads: usize,

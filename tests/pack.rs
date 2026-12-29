@@ -35,11 +35,15 @@ fn context_budgets() {
     tight.resolve().unwrap();
     assert_eq!((tight.context_bits, tight.context_bytes()), (22, 244_000_000));
 
-    // At 26 bits the 30 prediction columns plus the successor column
-    // fit a signed JS shift. One further column would set the sign bit.
-    let mut wide = CompressionParams::initial_search(5000);
+    // Only the 30 prediction columns count toward the budget. The decoder
+    // reserves 31 columns in total, including the padded successor table.
+    let mut wide = CompressionParams::initial_search(4096);
     wide.context_bits = 26;
     wide.resolve().unwrap();
+    assert_eq!(wide.context_bytes(), 4_040_000_000);
+
+    // A 32nd column would set the sign bit in the JS shift even with a larger budget.
+    wide.max_memory_mb = 5000;
     wide.sparse_selectors.push(123);
     assert!(wide.resolve().is_err());
     assert_eq!(wide.context_bytes(), u64::MAX);

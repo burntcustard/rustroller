@@ -6,6 +6,8 @@ Never use bullet points or middle dots as separators. Use whitespace between cha
 
 Always display byte counts as whole numbers, including averages and differences. Calculate with full precision, then round to the nearest byte for display, with ties away from zero.
 
+For durations over 100 seconds, round to the nearest whole second for display. Keep full precision for calculations and chart positions.
+
 ## Terminology
 
 Use these terms consistently in the UI, CLI help, documentation and code comments.

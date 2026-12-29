@@ -46,7 +46,12 @@ function start() {
 
   worker = new Worker(workerURL)
   const started = performance.now()
-  const elapsed = () => ((performance.now() - started) / 1000).toFixed(1) + ' s'
+
+  function elapsed() {
+    const seconds = (performance.now() - started) / 1000
+    return seconds.toFixed(seconds > 100 ? 0 : 1) + ' s'
+  }
+
   message.textContent = 'Packing…'
   const clock = document.createElement('span')
   clock.ariaHidden = 'true'

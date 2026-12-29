@@ -92,6 +92,8 @@ try {
     ['probability rounding', {
       precision: 21, recipLearningRate: 314605, pairRecipLearningRate: 3042066829, sparseSelectors: [0], numAbbreviations: 0
     }, 'aa=123456789;globalThis.result=aa+42'],
+    // Exercise every lag, consecutive empty histories and a lookup without named properties.
+    ['all byte lags', { sparseSelectors: [0, 0, 0x7fff_ffff, 1 << 30] }, strings + ';s+="abc"'.repeat(100)],
     ['nested delimiters', {
       classModels: true, wordModel: true, byteSuccessor: true, pairSuccessor: true, transitionModel: true,
       lag3Pairs: true, history: 3, numAbbreviations: 0, sparseSelectors: [0, 3, 513, 1 << 30]
@@ -115,9 +117,9 @@ try {
     validate('wide ' + memory, strings, script)
   }
 
-  // Five columns force string selectors for single-digit lags. Mask 513
-  // includes lag 10, forcing array selectors for the same predictor layouts.
-  const formats = { string: [0, 1, 3, 7, 257], array: [0, 1, 3, 7, 513] }
+  // Mask 257 stops at lag 9. Mask 513 includes lag 10, so the decoder
+  // must read character codes for all lags in the same selector string.
+  const formats = { digits: [0, 1, 3, 7, 257], extended: [0, 1, 3, 7, 513] }
   const models = ['classModels', 'byteSuccessor', 'pairSuccessor', 'wordModel']
   const words = 'let ab="ABabAB",ac="ABacAB";ab+=ac;ac+=ab;ab+=ac;({aZ9:ab}).aZ9+"09:@AZ[]_`az{}"+' +
     '"aZ9abc.ABC_0abc.abC.ABC_Az9Abc".repeat(2)'
@@ -130,7 +132,7 @@ try {
     }
   }
 
-  // Cycle through every property group, with both selector encodings. The
+  // Cycle through every property group, with both lag lookups. The
   // first eight columns fold raw bytes to classes. Exercise each mixer
   // width, including two transitions updating the same row.
   const custom = cases.overlaps + ';' + words

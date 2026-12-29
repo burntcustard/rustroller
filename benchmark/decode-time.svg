@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1216" height="546" viewBox="0 0 1216 546" role="img" aria-labelledby="title desc">
   <title id="title">Decode time for Js13kGames entries</title>
-  <desc id="desc">Median time in milliseconds for each decoder to pass the game script to eval in Chromium. Faster decoders are farther left. Squares represent Roadroller, diamonds represent Roadroller+ and circles represent Rustroller. Each value appears below its marker. The lowest value in each row is bold.</desc>
+  <desc id="desc">Median decode times for six Js13kGames entries in Chromium, up to the call to eval. Roadroller squares span 371–616 ms, Roadroller+ diamonds 515–766 ms and Rustroller circles 324–457 ms. The lowest value in each row is bold.</desc>
   <style>
     text { font: 18px Arial, Helvetica, sans-serif; fill: #1e2c40; font-variant-numeric: tabular-nums }
     .heading { font-size: 38px; font-weight: bold }
@@ -31,47 +31,47 @@
   <text class="key" x="1087" y="64">Rustroller</text>
 
   <g class="ticks" transform="translate(0 108)">
-    <text x="230">0</text><text x="416">200</text><text x="602">400</text><text x="788">600</text><text x="974">800</text><text x="1160">1,000</text>
+    <text x="230">0</text><text x="462.5">200</text><text x="695">400</text><text x="927.5">600</text><text x="1160">800</text>
   </g>
   <rect class="stripe" x="24" y="126" width="1168" height="66"/>
   <rect class="stripe" x="24" y="258" width="1168" height="66"/>
   <rect class="stripe" x="24" y="390" width="1168" height="66"/>
-  <path class="grid" d="M230 126V522 M416 126V522 M602 126V522 M788 126V522 M974 126V522 M1160 126V522"/>
+  <path class="grid" d="M230 126V522 M462.5 126V522 M695 126V522 M927.5 126V522 M1160 126V522"/>
 
   <g transform="translate(0 147)">
     <text class="game" x="36" y="19">Unicorn Mining Co</text>
-    <path class="range" d="M576.89 0H854.03"/>
-    <use xlink:href="#stock" x="655.94"/><use xlink:href="#roadroller-plus" x="854.03"/><use xlink:href="#rust" x="576.89"/>
-    <g class="values" stroke="#f3f6fa" transform="translate(0 31)"><text x="655.94">458</text><text x="854.03">671</text><text x="576.89" class="best">373</text></g>
+    <path class="range" d="M653.15 0H969.58"/>
+    <use xlink:href="#stock" x="746.27"/><use xlink:href="#roadroller-plus" x="969.58"/><use xlink:href="#rust" x="653.15"/>
+    <g class="values" stroke="#f3f6fa" transform="translate(0 31)"><text x="746.27">444</text><text x="969.58">636</text><text x="653.15" class="best">364</text></g>
   </g>
   <g transform="translate(0 213)">
     <text class="game" x="36" y="19">Tiny Yurts</text>
-    <path class="range" d="M678.26 0H967.49"/>
-    <use xlink:href="#stock" x="822.41"/><use xlink:href="#roadroller-plus" x="967.49"/><use xlink:href="#rust" x="678.26"/>
-    <g class="values" stroke="white" transform="translate(0 31)"><text x="822.41">637</text><text x="967.49">793</text><text x="678.26" class="best">482</text></g>
+    <path class="range" d="M761.73 0H1120.71"/>
+    <use xlink:href="#stock" x="945.64"/><use xlink:href="#roadroller-plus" x="1120.71"/><use xlink:href="#rust" x="761.73"/>
+    <g class="values" stroke="white" transform="translate(0 31)"><text x="945.64">616</text><text x="1120.71">766</text><text x="761.73" class="best">457</text></g>
   </g>
   <g transform="translate(0 279)">
     <text class="game" x="36" y="19">20461 Dioretsa</text>
-    <path class="range" d="M548.06 0H736.85"/>
-    <use xlink:href="#stock" x="608.51"/><use xlink:href="#roadroller-plus" x="736.85"/><use xlink:href="#rust" x="548.06"/>
-    <g class="values" stroke="#f3f6fa" transform="translate(0 31)"><text x="608.51">407</text><text x="736.85">545</text><text x="548.06" class="best">342</text></g>
+    <path class="range" d="M606.19 0H828.45"/>
+    <use xlink:href="#stock" x="685.12"/><use xlink:href="#roadroller-plus" x="828.45"/><use xlink:href="#rust" x="606.19"/>
+    <g class="values" stroke="#f3f6fa" transform="translate(0 31)"><text x="685.12">392</text><text x="828.45">515</text><text x="606.19" class="best">324</text></g>
   </g>
   <g transform="translate(0 345)">
     <text class="game" x="36" y="19">Dante</text>
-    <path class="range" d="M551.78 0H796.37"/>
-    <use xlink:href="#stock" x="658.73"/><use xlink:href="#roadroller-plus" x="796.37"/><use xlink:href="#rust" x="551.78"/>
-    <g class="values" stroke="white" transform="translate(0 31)"><text x="658.73">461</text><text x="796.37">609</text><text x="551.78" class="best">346</text></g>
+    <path class="range" d="M612.81 0H905.65"/>
+    <use xlink:href="#stock" x="749.64"/><use xlink:href="#roadroller-plus" x="905.65"/><use xlink:href="#rust" x="612.81"/>
+    <g class="values" stroke="white" transform="translate(0 31)"><text x="749.64">447</text><text x="905.65">581</text><text x="612.81" class="best">329</text></g>
   </g>
   <g transform="translate(0 411)">
     <text class="game" x="36" y="19">13th Floor</text>
-    <path class="range" d="M617.81 0H820.55"/>
-    <use xlink:href="#stock" x="673.61"/><use xlink:href="#roadroller-plus" x="820.55"/><use xlink:href="#rust" x="617.81"/>
-    <g class="values" stroke="#f3f6fa" transform="translate(0 31)"><text x="673.61">477</text><text x="820.55">635</text><text x="617.81" class="best">417</text></g>
+    <path class="range" d="M696.98 0H915.41"/>
+    <use xlink:href="#stock" x="753.82"/><use xlink:href="#roadroller-plus" x="915.41"/><use xlink:href="#rust" x="696.98"/>
+    <g class="values" stroke="#f3f6fa" transform="translate(0 31)"><text x="753.82">451</text><text x="915.41">590</text><text x="696.98" class="best">402</text></g>
   </g>
   <g transform="translate(0 477)">
     <text class="game" x="36" y="19">Spectral Horn</text>
-    <path class="range" d="M550.85 0H739.64"/>
-    <use xlink:href="#stock" x="588.05"/><use xlink:href="#roadroller-plus" x="739.64"/><use xlink:href="#rust" x="550.85"/>
-    <g class="values" stroke="white" transform="translate(0 31)"><text x="590.45">385</text><text x="739.64">548</text><text x="548.45" class="best">345</text></g>
+    <path class="range" d="M610.02 0H834.15"/>
+    <use xlink:href="#stock" x="661.52"/><use xlink:href="#roadroller-plus" x="834.15"/><use xlink:href="#rust" x="610.02"/>
+    <g class="values" stroke="white" transform="translate(0 31)"><text x="661.52">371</text><text x="834.15">520</text><text x="610.02" class="best">327</text></g>
   </g>
 </svg>

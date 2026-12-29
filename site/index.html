@@ -34,7 +34,7 @@
       <section class="options">
         <h2>Build options</h2>
         <div class="memory">
-          <label for="memory">Decoder memory (MB)</label>
+          <label for="memory">Prediction cells (MB)</label>
           <input id="memory" type="number" min="1" max="4294967295" placeholder="1024">
         </div>
         <div class="toolbar">
@@ -82,7 +82,7 @@ console.log(stats.zipBytes, 'bytes')</code></pre>
       <p>Pass these options as the second argument to <code>pack()</code>, or omit it to use the defaults.</p>
       <dl>
         <dt>memory <small>(CLI --memory)</small></dt>
-        <dd>Limits the decoder’s context table in whole decimal MB (default 1024 MB). Lower values can speed up decoding at the cost of a larger ZIP. Set this on each build, even when reusing compression parameters.</dd>
+        <dd>Sets the budget for prediction cells in whole decimal MB (default 1024) on each build. Successor storage and padding can make the array larger. Lower budgets can speed up decoding at the cost of a larger ZIP.</dd>
         <dt>optimization <small>(CLI -O1, -O2, -OO)</small></dt>
         <dd>For a fresh search, use <code>1</code> for the fast default, <code>2</code> to aim for a smaller ZIP in under 20 seconds or <code>'infinite'</code> to search until stopped. On the CLI, press Ctrl+C to save the best ZIP and parameters. All levels reuse saved parameters. The browser uses the fast search.</dd>
         <dt>threads <small>(CLI --threads)</small></dt>

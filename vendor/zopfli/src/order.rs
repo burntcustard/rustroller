@@ -223,7 +223,7 @@ pub fn best_order(decoder: &[u8], range: Range<usize>, deep: bool) -> Option<(u6
 }
 
 #[test]
-fn selector_order_preserves_groups_and_mixer_rows() {
+fn selector_order_preserves_groups_and_reprices_cached_candidates() {
     let words =
         "2103210xn9876543210e10e210e0te10xe0xa10na10ta10 e10 a0ln0li310i10ni00102021032104210432054310651075308760921";
     // Check every possible cut, including repeated strings and empty words.
@@ -238,21 +238,37 @@ fn selector_order_preserves_groups_and_mixer_rows() {
         }
     }
     for selectors in [words, words.strip_suffix("0921").unwrap()] {
-        let mut decoder = format!("<script>a=`{selectors}0a`.split(0);fn(`").into_bytes();
-        let start = b"<script>a=`".len();
-        let range = start..start + selectors.len() + 2;
-        let (bits, order) = best_order(&decoder, range.clone(), false).unwrap();
+        let key = format!("{selectors}0a");
         let words: Vec<_> = selectors.split('0').collect();
-        let mut sorted = order.clone();
-        for group in [0..8, 8..17, 17..words.len()] {
-            sorted[group].sort_unstable();
+        let check = |prefix: &str, deep| {
+            let mut decoder = format!("{prefix}<script>a=`{key}`.split(0);fn(`").into_bytes();
+            let start = prefix.len() + b"<script>a=`".len();
+            let range = start..start + key.len();
+            let (bits, order) = best_order(&decoder, range.clone(), deep).unwrap();
+            let mut sorted = order.clone();
+            for group in [0..8, 8..17, 17..words.len()] {
+                sorted[group].sort_unstable();
+            }
+            assert!(sorted.into_iter().eq(0..words.len()));
+            assert_eq!((order[0], order[1], order[3]), (0, 1, 3));
+            let reordered = order.into_iter().map(|i| words[i]).collect::<Vec<_>>().join("0");
+            decoder[range].copy_from_slice(format!("{reordered}0a").as_bytes());
+            let tokens = squeeze::optimal(&decoder, ORDER_ITERATIONS);
+            assert_eq!(bits, Block::new(&decoder, tokens, true).bits());
+            assert!(best_order(&decoder, 0..usize::MAX, deep).is_none());
+            reordered
+        };
+        check("", false);
+
+        // A matching prefix makes a low-ranked order win when the whole decoder is priced.
+        // Change that prefix on a cache hit. Each trial must reprice the full shortlist.
+        let bytes: Vec<_> = words.iter().map(|word| word.as_bytes()).collect();
+        let rows = shortlist(key.as_bytes(), &bytes, true);
+        assert!(rows.len() > 3);
+        for (_, order) in rows.iter().rev().take(2) {
+            let prefix = order[..words.len()].iter().map(|&i| words[i as usize]).collect::<Vec<_>>().join("0");
+            assert_eq!(check(&prefix, true), prefix);
         }
-        assert!(sorted.into_iter().eq(0..words.len()));
-        assert_eq!((order[0], order[1], order[3]), (0, 1, 3));
-        let reordered = order.into_iter().map(|i| words[i]).collect::<Vec<_>>().join("0");
-        decoder[range].copy_from_slice(format!("{reordered}0a").as_bytes());
-        let tokens = squeeze::optimal(&decoder, ORDER_ITERATIONS);
-        assert_eq!(bits, Block::new(&decoder, tokens, true).bits());
-        assert!(best_order(&decoder, 0..usize::MAX, false).is_none());
+        assert_eq!(deep_shortlist(key.as_bytes(), &bytes), rows);
     }
 }

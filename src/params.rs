@@ -1,7 +1,7 @@
 //! Decoder and predictor parameters. A search resolves the context width
 //! separately for each proposal, after choosing its number of models.
 
-/// Default upper bound for the context table emitted in the decoder.
+/// Default budget for the decoder's prediction cells in decimal MB.
 pub const DEFAULT_MEMORY_MB: u32 = 1024;
 
 // A leading marker and three seven-bit bytes fit in one column at this width.
@@ -157,8 +157,8 @@ impl CompressionParams {
         if tighter.2 <= limit { tighter } else { (n, 0, n) }
     }
 
-    /// Size of the decoder's context table, using the current budget for an
-    /// automatic width. Invalid or unrepresentable layouts return `u64::MAX`.
+    /// Rounded size of the prediction cells in bytes, excluding successor storage
+    /// and layout padding. Invalid or unrepresentable layouts return `u64::MAX`.
     pub fn context_bytes(&self) -> u64 {
         let Ok(bits) = self.context_width() else { return u64::MAX };
         let cells = (self.columns() as u64) << bits;
