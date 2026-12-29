@@ -47,7 +47,7 @@ The interaction checks use the exact pages from the ZIPs. They launch the ship i
 
 On Linux the benchmark reads the largest renderer `VmHWM` from `/proc` after the second frame, with one page open. This resident memory peak includes the browser renderer and the game. The CLI reports the context budget used for predictions and counts. Mixer weights and the block directory, when present, use additional memory. The decoder stores successor bytes in unused space at the front of the prediction array, extending it if necessary. Both measurements use decimal MB.
 
-## Rustroller 0.9.0 results
+## Rustroller 0.10.0 results
 
 The six ZIPs totaled **64,278 bytes** with the CLI defaults on an Intel Core Ultra X7 358H running Linux. We timed five fresh builds per game and five more with each game’s saved compression parameters. We [retimed Unicorn Mining Co separately](#search-levels) at `-O1`. The tables show medians for each game. We averaged the six medians before rounding.
 
@@ -438,29 +438,29 @@ All 25 passed in offline Chromium 160.0.8195.19 at 960 × 600 on Linux with an I
 
 | Year | Rank | Game | License | ZIP bytes | Build (ms) | Decode (ms) | Response to input |
 | ---: | ---: | --- | --- | ---: | ---: | ---: | --- |
-| 2022 | 1 | [Dante](https://js13kgames.com/2022/games/dante) | [MIT](https://github.com/Js13kGames/dante) | 10,539 | 646 | 401 | Play, then Escape restores the menu |
-| 2022 | 3 | [Norman the Necromancer](https://js13kgames.com/2022/games/norman-the-necromancer) | [None found](https://github.com/Js13kGames/norman-the-necromancer) | 10,752 | 527 | 361 | Click starts combat and shows health |
-| 2022 | 4 | [Soul Jumper](https://js13kgames.com/2022/games/soul-jumper) | [ISC](https://github.com/Js13kGames/soul-jumper) | 9,752 | 684 | 419 | T starts a level and shows the death counter |
-| 2022 | 5 | [The Neatness](https://js13kgames.com/2022/games/the-neatness) | [GPL-3.0](https://github.com/Js13kGames/the-neatness) | 8,427 | 622 | 411 | Drag connects the dots and opens puzzle two |
-| 2022 | 6 | [Charon Jr.](https://js13kgames.com/2022/games/charon-jr) | [None found](https://github.com/Js13kGames/charon-jr) | 11,185 | 799 | 446 | Enter starts the race timer |
-| 2023 | 2 | [Merlin vs Alfonso](https://js13kgames.com/2023/games/merlin-vs-alfonso) | [None found](https://github.com/Js13kGames/merlin-vs-alfonso) | 9,905 | 641 | 405 | Continue opens the dragging tutorial |
-| 2023 | 3 | [Casual Crusade](https://js13kgames.com/2023/games/casual-crusade) | [MIT](https://github.com/Js13kGames/casual-crusade) | 11,569 | 862 | 515 | Play reveals the board and life counter |
-| 2023 | 4 | [Tiny Yurts](https://js13kgames.com/2023/games/tiny-yurts) | [MIT](https://github.com/Js13kGames/tiny-yurts) | 10,868 | 925 | 586 | Start shows January |
-| 2023 | 5 | [Upyri](https://js13kgames.com/2023/games/upyri) | [None found](https://github.com/Js13kGames/upyri) | 11,182 | 736 | 476 | Two clicks enter first-person play |
-| 2023 | 6 | [Castle Escape (2023)](https://js13kgames.com/2023/games/castle-escape-2023) | [None found](https://github.com/Js13kGames/castle-escape-2023) | 11,786 | 888 | 501 | New game opens the cell |
-| 2024 | 1 | [13th Floor](https://js13kgames.com/2024/games/13th-floor) | [MIT](https://github.com/Js13kGames/13th-floor) | 11,143 | 820 | 500 | Start reveals the health bar |
-| 2024 | 2 | [Coup Ahoo](https://js13kgames.com/2024/games/coup-ahoo) | [MIT](https://github.com/Js13kGames/coup-ahoo) | 11,225 | 794 | 519 | Roll reveals Keep |
-| 2024 | 3 | [Ghosted](https://js13kgames.com/2024/games/ghosted) | [MIT](https://github.com/Js13kGames/ghosted) | 9,973 | 659 | 396 | Enter highlights Start Game |
-| 2024 | 4 | [13 Steps to Escape](https://js13kgames.com/2024/games/13-steps-to-escape) | [MIT](https://github.com/Js13kGames/13-steps-to-escape) | 10,781 | 682 | 418 | Enter opens character customization |
-| 2024 | 5 | [The Way of the Dodo](https://js13kgames.com/2024/games/the-way-of-the-dodo) | [None found](https://github.com/Js13kGames/the-way-of-the-dodo) | 11,433 | 810 | 524 | Space makes the bird jump |
-| 2025 | 2 | [Cat Survivors](https://js13kgames.com/2025/games/cat-survivors) | [None found](https://github.com/Js13kGames/cat-survivors) | 11,382 | 785 | 481 | Click starts level one |
-| 2025 | 3 | [Witchcat](https://js13kgames.com/2025/games/witchcat) | [MIT](https://github.com/Js13kGames/witchcat) | 11,870 | 685 | 413 | Right arrow scrolls past a checkpoint |
-| 2025 | 6 | [Catculus](https://js13kgames.com/2025/games/catculus) | [MIT](https://github.com/Js13kGames/catculus) | 11,120 | 795 | 490 | Play reveals the lives counter |
-| 2025 | 7 | [Non-Mewtonian Cat](https://js13kgames.com/2025/games/non-mewtonian-cat) | [GPL-3.0](https://github.com/Js13kGames/non-mewtonian-cat) | 7,626 | 527 | 313 | Click opens level selection |
-| 2025 | 8 | [Whiskers Witch Adventure](https://js13kgames.com/2025/games/whiskers-witch-adventure) | [MIT](https://github.com/Js13kGames/whiskers-witch-adventure) | 11,478 | 863 | 527 | Start reveals the 0 / 13 counter |
-| 2026 | 1 | [Spectral Horn](https://js13kgames.com/2026/games/spectral-horn) | [MIT](https://github.com/Js13kGames/spectral-horn) | 10,631 | 637 | 423 | Select level two and see Prismatic Party |
-| 2026 | 2 | [Panzercorn](https://js13kgames.com/2026/games/panzercorn) | [MIT](https://github.com/Js13kGames/panzercorn) | 11,538 | 648 | 412 | Start in desktop mode and see health hearts |
-| 2026 | 3 | [HueCorn](https://js13kgames.com/2026/games/huecorn) | [ISC](https://github.com/Js13kGames/huecorn) | 11,473 | 683 | 469 | Click starts level one |
-| 2026 | 4 | [Gjallarhorn](https://js13kgames.com/2026/games/gjallarhorn) | [None found](https://github.com/Js13kGames/gjallarhorn) | 9,720 | 535 | 321 | Play opens the board and dialogue |
-| 2026 | 5 | [PRISMHOOF](https://js13kgames.com/2026/games/prismhoof) | [CC0](https://github.com/Js13kGames/prismhoof) | 11,531 | 678 | 449 | Enter opens the story prompt |
-| | | **Median across 25 games** | | **11,143** | **684** | **446** | |
+| 2022 | 1 | [Dante](https://js13kgames.com/2022/games/dante) | [MIT](https://github.com/Js13kGames/dante) | 10,537 | 835 | 355 | Play, then Escape restores the menu |
+| 2022 | 3 | [Norman the Necromancer](https://js13kgames.com/2022/games/norman-the-necromancer) | [None found](https://github.com/Js13kGames/norman-the-necromancer) | 10,742 | 773 | 312 | Click starts combat and shows health |
+| 2022 | 4 | [Soul Jumper](https://js13kgames.com/2022/games/soul-jumper) | [ISC](https://github.com/Js13kGames/soul-jumper) | 9,743 | 858 | 363 | T starts a level and shows the death counter |
+| 2022 | 5 | [The Neatness](https://js13kgames.com/2022/games/the-neatness) | [GPL-3.0](https://github.com/Js13kGames/the-neatness) | 8,425 | 839 | 361 | Drag connects the dots and opens puzzle two |
+| 2022 | 6 | [Charon Jr.](https://js13kgames.com/2022/games/charon-jr) | [None found](https://github.com/Js13kGames/charon-jr) | 11,168 | 859 | 370 | Enter starts the race timer |
+| 2023 | 2 | [Merlin vs Alfonso](https://js13kgames.com/2023/games/merlin-vs-alfonso) | [None found](https://github.com/Js13kGames/merlin-vs-alfonso) | 9,918 | 876 | 359 | Continue opens the dragging tutorial |
+| 2023 | 3 | [Casual Crusade](https://js13kgames.com/2023/games/casual-crusade) | [MIT](https://github.com/Js13kGames/casual-crusade) | 11,556 | 928 | 445 | Play reveals the board and life counter |
+| 2023 | 4 | [Tiny Yurts](https://js13kgames.com/2023/games/tiny-yurts) | [MIT](https://github.com/Js13kGames/tiny-yurts) | 10,854 | 882 | 482 | Start shows January |
+| 2023 | 5 | [Upyri](https://js13kgames.com/2023/games/upyri) | [None found](https://github.com/Js13kGames/upyri) | 11,175 | 861 | 393 | Two clicks enter first-person play |
+| 2023 | 6 | [Castle Escape (2023)](https://js13kgames.com/2023/games/castle-escape-2023) | [None found](https://github.com/Js13kGames/castle-escape-2023) | 11,780 | 918 | 431 | New game opens the cell |
+| 2024 | 1 | [13th Floor](https://js13kgames.com/2024/games/13th-floor) | [MIT](https://github.com/Js13kGames/13th-floor) | 11,147 | 882 | 424 | Start reveals the health bar |
+| 2024 | 2 | [Coup Ahoo](https://js13kgames.com/2024/games/coup-ahoo) | [MIT](https://github.com/Js13kGames/coup-ahoo) | 11,220 | 828 | 450 | Roll reveals Keep |
+| 2024 | 3 | [Ghosted](https://js13kgames.com/2024/games/ghosted) | [MIT](https://github.com/Js13kGames/ghosted) | 9,948 | 810 | 329 | Enter highlights Start Game |
+| 2024 | 4 | [13 Steps to Escape](https://js13kgames.com/2024/games/13-steps-to-escape) | [MIT](https://github.com/Js13kGames/13-steps-to-escape) | 10,777 | 830 | 343 | Enter opens character customization |
+| 2024 | 5 | [The Way of the Dodo](https://js13kgames.com/2024/games/the-way-of-the-dodo) | [None found](https://github.com/Js13kGames/the-way-of-the-dodo) | 11,418 | 951 | 451 | Space makes the bird jump |
+| 2025 | 2 | [Cat Survivors](https://js13kgames.com/2025/games/cat-survivors) | [None found](https://github.com/Js13kGames/cat-survivors) | 11,371 | 884 | 406 | Click starts level one |
+| 2025 | 3 | [Witchcat](https://js13kgames.com/2025/games/witchcat) | [MIT](https://github.com/Js13kGames/witchcat) | 11,855 | 821 | 353 | Right arrow scrolls past a checkpoint |
+| 2025 | 6 | [Catculus](https://js13kgames.com/2025/games/catculus) | [MIT](https://github.com/Js13kGames/catculus) | 11,114 | 796 | 431 | Play reveals the lives counter |
+| 2025 | 7 | [Non-Mewtonian Cat](https://js13kgames.com/2025/games/non-mewtonian-cat) | [GPL-3.0](https://github.com/Js13kGames/non-mewtonian-cat) | 7,617 | 704 | 265 | Click opens level selection |
+| 2025 | 8 | [Whiskers Witch Adventure](https://js13kgames.com/2025/games/whiskers-witch-adventure) | [MIT](https://github.com/Js13kGames/whiskers-witch-adventure) | 11,467 | 949 | 430 | Start reveals the 0 / 13 counter |
+| 2026 | 1 | [Spectral Horn](https://js13kgames.com/2026/games/spectral-horn) | [MIT](https://github.com/Js13kGames/spectral-horn) | 10,628 | 842 | 352 | Select level two and see Prismatic Party |
+| 2026 | 2 | [Panzercorn](https://js13kgames.com/2026/games/panzercorn) | [MIT](https://github.com/Js13kGames/panzercorn) | 11,504 | 815 | 323 | Start in desktop mode and see health hearts |
+| 2026 | 3 | [HueCorn](https://js13kgames.com/2026/games/huecorn) | [ISC](https://github.com/Js13kGames/huecorn) | 11,471 | 952 | 413 | Click starts level one |
+| 2026 | 4 | [Gjallarhorn](https://js13kgames.com/2026/games/gjallarhorn) | [None found](https://github.com/Js13kGames/gjallarhorn) | 9,700 | 663 | 280 | Play opens the board and dialogue |
+| 2026 | 5 | [PRISMHOOF](https://js13kgames.com/2026/games/prismhoof) | [CC0](https://github.com/Js13kGames/prismhoof) | 11,515 | 885 | 376 | Enter opens the story prompt |
+| | | **Median across 25 games** | | **11,147** | **858** | **370** | |
