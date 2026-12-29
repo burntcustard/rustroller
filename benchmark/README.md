@@ -183,7 +183,7 @@ Once the mixer has tried every single lag change, it can change two lags or swit
 
 For comparison with Roadroller and Roadroller+, the benchmark requests a stop after five minutes. Finishing the current batch can take the build slightly past that time.
 
-The five-minute Unicorn Mining Co `-OO` search produced 11,807 bytes in 300 s. The best [saved parameters](unicorn-mining-co/optimized.json) came from this search. Five rebuilds in one directory reproduced the same 11,807-byte ZIP in a median of 78 ms.
+The five-minute Unicorn Mining Co `-OO` search produced 11,807 bytes. A separate 20-minute search saved 2 bytes. Five rebuilds in one directory with the [saved parameters](unicorn-mining-co/optimized.json) reproduced the 11,805-byte ZIP byte for byte in a median of 78 ms.
 
 Rebuilding with the earlier saved parameters still produced the original 11,811-byte ZIP. The new search saved another 4 bytes.
 
@@ -372,7 +372,7 @@ In the Unicorn Mining Co chart, each fresh search for Roadroller and Roadroller+
 
 The three Js13kGames charts and the tables below show medians from five fresh builds per tool and game. Each packer used its default build options without saved compression parameters. We reused the earlier Roadroller and Roadroller+ build measurements from the same laptop and retimed decoding for all three packers together. Roadroller and Roadroller+ used Node.js seeds 1–5. Rustroller used automatic threading. We rotated the game order and averaged the six game medians before rounding times to the nearest millisecond.
 
-The Unicorn Mining Co and three Js13kGames charts share the same Rustroller `-O1` measurements. For Unicorn Mining Co at `-OO`, we sent Roadroller and Roadroller+ a stop signal at 300 seconds. Finishing the search and creating the ZIP brought their build times to 300 s and 301 s respectively. Rustroller includes the ZIP overhead during search and retains the smallest verified ZIP until stopped. Its Optimized point uses the median of five rebuilds with the best parameters from this five-minute `-OO` search. To reproduce the point, copy [optimized.json](unicorn-mining-co/optimized.json) to `rustroller.json` beside the game in a fresh directory.
+The Unicorn Mining Co and three Js13kGames charts share the same Rustroller `-O1` measurements. For Unicorn Mining Co at `-OO`, we sent Roadroller and Roadroller+ a stop signal at 300 seconds. Finishing the search and creating the ZIP brought their build times to 300 s and 301 s respectively. Rustroller includes the ZIP overhead during search and retains the smallest verified ZIP until stopped. Its Optimized point uses the median of five rebuilds with the best parameters from a separate 20-minute `-OO` search. To reproduce the point, copy [optimized.json](unicorn-mining-co/optimized.json) to `rustroller.json` beside the game in a fresh directory.
 
 To repeat the full benchmark and the thorough Unicorn Mining Co timing, use the `x86-64-v3` build with automatic threading on the same machine.
 

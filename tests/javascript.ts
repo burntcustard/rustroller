@@ -232,7 +232,7 @@ try {
   }
 
   // Rebuilding with the best saved parameters must reproduce the exact
-  // page, ZIP and score from the five-minute search.
+  // page, ZIP and score from the 20-minute search.
   const game = await readFixture('unicorn-mining-co')
   writeFileSync(join(cwd, 'index.html'), game.html)
   writeFileSync(join(cwd, 'input.js'), game.source)
@@ -240,9 +240,9 @@ try {
   const packed = execFileSync(exe, ['index.html', '--memory=1024', '--scores=scores.json'], { cwd, stdio: 'pipe' })
   const zip = readFileSync(join(cwd, 'packed.zip'))
   assert.deepEqual(readPage(zip), packed)
-  assert.equal(sha256(packed), '051a7ec4662733ef83f28efb04a298552ccaca61af49f6554030df284a72b85b')
-  assert.equal(zip.length, 11807)
-  assert.equal(sha256(zip), '1c554fb1a64955b826d612caa00d9d192f116ab700f266daf4a19b99c1a42f29')
+  assert.equal(sha256(packed), '6e660d5048e78b5c1672253c9ad7adb3e76fa66825b9da9b9203982e6328b881')
+  assert.equal(zip.length, 11805)
+  assert.equal(sha256(zip), 'ce64fbe02dfe6acedd1b071bd6e80f11b186e3be018947d8e3d28690a3123160')
   const scores = JSON.parse(readFileSync(join(cwd, 'scores.json'), 'utf8'))
   assert.deepEqual(scores.sizes, [zip.length])
   assert.deepEqual(scores.release.sizes, scores.sizes)

@@ -130,7 +130,7 @@ We compared Rustroller, Roadroller and Roadroller+ on an Intel Core Ultra X7 358
 
 Each point shows the build time and finished ZIP size for Unicorn Mining Co. Roadroller and Roadroller+ used [10 advzip iterations](benchmark/README.md#roadroller-comparisons) after each search and 8,000 for Optimized rebuilds.
 
-![ZIP size and build time for Unicorn Mining Co. The linear time axis skips 25–135 s and 145–295 s. Rustroller produced 11,847 bytes in 0.85 s at -O1, 11,824 bytes in 19.71 s at -O2 and 11,807 bytes in 300 s at -OO. The Optimized rebuild produced 11,807 bytes in 0.08 s.](benchmark/unicorn-mining-co.svg)
+![ZIP size and build time for Unicorn Mining Co. The linear time axis skips 25–135 s and 145–295 s. Rustroller produced 11,847 bytes in 0.85 s at -O1, 11,824 bytes in 19.71 s at -O2 and 11,807 bytes in 300 s at -OO. The Optimized rebuild produced 11,805 bytes in 0.08 s.](benchmark/unicorn-mining-co.svg)
 
 ### ZIP size
 

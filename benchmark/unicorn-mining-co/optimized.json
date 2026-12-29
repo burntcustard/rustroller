@@ -1,5 +1,5 @@
 {
-  "ansOffset": 1127676,
+  "ansOffset": 283607,
   "byteSuccessor": true,
   "classModels": true,
   "contextSelectors": [
@@ -12,14 +12,14 @@
     32771,
     35329,
     3584,
-    14336,
-    8193,
-    5120,
-    12289,
     13313,
+    12289,
+    8193,
+    14336,
     5126,
     11776,
-    9216
+    9216,
+    5120
   ],
   "dictionaryOrder": [
     1,
@@ -46,29 +46,29 @@
   "modelMaxCount": 40,
   "modelRecipBaseCount": 8,
   "numAbbreviations": 16,
-  "pairRecipLearningRate": 238,
+  "pairRecipLearningRate": 242,
   "pairSuccessor": true,
   "precision": 14,
-  "recipLearningRate": 238,
+  "recipLearningRate": 242,
   "sparseSelectors": [
+    0,
     29,
-    15,
-    248,
-    1,
-    227,
     3,
-    387,
-    369,
+    1,
     2,
     5,
-    12,
-    0
+    15,
+    248,
+    227,
+    387,
+    369,
+    12
   ],
   "surprise": true,
   "transitionModel": true,
   "transitionSelectors": [
     6,
-    11,
+    16,
     0
   ],
   "wordModel": true
