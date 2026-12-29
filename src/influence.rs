@@ -14,13 +14,14 @@ impl Features<'_> {
     pub(crate) fn substitutions(
         &self,
         p: &CompressionParams,
+        masses: &[i32],
         from: &[Column],
         pool: &[Column],
         threads: usize,
     ) -> Result<Vec<(usize, usize)>, String> {
         let n = self.input.len() * 7;
         let odds = &*ODDS;
-        let masses = self.mix(p);
+        debug_assert_eq!(masses.len(), n);
         let lr = p.recip_learning_rate as f32;
         let cols: Vec<_> = p.predictors().map(|c| self.column(c)).collect();
         // These are the six rows of the compact mixer. Accumulate the
@@ -78,7 +79,7 @@ impl Features<'_> {
             }
         }
         drop(adj);
-        drop(masses);
+
         // Replay each single history using the original error trajectory.
         let run = |m: Column| {
             let mut w = vec![0f32; 65536];

@@ -51,7 +51,7 @@ function start() {
   const clock = document.createElement('span')
   clock.ariaHidden = 'true'
   message.append(clock)
-  timer = window.setInterval(() => { clock.textContent = ' ' + elapsed() }, 500)
+  timer = window.setInterval(() => { clock.textContent = ' ' + elapsed() }, 100)
   input.readOnly = params.readOnly = memory.readOnly = true
   clear.disabled = reuse.disabled = true
   pack.textContent = 'Cancel'

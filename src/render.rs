@@ -1,8 +1,8 @@
 //! JS decoder ported from Roadroller by Kang Seonghoon (2021, MIT) and Roadroller+.
 //! Greek letters stand in for single-letter JS names.
 
-use crate::model::{Column, HASH_MULTIPLIER, Property, QUOTE_OFFSET, SCALE, SURPRISE_LIMIT, WORD_MULTIPLIER};
-use crate::params::CompressionParams;
+use crate::model::{Column, HASH_MULTIPLIER, QUOTE_OFFSET, SCALE, SURPRISE_LIMIT, WORD_MULTIPLIER};
+use crate::params::{CompressionParams, SUCCESSOR_BITS, rounded_contexts};
 use crate::prepare::Prepared;
 use std::fmt::Write;
 
@@ -36,16 +36,12 @@ fn selectors(columns: &[Column]) -> String {
     for column in columns {
         let properties = column.properties.iter().map(|&property| {
             let name = property as u8 as char;
-            match (short, property) {
-                (true, _) => name.to_string(),
-                (false, Property::Byte) => "0".to_owned(),
-                _ => format!("`{name}`"),
-            }
+            if short { name.to_string() } else { format!("`{name}`") }
         });
         let parts: Vec<_> = properties.chain(column.lags().map(|lag| lag.to_string())).collect();
         keys.push(parts.join(if short { "" } else { "," }));
     }
-    if short { format!("`{}`.split(0)", keys.join("0")) } else { format!("[[{}]]", keys.join("],[")) }
+    if short { format!("`{}0`", keys.join("0")) } else { format!("[[{}]]", keys.join("],[")) }
 }
 
 fn quote_start(quotes: &[u8]) -> String {
@@ -136,10 +132,10 @@ fn count_bits(params: &CompressionParams) -> u32 {
 fn update_count(params: &CompressionParams) -> String {
     let mask = (1 << count_bits(params)) - 1;
     let max = params.model_max_count - 1;
-    // Dividing twice avoids the only exponent in the decoder. The integer
-    // cap is identical for every prediction error from -1024 to 1024.
-    let cap = if params.surprise { format!("{SURPRISE_LIMIT}e4/α/α,") } else { String::new() };
-    format!("α=1+Math.min({max},{cap}π[δ]&{mask})|0")
+    // Truncate the surprise cap before taking the minimum. The prediction
+    // stays strictly inside ±SCALE/2, so the squared error is nonzero.
+    let cap = if params.surprise { format!("{SURPRISE_LIMIT}e4/α**2|0,") } else { String::new() };
+    format!("α=1+Math.min({max},{cap}π[δ]&{mask})")
 }
 
 // What to remember after decoding one byte.
@@ -160,9 +156,9 @@ fn remember_byte(params: &CompressionParams, quotes: &[u8]) -> String {
         write!(emit, ",ο.a=(α=ν|32)-97>>>0<26?{WORD_MULTIPLIER}*(ο.a|0)+α:ν>47&ν<58?48:{end}").unwrap();
     }
     emit.push_str(match (params.byte_successor, params.pair_successor) {
-        (true, true) => ",ζ[γ]=ζ[Φ]=ζ[μ]=ν",
-        (false, true) => ",ζ[γ]=ζ[Φ]=ν",
-        (true, false) => ",ζ[μ]=ν",
+        (true, true) => ",π[γ]=π[Φ]=π[μ]=ν",
+        (false, true) => ",π[γ]=π[Φ]=ν",
+        (true, false) => ",π[μ]=ν",
         _ => "",
     });
     // The rolling word update already has ν|32 in α. The opening and
@@ -188,16 +184,15 @@ fn hash_columns(params: &CompressionParams, columns: &[Column], quotes: &[u8]) -
     } else {
         "γ=127&μ|(μ=ν|128)<<7"
     };
-    // The selector array has at most 82 columns. The marked byte, pair
-    // and triple keys start at 128, 16384 and 2097152 respectively.
-    // Store successors there, beyond the selector list.
-    let load = if params.byte_successor { ",ο[λ]=ζ[μ]" } else { "" };
-    let third = if params.lag3_pairs { "ψ" } else { "ο[λ-3]" };
-    let triple = if params.pair_successor { format!(",Φ={third}|γ<<7") } else { String::new() };
-
-    let mut top = String::new();
-    if params.pair_successor {
-        top.push_str(",ο.l=ζ[γ],ο.i=ζ[Φ]|0");
+    let mut top = if params.pair_successor {
+        let third = if params.lag3_pairs { "ψ" } else { "ο[λ-3]" };
+        let key = if pair.contains(',') { format!("({pair})") } else { pair.to_owned() };
+        format!("ο.l=π[{key}],ο.i=π[Φ={third}|γ<<7]")
+    } else {
+        pair.to_owned()
+    };
+    if params.byte_successor {
+        top.push_str(",ο.r=π[μ]");
     }
     if params.class_models {
         top.push_str(",ο.e=Γ[0]|0");
@@ -206,26 +201,29 @@ fn hash_columns(params: &CompressionParams, columns: &[Column], quotes: &[u8]) -
         top.push_str(",ο.n=Γ[0]&3");
     }
 
-    // In string selectors the space (lag zero) and digits precede every
+    // In string selectors the single-digit lags precede every
     // property name. Compare characters to avoid converting names to NaN.
     let symbol = if short_selectors(columns) { "ο[ν<`a`?λ-ν:ν]" } else { "ο[ν>=0?λ-ν:ν]" };
     // Only fold the initial class columns. The digit test also occurs in
     // the word model, giving DEFLATE a second copy of the same expression.
     let (read, symbol) = if classes > 0 {
         (format!("ν={symbol},"), format!("(Δ>{}?ν:ν>47&ν<58?48:(ν|32)-97>>>0<26?96&ν:ν)", classes - 1))
-    } else if params.pair_successor || params.word_model {
+    } else if params.byte_successor || params.pair_successor || params.word_model {
         (String::new(), symbol.to_owned())
     } else {
         (String::new(), "ο[λ-ν]".to_owned())
     };
     let salt = if quotes.is_empty() { String::new() } else { format!("+(χ&&{QUOTE_OFFSET})") };
-    // The last multiply fits in 39 bits. All hash reads mask the result,
-    // so only the inner loop needs to truncate after each multiply.
-    // Matching loop headers let DEFLATE reuse the same sequence three times.
-    format!(
-        "{pair}{triple}{load}{top};for(Δ=0;Δ<{n};Δ++){{\
-        for(ν of(α=0,ζ[Δ])){read}α=α*{HASH_MULTIPLIER}+{symbol}|0;ω[Δ]=α*{HASH_MULTIPLIER}{salt}}}"
-    )
+    let selectors = selectors(columns);
+    // One zero ends each column, including empty histories. The numeric
+    // form keeps multi-digit lags unambiguous for custom parameters.
+    let hash = format!("{read}α={HASH_MULTIPLIER}*α+{symbol}|0");
+    let value = format!("{HASH_MULTIPLIER}*α{salt}");
+    if short_selectors(columns) {
+        format!("{top};for(ν of(α=Δ=0,{selectors}))ν<`1`?(ω[Δ++]={value},α=0):({hash});")
+    } else {
+        format!("{top};for(Δ=0;Δ<{n};Δ++){{for(ν of(α=0,{selectors}[Δ])){hash};ω[Δ]={value}}}")
+    }
 }
 
 // Emit the sum and the corresponding updates together. Keep the same
@@ -299,6 +297,96 @@ fn mixer(params: &CompressionParams, n: usize) -> (String, String) {
     (sum, learn)
 }
 
+// Keep the three successor tables in a prefix of the prediction array.
+// Each marked key has 7, 14 or 21 data bits and one leading bit.
+fn successor_bits(params: &CompressionParams) -> u8 {
+    if params.pair_successor {
+        SUCCESSOR_BITS
+    } else if params.byte_successor {
+        8
+    } else {
+        0
+    }
+}
+
+struct PredictionTable {
+    init: String,
+    lookup: String,
+    address: String,
+    cache: String,
+}
+
+// Choose when emitting the decoder. The ZIP only pays for one layout.
+fn prediction_table(params: &CompressionParams, n: usize, mixer: usize, scratch: &str) -> PredictionTable {
+    let bits = params.context_bits;
+    let width = params.context_bytes_per_entry();
+    let cells = (n as u64) << bits;
+    // Large custom models with narrower columns still use block mapping.
+    let small = cells * width <= 512 << 20;
+    let compact = (small || bits >= 24) && params.compact_table();
+    let direct = small || compact;
+    let hash = if compact && bits == 26 {
+        // Keep the low 26 bits without spelling out a large mask twice.
+        "ω[Δ]+ν&-1>>>6".to_owned()
+    } else {
+        let mask = power(bits, params.precision);
+        format!("ω[Δ]+ν&{mask}-1")
+    };
+
+    // Align predictions to a whole column so the decoder can add one
+    // to the column index even when successor keys use only part of it.
+    let prefix = if compact { bits } else { successor_bits(params) };
+    let successors = if prefix > 0 { 1u64 << prefix } else { 0 };
+    let required = cells + successors + if direct { 0 } else { 64 };
+    let (mant, exp, _) = params.allocation(required);
+    let length = if exp > 0 {
+        format!("{mant}e{exp}")
+    } else if direct && prefix > 0 {
+        // Without padding, both regions are multiples of the smaller power of two.
+        let shift = prefix.min(bits);
+        format!("{}<<{shift}", required >> shift)
+    } else {
+        required.to_string()
+    };
+    let init = |slots: usize, counter: &str| {
+        let slots = rounded_contexts(slots as u64).2;
+        format!("{counter}ω=new Float64Array({slots:e}),π=new Int{}Array({length})", width * 8)
+    };
+
+    if direct {
+        let key = format!("{hash}|Δ<<{bits}");
+        let address = if prefix == 0 {
+            key
+        } else if prefix >= bits {
+            format!("{hash}|Δ+{}<<{bits}", successors >> bits)
+        } else {
+            format!("({key})+{}", power(prefix, params.precision))
+        };
+        // Reuse the gap between pair and triple keys. A signed 16-bit
+        // state and the next bit index cells 65536..196607. Wider states
+        // cannot use this cache. The count keeps updated states nonzero.
+        // The compact layout omits the cache to offset the ZIP cost of
+        // extra collisions. Keep it for the faster low-memory settings.
+        let cache = if width == 2 && params.surprise && params.pair_successor && !compact {
+            format!("π[π[δ]*2+β+{}]||=", power(17, params.precision))
+        } else {
+            String::new()
+        };
+        return PredictionTable { init: init(mixer, ""), lookup: address.clone(), address, cache };
+    }
+
+    // Large tables use consecutive blocks on first access. Directory
+    // entries follow the mixer, aligned to a whole column. Zero denotes
+    // an unallocated block, so leave one block after the successors.
+    let stride = 1 << (bits - 6);
+    let first = mixer.div_ceil(stride);
+    let address = format!("ω[{scratch}+{n}+Δ]");
+    let lookup = format!("{address}=(ω[(δ={hash}|Δ+{first}<<{bits})>>6]||=++ζ)<<6|δ&63");
+    let counter = if prefix > 0 { format!("1<<{}", prefix - 6) } else { "0".to_owned() };
+    let init = init((first + n) * stride, &format!("ζ={counter},"));
+    PredictionTable { init, lookup, address, cache: String::new() }
+}
+
 fn decoder(params: &CompressionParams, columns: &[Column], len: usize, quotes: &[u8]) -> (String, String) {
     let n = columns.len();
     let emit = remember_byte(params, quotes);
@@ -322,7 +410,6 @@ fn decoder(params: &CompressionParams, columns: &[Column], len: usize, quotes: &
         other => format!("1/{other}"),
     };
 
-    let table = power(params.context_bits, precision);
     // Reuse the final word contribution, including its separate rounding.
     let (save_word, repeat_word) = if params.word_model { ("δ=", "-δ*3") } else { ("", "") };
     let lower_bound = power(22, precision);
@@ -334,44 +421,36 @@ fn decoder(params: &CompressionParams, columns: &[Column], len: usize, quotes: &
     } else {
         32768
     };
-    // Cache rounded odds with their 1e9 offset, leaving zero as the empty
-    // sentinel. At 14-bit precision the tuned transition mixer can reuse θ
-    // in all three addresses. From 25 columns up, θ*3 fits in the gap between
-    // scratch and row 4096. The signed state index spans ±2θ, and leaving
-    // two spare bands above it gives a shorter ZIP on the benchmark games.
-    let cached = shift == 6 && params.surprise;
-    let (odds, cache, weights) =
-        if !params.transition_selectors.is_empty() && precision == 14 && 4096 * n >= 3 * 32768 + half as usize {
-            let cache = if cached { format!("ω[π[δ]*2+β+θ*{}]||=", 2 * n + 3) } else { String::new() };
-            ("θ*3".to_owned(), cache, format!("new Float64Array(θ*{})", 2 * n + if cached { 7 } else { 1 }))
-        } else {
-            let odds = (n * rows + half as usize).div_ceil(100000);
-            let cache = if cached { format!("ω[{}e5+π[δ]*2+β]||=", odds + 1) } else { String::new() };
-            (format!("{odds}e5"), cache, format!("new Float64Array({}e5)", odds + if cached { 2 } else { 1 }))
-        };
-
-    // Save each column's log odds between the two passes in unused mixer
-    // rows 384..4096. Reuse θ as the offset when a full row fits there.
+    // Keep the log odds and both temporary column arrays in unused
+    // mixer rows. Small custom mixers leave the odds above the weights.
+    let gap = 4096 * n;
+    let odds = if precision == 14 && 2 * 32768 + half as usize <= gap {
+        "θ*2".to_owned()
+    } else {
+        (n * rows + half as usize).to_string()
+    };
     let scratch =
-        if (384 * n..=4095 * n).contains(&(1usize << width)) { "θ".to_owned() } else { (512 * n).to_string() };
+        if (384 * n..=gap - 2 * n).contains(&(1usize << width)) { "θ".to_owned() } else { (512 * n).to_string() };
+
+    let PredictionTable { init, lookup, address, cache } =
+        prediction_table(params, n, n * rows + SCALE as usize, &scratch);
 
     // Keep the 127 possible prefixes next to each other within a column.
     // For quotient q and remainder r, the next rANS state is
     // r + q * frequency - start. Subtracting the other frequency
     // times q and the start from the old state avoids a second modulo.
-    let address = format!("ω[Δ]+ν&{table}-1|{table}*Δ");
     let body = format!(
         "for(;λ<{len};{emit}){{\
         {hashes}\
-        for(ν=1;ν<128;ν=ν*2+β){{\
+        for(ν=1;ν<128;ν=2*ν|β){{\
         for(Σ=0;τ<{lower_bound};τ=τ<<6|ι.charCodeAt(ρ++)&63);\
-        for(Δ=0;Δ<{n};Δ++)Σ-={save_word}({sum})*(ω[{scratch}+Δ]=(ω[(α=π[{address}]>>{shift})+{odds}]||=Math.atanh(α/{half})+1e9)-1e9);\
+        for(Δ=0;Δ<{n};Δ++)Σ-={save_word}({sum})*(ω[{scratch}+Δ]=(ω[(α=π[{lookup}]>>{shift})+{odds}]||=Math.atanh(α/{half})+1e9)-1e9);\
         Σ=(θ-1)/(1+Math.exp((Σ{repeat_word}+1e9)-1e9))|1,β=τ%θ<Σ,\
-        τ-=(β?0:Σ)+(β?θ-Σ:Σ)*(τ>>{width});\
+        τ-=(β?θ-Σ:Σ)*(!β+(τ>>{width}));\
         for(Δ=0;Δ<{n};Δ++)π[δ={address}]={cache}(α=π[δ]>>{shift})+({delta})/(({update})+{base})<<{shift}|α,\
         α=(β-Σ/θ)/{rate}*ω[{scratch}+Δ],{learn}}}}}"
     );
-    (body, weights)
+    (body, init)
 }
 
 /// The payload uses safe six-bit digits. Only the decoder needs name substitution.
@@ -382,8 +461,7 @@ pub fn render(p: &Prepared, params: &CompressionParams, payload: &str, quotes: &
     }
 
     let columns: Vec<_> = params.predictors().collect();
-    let selectors = selectors(&columns);
-    let (mut body, weights) = decoder(params, &columns, p.code.len(), quotes);
+    let (mut body, init) = decoder(params, &columns, p.code.len(), quotes);
     let mut output = dictionary(p, &mut body);
 
     // Restore the original UTF-16 units only after expanding the dictionary.
@@ -391,18 +469,14 @@ pub fn render(p: &Prepared, params: &CompressionParams, payload: &str, quotes: &
         output.push_str(r".replace(/\0(....)/g,(_,x)=>String.fromCharCode(`0x`+x))");
     }
 
-    let (mant, exp, _) = params.allocation(params.context_bits);
-    let bits = params.context_bytes_per_entry() * 8;
     let width = params.precision + 1;
-    // A zero-filled signed array starts every prediction at one half.
-    let predictions = format!("new Int{bits}Array({mant}e{exp})");
 
     // The decoder runs in its own scope. The outer eval runs the game in
     // the page's scope, after all decoder temporaries have gone out of scope.
     // Γ is the delimiter stack, Δ indexes columns and Φ holds the triple key.
     let order = "ΓΔΦιθωπΣαβδλμνορτζγξψχ";
     // The single-letter assignment was selected by measuring ZIP sizes.
-    let names = "mlpuewfracndxtyhivoMTs";
+    let names = "dawhiuvernpcxtlsofmAMy";
     let quote = if quotes.is_empty() { "" } else { ",χ=0" };
     let stack = if params.class_models { ",Γ=[]" } else { "" };
     let triple = if params.pair_successor { ",Φ" } else { "" };
@@ -414,7 +488,7 @@ pub fn render(p: &Prepared, params: &CompressionParams, payload: &str, quotes: &
         ""
     };
     let script = format!(
-        "eval(((ι,θ=1<<{width},ω={weights},π={predictions},ζ={selectors},\
+        "eval(((ι,θ=1<<{width},{init},\
          ρ=0,τ=0,λ=0{quote},Σ{triple},Δ,ν,ο=[],μ{stack},α,γ{lags},β,δ)=>{{{body}return {output}}})(`"
     );
 
@@ -443,7 +517,7 @@ mod tests {
             sparse_selectors: vec![0, 1, 5, 256],
             ..CompressionParams::default()
         };
-        assert_eq!(selectors(&params), "`01031090a`.split(0)");
+        assert_eq!(selectors(&params), "`01031090a0`");
         params.sparse_selectors.push(513);
         assert_eq!(selectors(&params), "[[],[1],[3,1],[9],[10,1],[`a`]]");
 

@@ -24,7 +24,11 @@ assert.equal(stats.probes, 0)
 unlinkSync('rustroller.json')
 const fresh = await pack(page, { memory: 7, threads: 2, optimization: 1 })
 assert.ok(fresh.stats.probes > 0)
+assert.ok(fresh.stats.candidates > 0)
 assert.ok(fresh.stats.contextBytes > 0 && fresh.stats.contextBytes <= 7_000_000)
+const rebuilt = await pack(page, { memory: 7 })
+assert.equal(rebuilt.stats.probes, 0)
+assert.deepEqual(rebuilt.zip, fresh.zip)
 
 unlinkSync('rustroller.json')
 const thorough = await pack(page, { memory: 7, threads: 2, optimization: 2 })
@@ -73,5 +77,7 @@ await assert.rejects(pack(page, 42), TypeError)
 await assert.rejects(pack(page, { threads: '2' }), TypeError)
 // @ts-expect-error Numeric optimization levels must be numbers.
 await assert.rejects(pack(page, { optimization: '2' }), /optimization/)
+// @ts-expect-error Optimization levels start at 1.
+await assert.rejects(pack(page, { optimization: 0 }), /optimization/)
 // @ts-expect-error Unknown optimization level.
 await assert.rejects(pack(page, { optimization: 3 }), /optimization/)

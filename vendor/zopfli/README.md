@@ -40,7 +40,9 @@ The cache retains the final partial byte of each decoder. The scorer adds the ex
 
 Rustroller also asks `best_order` to find a compact spelling of the predictor list. For each new order it tries every pairwise swap within the folded, structured and sparse groups, keeping the cheapest distinct orders for the next round. Slots 0, 1 and 3 supply mixer histories, so they stay fixed along with the final word predictor.
 
-A quick estimate prices the literals and short matches in the list. When more than three orders remain, three Zopfli iterations per order narrow the list to three. The encoder compares the remaining orders at eight iterations each. It refines the Huffman tree of the winning parse directly to estimate the decoder’s bit count.
+A quick estimate prices the literals and short matches in the list. Swaps reuse the costs for the unchanged prefix, recomputing any match that could extend into the changed bytes. The deeper ordering search caches shortlists for up to 32 distinct selector strings.
+
+Each trial prices the shortlisted orders against its own complete decoder. When more than three orders remain, three Zopfli iterations per order narrow the list to three. The encoder compares the remaining orders at eight iterations each. It refines the Huffman tree of the winning parse directly to estimate the decoder’s bit count.
 
 Changing the order of predictions can affect floating-point rounding and the payload itself. The fast search uses one Zopfli iteration to compare dictionary and context choices. It selects the predictor order before mixing and reuses the reordered decoder’s bit count when ranking the resulting pages. Both fast and extended searches add the cost of the payload and closing HTML before rounding up to whole bytes. Finalists go through the exact mixer and ZIP writer.
 

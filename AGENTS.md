@@ -4,6 +4,8 @@ Optimise for a working page in the smallest complete ZIP. A shorter rANS payload
 
 Never use bullet points or middle dots as separators. Use whitespace between chart values such as ZIP size and build time.
 
+Always display byte counts as whole numbers, including averages and differences. Calculate with full precision, then round to the nearest byte for display, with ties away from zero.
+
 ## Terminology
 
 Use these terms consistently in the UI, CLI help, documentation and code comments.
@@ -57,5 +59,5 @@ npm run benchmark -- --runs 5 --threads 0 --browser --compare before
 - Keep the SVGs 1,216 px wide with 24 px margins. Match header and legend positions across the Js13kGames charts. Use consistent text colors and grid lines, 38 px titles, 24 px legends, 20 px subtitles and axis titles, and 18 px labels. Preview the charts together at README width.
 - Keep the Unicorn Mining Co time axis linear with labeled gaps for long intervals without data. Give every visible second the same width.
 - Keep separate Js13kGames charts in `benchmark/zip-size.svg`, `benchmark/build-time.svg` and `benchmark/decode-time.svg`. Show ZIP sizes in bytes and both times in milliseconds.
-- For `benchmark/memory.svg`, halve the context budget from 1,024 to 32 MB. At each setting, use fresh `-O1` builds and average the six game medians for decode time, peak renderer memory and extra ZIP bytes per game.
+- For `benchmark/memory.svg`, halve the context budget from 4,096 to 32 MB. At each setting, use fresh `-O1` builds and average the six game medians for decode time, peak renderer memory and ZIP size difference in bytes from the 1,024 MB default.
 - Use the same markers in every plot and legend so readers can distinguish tools without color. Use blue squares for Roadroller (`#415aa6`), yellow diamonds for Roadroller+ (`#EECC33`) and orange circles for Rustroller (`#D34516`), in that order.

@@ -144,13 +144,7 @@ try {
   ]) {
     const destination = join(stage, file)
     mkdirSync(dirname(destination), { recursive: true })
-    if (file === 'benchmark/README.md') {
-      // The example game directories are only available in the repository.
-      const guide = readFileSync(join(root, file), 'utf8')
-      writeFileSync(destination, guide.replace(/\[([^\]\n]+)\]\([\w-]+\/\)/g, '$1'))
-    } else {
-      copyFileSync(join(root, file), destination)
-    }
+    copyFileSync(join(root, file), destination)
     manifest.files.push(file)
   }
 

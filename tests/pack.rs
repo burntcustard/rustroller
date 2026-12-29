@@ -1,4 +1,4 @@
-use rustroller::{BuildOptions, CompressionParams, DEFAULT_MEMORY_MB, Page, Phase, pack_html};
+use rustroller::{BuildOptions, CompressionParams, DEFAULT_MEMORY_MB, Optimization, Page, Phase, pack_html};
 use std::fs;
 use std::path::Path;
 use std::process::Command;
@@ -34,6 +34,15 @@ fn context_budgets() {
     tight.sparse_selectors.pop();
     tight.resolve().unwrap();
     assert_eq!((tight.context_bits, tight.context_bytes()), (22, 244_000_000));
+
+    // At 26 bits the 30 prediction columns plus the successor column
+    // fit a signed JS shift. One further column would set the sign bit.
+    let mut wide = CompressionParams::initial_search(5000);
+    wide.context_bits = 26;
+    wide.resolve().unwrap();
+    wide.sparse_selectors.push(123);
+    assert!(wide.resolve().is_err());
+    assert_eq!(wide.context_bytes(), u64::MAX);
 
     let mut forced = CompressionParams::initial_search(1);
     forced.context_bits = 24;
@@ -104,7 +113,7 @@ fn cli_discovery_is_deterministic_and_replayable() {
     reject(&["-t", "1", "--threads=2"]);
     reject(&["-O1", "-01"]);
     reject(&["-O2", "-OO"]);
-    for flag in ["-O3", "-O1=2", "--memory=0", "--unknown", "--threads=257"] {
+    for flag in ["-O0", "-00", "-O3", "-O1=2", "--memory=0", "--unknown", "--threads=257"] {
         reject(&[flag]);
     }
     let archive = dir.join("packed.zip");
@@ -197,12 +206,14 @@ fn cli_discovery_is_deterministic_and_replayable() {
     }
 
     fs::write(&params_path, "{}").unwrap();
-    let (refined, stats) = run(&["-02", "--memory=500", "--threads=2", "-s", "refined.json"]);
+    // At 250 MB dropping one selector still gains a bit per context,
+    // even on scripts short enough to cap the width at 22 bits.
+    let (refined, stats) = run(&["-02", "--memory=250", "--threads=2", "-s", "refined.json"]);
     let report = json("refined.json");
     assert_eq!(stats["candidates"], 1);
     assert!(report.get("screen").is_none());
     assert_eq!(report["rounds"][2]["phase"], "predictors");
-    assert!(matches!(report["rounds"][2]["params"].as_array().unwrap().len(), 18 | 36));
+    assert_eq!(report["rounds"][2]["params"].as_array().unwrap().len(), 45);
     let extra = &report["rounds"][3];
     assert_eq!(extra["phase"], "refine");
     let sizes = extra["sizes"].as_array().unwrap();
@@ -214,7 +225,7 @@ fn cli_discovery_is_deterministic_and_replayable() {
     assert_eq!(extra["params"][i], params);
     assert_eq!(params["sparseSelectors"].as_array().unwrap().len(), 11);
     let zip = read("packed.zip");
-    let (replay, stats) = run(&["-OO", "-m", "500"]);
+    let (replay, stats) = run(&["-OO", "-m", "250"]);
     assert_eq!(stats["probes"], 0);
     assert_eq!(refined, replay);
     assert_eq!(read("packed.zip"), zip);
@@ -257,7 +268,7 @@ fn finish_scores_every_offset_and_replays_the_winner() {
     let screen = scores.screen.unwrap();
     let release = scores.release;
     assert_eq!((screen.iterations, release.iterations), (24, 96));
-    assert_eq!(release.sizes.len(), 132);
+    assert_eq!(release.sizes.len(), 7 * 33);
     for (first, last) in screen.sizes.iter().zip(&release.sizes) {
         assert!(last.unwrap() <= first.unwrap());
     }
@@ -275,4 +286,33 @@ fn finish_scores_every_offset_and_replays_the_winner() {
     assert!(resized.scores.rounds.is_empty());
     assert_eq!(resized.params.max_memory_mb, DEFAULT_MEMORY_MB);
     assert!(resized.params.context_bits > replay.params.context_bits);
+
+    // A strong dictionary saving lets the search skip unabridged proposals.
+    let names = (0..32).map(|i| format!("object.property{i}++;")).collect::<String>();
+    let repeated = format!("<script>{}</script>", names.repeat(4));
+    let mut options = BuildOptions { max_memory_mb: Some(1), threads: 1, ..Default::default() };
+    let built = pack_html(&repeated, &options).unwrap();
+    assert!(built.scores.rounds[0].params.iter().all(|p| p.num_abbreviations > 0));
+
+    // With no repeated words and a separate payload block, the four best
+    // estimates compete with two opening layouts and twelve refinements.
+    let data: Vec<_> = (0u32..256).map(|i| i.wrapping_mul(2_654_435_761)).collect();
+    let source = format!("<script>let values={data:?}</script>");
+    let serial = pack_html(&source, &options).unwrap();
+    assert_eq!(serial.scores.sizes.len(), (4 + 2 + 12) * 257);
+    let stopped = BuildOptions { optimization: Optimization::Infinite, ..options.clone() };
+    stopped.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    let longer = pack_html(&source, &stopped).unwrap();
+    assert!(longer.zip.len() <= serial.zip.len());
+    let last = longer.scores.rounds.last().unwrap();
+    assert_eq!(last.params.last(), Some(&serial.params));
+    assert_eq!(last.sizes.last(), Some(&serial.zip.len()));
+    assert_eq!(last.sizes[last.winner], longer.zip.len());
+    options.threads = 3;
+    let parallel = pack_html(&source, &options).unwrap();
+    assert_eq!(serial.scores.sizes, parallel.scores.sizes);
+    assert_eq!(serial.params, parallel.params);
+    assert_eq!(serial.zip, parallel.zip);
+    options.params = Some(serial.params);
+    assert_eq!(pack_html(&source, &options).unwrap().zip, serial.zip);
 }

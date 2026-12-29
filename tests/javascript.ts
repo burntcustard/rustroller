@@ -1,13 +1,42 @@
-// Exercise real emitted decoders against syntax that a game build may not use.
+// Exercise real emitted decoders against syntax that the benchmark inputs may not use.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { runInNewContext } from 'node:vm'
-import { gameScript, readScript } from '../benchmark/fixtures.ts'
+import { entries } from '../benchmark/competition.ts'
+import { download, sha256 } from '../benchmark/download.ts'
+import { readScript, scriptTag } from '../benchmark/fixtures.ts'
 import { validate } from '../benchmark/validate.ts'
-import { buildCLI } from '../tools/cargo.ts'
+import { buildCLI, root } from '../tools/cargo.ts'
+
+// Check that the compatibility suite covers five unique entries per year.
+assert.equal(new Set(entries.map(([, , id]) => id)).size, 25)
+const years = Map.groupBy(entries, ([year]) => year)
+assert.equal(years.size, 5)
+for (const submissions of years.values()) {
+  assert.equal(submissions.length, 5)
+  const ranks = submissions.map(([, rank]) => rank)
+  assert(ranks.every((rank, i) => rank > (ranks[i - 1] ?? 0) && rank <= 10))
+}
+
+// Data URLs exercise cold downloads, offline reuse and checksum failures
+// without relying on the competition site or altering any real fixture.
+const cacheKey = 'test-' + randomUUID()
+const cached = join(root, 'target/fixtures', cacheKey)
+try {
+  const digest = sha256('original')
+  const get = (value: string) => download(cacheKey, 'data:,' + value, digest)
+  assert.equal((await get('original')).toString(), 'original')
+  assert.equal((await get('changed')).toString(), 'original')
+  writeFileSync(cached, 'corrupt')
+  await assert.rejects(get('changed'), /SHA-256 mismatch/)
+  assert.equal((await get('original')).toString(), 'original')
+} finally {
+  rmSync(cached, { force: true })
+}
 
 const exe = buildCLI()
 
@@ -30,12 +59,12 @@ const cases = {
 const cwd = mkdtempSync(join(tmpdir(), 'rustroller-js-'))
 try {
   const writeParams = (params: object) => writeFileSync(join(cwd, 'rustroller.json'), JSON.stringify(params))
-  const html = '<body>' + gameScript
+  const html = '<body>' + scriptTag
   writeFileSync(join(cwd, 'index.html'), html)
 
-  const pack = (input: string) => {
+  const pack = (input: string, memory = 1) => {
     writeFileSync(join(cwd, 'input.js'), input)
-    return readScript(html, execFileSync(exe, ['index.html', '--memory=1'], { cwd, stdio: 'pipe' }))
+    return readScript(html, execFileSync(exe, ['index.html', '--memory=' + memory], { cwd, stdio: 'pipe' }))
   }
 
   writeParams({ numAbbreviations: 110, wordModel: true, mixerBias: true })
@@ -50,11 +79,14 @@ try {
     ['cached third byte', { lag3Pairs: true, history: 3, precision: 14, dynamicModels: 0 }, numbers],
     ['pair weights', { lag3Pairs: true, history: 2, transitionModel: true, precision: 17, pairSuccessor: true }, strings],
     ['pair successor', { pairSuccessor: true, transitionModel: true, dynamicModels: 0 }, strings],
-    ['minimum rANS precision', { precision: 1, wordModel: true, pairSuccessor: true }, strings],
+    ['minimum rANS precision', { precision: 1, wordModel: true, pairSuccessor: true, surprise: true }, strings],
     // With eight columns, 2^11 points at the shared weights in row 256.
     ['mixer scratch space', { precision: 10, history: 0, sparseSelectors: [0, 1, 2, 3, 6, 7, 13, 21] }, numbers + ';x++'.repeat(256)],
     ['packed counts', { precision: 8, modelMaxCount: 63, surprise: true, byteSuccessor: true }, numbers + ';x++'.repeat(256)],
-    ['wider counts', { modelMaxCount: 64, surprise: true, history: 3, classModels: true, wordModel: true }, strings + ';s+="abc"'.repeat(256)],
+    // Wide states cannot index the 16-bit update cache in the successor table.
+    ['wider counts', {
+      modelMaxCount: 64, surprise: true, history: 3, classModels: true, wordModel: true, pairSuccessor: true
+    }, strings + ';s+="abc"'.repeat(256)],
     ['maximum count and precision', { precision: 21, modelMaxCount: 32767, history: 31, pairSuccessor: true }, strings],
     // Without rounding, native Rust and V8 disagree on the second byte's rANS mass.
     ['probability rounding', {
@@ -68,6 +100,19 @@ try {
   ] as const) {
     writeParams(params)
     validate(name, input, pack(input))
+  }
+
+  // Sixteen 23-bit columns of 32-bit cells fill exactly 512 MiB.
+  // The byte successor needs 256 more cells. Only the mapped layout
+  // with a seventeenth column must also reserve an empty block.
+  for (const [columns, memory, length] of [
+    [16, 537, '524289<<8'], [17, 571, 17 * 2 ** 23 + 256 + 64]
+  ] as const) {
+    const sparseSelectors = Array.from({ length: columns - 1 }, (_, i) => i)
+    writeParams({ byteSuccessor: true, modelMaxCount: 64, sparseSelectors })
+    const script = pack(strings, memory)
+    assert(script.includes(`new Int32Array(${length})`))
+    validate('wide ' + memory, strings, script)
   }
 
   // Five columns force string selectors for single-digit lags. Mask 513
@@ -101,7 +146,48 @@ try {
         transitionSelectors, surprise: true, dictionaryOrder: [2, 1, 8, 0], history: 3, transitionModel: true,
         classModels: true, wordModel: true, byteSuccessor: true, pairSuccessor: true, precision: 14
       })
-      validate('custom ' + format + ' ' + start, custom, pack(custom))
+      // Revisit the highest three-byte successor with different next
+      // bytes. Exercise both indexing layouts with the same parameters.
+      const input = start === 27 ? custom + ';ab+="\x7f\x7f\x7f0\x7f\x7f\x7fA"'.repeat(64) : custom
+      validate('custom ' + format + ' ' + start, input, pack(input))
+      if (start === 27) {
+        // The successor prefix fills one 22-bit column at 512 MB. Wider
+        // layouts pad it to a full column, up to the signed shift limit.
+        for (const [memory, length] of [
+          [512, '14e7'], [1006, '14e7'], [1007, '27e7'], [1024, '27e7'],
+          [2013, '27e7'], [2014, '53e7'], [2048, '53e7'], [4026, '53e7'],
+          [4027, '31<<26'], [4096, '31<<26']
+        ] as const) {
+          const compact = pack(input, memory)
+          assert(compact.includes(`new Int16Array(${length})`))
+          validate('compact ' + memory + ' ' + format, input, compact)
+        }
+
+        // Grow the source past the compact threshold without changing
+        // the token stream or the saved compression parameters.
+        const large = input.padEnd((1 << 17) + 1)
+        // The 2^22 successor cells span eight columns, one column or
+        // half a column. Only the last budget fits the rounded length.
+        for (const [memory, length] of [
+          [32, '38<<19'], [256, '31<<22'], [511, '61<<22'], [512, '256e6']
+        ] as const) {
+          const direct = pack(large, memory)
+          assert(direct.includes(`new Int16Array(${length})`))
+          validate('direct ' + memory + ' ' + format, large, direct)
+        }
+
+        // Both budgets fit 30 columns of 24-bit contexts. The default's
+        // rounding leaves room for the successors and the reserved block.
+        // The payload and the rest of the decoder must match.
+        const tight = pack(large, 1007)
+        const roomy = pack(large, 1024)
+        const allocation = /new Int16Array\((\d+(?:e\d+)?)\)/
+        assert.equal(Number(allocation.exec(tight)?.[1]), 30 * 2 ** 24 + 2 ** 22 + 64)
+        assert.equal(Number(allocation.exec(roomy)?.[1]), 510_000_000)
+        assert.equal(tight.replace(allocation, ''), roomy.replace(allocation, ''))
+        validate('tight ' + format, large, tight)
+        validate('roomy ' + format, large, roomy)
+      }
     }
     validate('edited ' + format, cases.literals, pack(cases.literals))
   }

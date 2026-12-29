@@ -1,11 +1,11 @@
-//! Explore promising models together, starting from the context round.
+//! Explore promising models together, continuing from the best complete ZIP.
 //! Use estimated costs to explore, then rebuild contenders exactly as a saved build.
 
 use crate::{
     BuildOptions, BuildResult, CompressionParams as Params, Optimization, Page, Phase, Round,
     archive::OVERHEAD,
     model::{Column, FOLDED, Features, GROUPS, Predictor},
-    optimize::{Finalist, Search, estimate, order, predictors},
+    optimize::{Finalist, HISTORIES, Search, estimate, loss, mixer_trials, order, predictors, reorder},
     pack::offsets,
     prepare::{Prepared, Program},
     rans::encode_many,
@@ -18,19 +18,6 @@ use std::{
     sync::atomic::Ordering,
     time::{Duration, Instant},
 };
-
-// Frequent individual histories from searches on the six benchmark games.
-// Later rounds also sample all masks that fit the decoder's single-digit lags.
-const HISTORIES: &[u16] = &[
-    29, 7, 14, 15, 11, 401, 13, 402, 227, 201, 255, 49, 305, 27, 53, 101, 121, 225, 4, 226, 330, 423, 291, 354, 453,
-    483, 10, 58, 42, 25, 113, 117, 241, 5, 248, 457, 120, 12, 59, 314, 21, 465, 306, 91, 456, 46, 61, 355, 391, 405,
-    433, 105, 242, 406, 438, 497, 28, 39, 52, 62, 234, 243, 346, 369, 419, 20, 125, 231, 372, 404, 466,
-];
-
-// At 14-bit precision the encoder represents probabilities as odd multiples of 1/32768.
-static LOSS: std::sync::LazyLock<Vec<u32>> = std::sync::LazyLock::new(|| {
-    (0..32768).map(|x| ((15. - (x.max(1) as f64).log2()) * 1000.).round() as u32).collect()
-});
 
 struct Random(u64);
 
@@ -391,7 +378,7 @@ impl Population {
             p.sparse_selectors[4..].iter().map(|&m| Column::context(m as u16)).collect::<Vec<_>>()
         };
         let columns = pool.iter().copied().map(Column::context).collect::<Vec<_>>();
-        let mut swaps = f.substitutions(p, &from, &columns, threads)?;
+        let mut swaps = f.substitutions(p, &f.mix(p), &from, &columns, threads)?;
         // The mixer itself depends on these three columns. Changing them
         // requires a separate prediction table with updated history rows.
         if contexts {
@@ -639,7 +626,7 @@ impl Population {
         let mut costs = parallel(trials.len(), threads, |i| {
             let p = &trials[i];
             let masses = f.mix(p);
-            let cost = masses.iter().map(|v| LOSS[v.unsigned_abs() as usize] as u64).sum::<u64>()
+            let cost = loss(&masses)
                 + p.sparse_selectors.iter().map(|m| m.count_ones() as u64).sum::<u64>() * 2100
                 + p.context_selectors
                     .iter()
@@ -728,13 +715,7 @@ fn polish(
                 params.context_selectors.swap(8 + rng.next(9), 8 + rng.next(9));
             }
             let decoder = page.render(&input, &params, &[], &f.quotes)?;
-            order(page, &decoder, &mut params, true);
-            // The tuned mixer follows predictor hashes when a selector moves.
-            for (slot, &old) in base.transition_selectors.iter().enumerate() {
-                let key = base.predictors().nth(old as usize).unwrap();
-                let new = params.predictors().position(|c| c == key).unwrap();
-                params.transition_selectors[slot] = new as u8;
-            }
+            reorder(page, &decoder, &mut params, base, true);
             // Alternate ordering sweeps with nearby learning rates for the
             // new mix. Trial zero always keeps the original rate and order.
             if !base.transition_selectors.is_empty() && pass % 2 == 1 {
@@ -767,37 +748,10 @@ fn polish(
     page.finish::<33>(Search { finalists, rounds: vec![] }, threads)
 }
 
-// A good predictor can also tell the mixer when to trust the others.
-// Try its hash as a second transition key, then combine the best keys.
-// Each extra key learns at half the original key's rate and shares its
-// table. It needs no new predictions or additional decoder allocation.
 fn remix(page: &Page<'_>, program: &Program, base: &Params, threads: usize) -> Result<BuildResult, String> {
     let input = program.abbreviate(base.num_abbreviations, &base.dictionary_order);
     let f = Predictor::default().features(base, input.code.as_bytes(), threads)?;
-    let rank = |keys: Vec<Vec<u8>>, percent: u32| {
-        let rate = (base.recip_learning_rate * percent + 50) / 100;
-        let mut ranked = parallel(keys.len(), threads, |i| {
-            let mut params = base.clone();
-            params.recip_learning_rate = rate;
-            params.pair_recip_learning_rate = rate;
-            params.transition_selectors = keys[i].clone();
-            let masses = f.mix(&params);
-            let loss = masses.iter().map(|m| u64::from(LOSS[m.unsigned_abs() as usize])).sum::<u64>();
-            Ok((loss, Finalist { params, masses, quotes: f.quotes.clone(), input: input.clone() }))
-        })?;
-        ranked.sort_by_key(|x| x.0);
-        Ok::<_, String>(ranked.into_iter().map(|(_, f)| f).take(6).collect::<Vec<_>>())
-    };
-    let mut finalists = rank((1..base.columns() as u8).map(|i| vec![i, 0]).collect(), 108)?;
-    let mut pairs = Vec::new();
-    for (i, a) in finalists.iter().enumerate() {
-        for b in &finalists[..i] {
-            let mut slots = [a.params.transition_selectors[0], b.params.transition_selectors[0]];
-            slots.sort_unstable();
-            pairs.push(vec![slots[0], slots[1], 0]);
-        }
-    }
-    finalists.extend(rank(pairs, 115)?);
+    let mut finalists = mixer_trials(base, &input, &f, threads, 1..base.columns() as u8, 6)?;
     // Even a single transition can benefit from the tuned cache layout.
     let params = Params { transition_selectors: vec![0], ..base.clone() };
     finalists.push(Finalist { masses: f.mix(&params), params, quotes: f.quotes, input });
@@ -820,42 +774,40 @@ pub(crate) fn search(
     page: &Page<'_>,
     options: &BuildOptions,
     threads: usize,
-    search: Search,
+    opening: BuildResult,
     start: Instant,
 ) -> Result<BuildResult, String> {
-    let Search { finalists, mut rounds } = search;
+    let mut rounds = opening.scores.rounds;
     let mut population = Population::new(false);
 
-    // Branch from two distinct pages with the same quote model, so all
-    // dictionary edits use the same word ranks and available markers.
-    let mode = finalists[0].params.dynamic_models;
-    let program = Program::new(&page.source, mode != 0)?;
-    let models = finalists
-        .iter()
-        .filter(|f| f.params.dynamic_models == mode)
-        .take(2)
-        .flat_map(|f| predictors(&f.params))
-        .flat_map(|p| [p.tuned(50, 8, 200), p.tuned(50, 10, 200)])
-        .collect::<Vec<_>>();
-    let anchor = finalists[0].params.clone();
-    drop(finalists);
-    let seeds = independent::<5>(page, &program, &models, threads)?;
-    // Rank by bits before rounding the estimates for the score report.
-    let winner = (0..seeds.len()).min_by_key(|&i| seeds[i].0).unwrap();
-    let mut best = page.rebuild(seeds[winner].1.clone(), threads)?;
-    let mut batch = Round { phase: Phase::Predictors, params: vec![], sizes: vec![], winner };
-    for (cost, p) in seeds {
-        batch.params.push(p.clone());
-        batch.sizes.push(cost.div_ceil(8) as usize);
-        population.remember(cost, p);
+    // Keep the exact winning ZIP. Explore changes to the underlying model
+    // with the single transition row used by the substitution estimates.
+    // Extra mixer keys depend on predictor order, so choose them again
+    // after changing columns.
+    let mut anchor = opening.params.clone();
+    anchor.init_contexts();
+    anchor.set_transitions(Vec::new());
+    let program = Program::new(&page.source, anchor.dynamic_models != 0)?;
+    let mut best = page.rebuild(anchor.clone(), threads)?;
+    population.remember(best.zip.len() as u64 * 8, anchor.clone());
+    // Reuse the earlier estimates as alternative parents. Keep the quote
+    // mode fixed so dictionary edits use the same word ranks and markers.
+    for round in &rounds {
+        for (p, &size) in round.params.iter().zip(&round.sizes) {
+            if p.dynamic_models == anchor.dynamic_models {
+                let mut p = p.clone();
+                p.init_contexts();
+                p.transition_selectors.clear();
+                population.remember(size as u64 * 8, p);
+            }
+        }
     }
-    rounds.push(batch);
+    anchor.dictionary_order.clear();
     let mut refinement =
         Round { phase: Phase::Refine, params: vec![best.params.clone()], sizes: vec![best.zip.len()], winner: 0 };
     let mut ordered = zopfli::payload(best.html.as_bytes()).is_some();
-    // Use the opening sweep to budget for the first batch, then leave
-    // enough time even for the slowest batch seen so far.
-    let mut reserve = start.elapsed();
+    let mut reserve = Duration::from_millis(200);
+    const BUDGET: Duration = Duration::from_millis(19850);
     let mut local_start = 0;
     let mut round = 0;
     let mut next_order = ORDER_INTERVAL;
@@ -868,9 +820,8 @@ pub(crate) fn search(
     let timed = options.optimization == Optimization::Thorough;
     while !options.stop.load(Ordering::Relaxed) {
         let done = if timed {
-            // Leave a second batch's worth of time for comparing tied pages.
-            let remaining = if ties.is_empty() { reserve } else { reserve * 2 };
-            round >= THOROUGH_BATCHES || start.elapsed() + remaining >= Duration::from_secs(20)
+            // Reserve the final batches for selector ordering and remixing.
+            start.elapsed() + reserve * if ordered { 6 } else { 1 } >= BUDGET
         } else {
             // Give this population two more sweeps only if at least half
             // of the first sweep's batches found a contender worth zipping.
@@ -887,24 +838,35 @@ pub(crate) fn search(
                         && p.context_selectors == best.params.context_selectors
                 });
                 for params in std::iter::once(&best.params).chain(&ties) {
-                    if options.stop.load(Ordering::Relaxed)
-                        || timed && start.elapsed() + reserve >= Duration::from_secs(20)
-                    {
+                    if options.stop.load(Ordering::Relaxed) || timed && start.elapsed() + reserve * 4 >= BUDGET {
                         break;
                     }
                     refinement.record(&polish(page, &program, params, threads, if timed { 32 } else { 16 }, 0)?);
                 }
             }
-            if timed
-                && ordered
-                && !options.stop.load(Ordering::Relaxed)
-                && start.elapsed() + reserve / 2 < Duration::from_secs(20)
-            {
+            if timed && ordered && !options.stop.load(Ordering::Relaxed) && start.elapsed() + reserve < BUDGET {
                 let result = remix(page, &program, &refinement.params[refinement.winner], threads)?;
                 refinement.record(&result);
-                if !options.stop.load(Ordering::Relaxed) && start.elapsed() + reserve * 2 / 3 < Duration::from_secs(20)
-                {
-                    refinement.record(&polish(page, &program, &result.params, threads, 16, 0)?);
+                // The earlier mixer can still be better. Spend any remaining
+                // batches on its order and rate as well as the new mix.
+                let mut tuned = result.params;
+                let mut size = result.zip.len();
+                if opening.zip.len() < size {
+                    tuned = opening.params.clone();
+                    tuned.init_contexts();
+                    size = opening.zip.len();
+                }
+                let mut pass = 0;
+                while !options.stop.load(Ordering::Relaxed) && start.elapsed() + reserve < BUDGET {
+                    let before = Instant::now();
+                    let result = polish(page, &program, &tuned, threads, 16, pass)?;
+                    if result.zip.len() < size {
+                        size = result.zip.len();
+                        tuned = result.params.clone();
+                    }
+                    refinement.record(&result);
+                    reserve = reserve.max(before.elapsed());
+                    pass += 1;
                 }
             }
             if timed || options.stop.load(Ordering::Relaxed) {
@@ -1016,6 +978,11 @@ pub(crate) fn search(
     if let Some(result) = mixed {
         refinement.record(&result);
     }
+    if opening.zip.len() <= refinement.sizes[refinement.winner] {
+        refinement.winner = refinement.params.len();
+    }
+    refinement.params.push(opening.params);
+    refinement.sizes.push(opening.zip.len());
     let winner = &refinement.params[refinement.winner];
     if &best.params != winner || best.scores.screen.is_some() {
         best = page.rebuild(winner.clone(), threads)?;

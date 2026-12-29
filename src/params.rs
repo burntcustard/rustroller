@@ -4,12 +4,15 @@
 /// Default upper bound for the context table emitted in the decoder.
 pub const DEFAULT_MEMORY_MB: u32 = 1024;
 
+// A leading marker and three seven-bit bytes fit in one column at this width.
+pub(crate) const SUCCESSOR_BITS: u8 = 22;
+
 /// Compression parameters chosen by the search or loaded from `rustroller.json`.
 ///
 /// The predictor and decoder also need the current build's `max_memory_mb` and
-/// the `context_bits` derived from that budget and the model count. Keeping them
-/// here lets both use the same values. `#[serde(skip)]` excludes these fields
-/// when reading and writing `rustroller.json`.
+/// the `context_bits` derived from the budget, source length and model count.
+/// Keeping them here lets both use the same values. `#[serde(skip)]` excludes
+/// these fields when reading and writing `rustroller.json`.
 // Keep fields and defaults alphabetical. The CLI writes rustroller.json in declaration order.
 #[derive(Clone, Debug, Hash, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
@@ -142,14 +145,12 @@ impl CompressionParams {
         u64::from(self.max_memory_mb) * 1_000_000 / self.context_bytes_per_entry()
     }
 
-    // Keep two significant digits when possible. Near the budget boundary
-    // use a tighter allocation before sacrificing half the contexts.
-    pub(crate) fn allocation(&self, bits: u8) -> (u64, u32, u64) {
-        let width = 1u64.checked_shl(bits.into()).unwrap_or(u64::MAX);
-        let n = (self.columns() as u64).saturating_mul(width);
+    // Round the requested cell count only when the padding fits the
+    // context budget. The decoder can include successor storage here too.
+    pub(crate) fn allocation(&self, n: u64) -> (u64, u32, u64) {
         let rounded = rounded_contexts(n);
         let limit = self.context_capacity();
-        if rounded.2 <= limit || n > limit {
+        if rounded.2 <= limit {
             return rounded;
         }
         let tighter = round_up(n, rounded.1.saturating_sub(1));
@@ -160,7 +161,8 @@ impl CompressionParams {
     /// automatic width. Invalid or unrepresentable layouts return `u64::MAX`.
     pub fn context_bytes(&self) -> u64 {
         let Ok(bits) = self.context_width() else { return u64::MAX };
-        self.allocation(bits).2.saturating_mul(self.context_bytes_per_entry())
+        let cells = (self.columns() as u64) << bits;
+        self.allocation(cells).2 * self.context_bytes_per_entry()
     }
 
     fn context_width(&self) -> Result<u8, String> {
@@ -174,14 +176,14 @@ impl CompressionParams {
             return Err("expected positive decoder memory".into());
         }
         let columns = self.columns() as u64;
-        // The decoder addresses at most 2^30 entries. Use the exact count
-        // for the budget since allocation() can skip rounding to fit.
+        // Block mapping needs room for its directory offset. A resolved
+        // direct table can use the extra address bit without that offset.
         let address_bits = 26.min(((1u64 << 30) / columns).ilog2() as u8);
         let memory_bits = (self.context_capacity() / columns).ilog2() as u8;
         if self.context_bits == 0 {
             return Ok(address_bits.min(memory_bits));
         }
-        if self.context_bits > address_bits {
+        if self.context_bits > address_bits && !self.compact_table() {
             return Err("invalid context width".into());
         }
         if self.context_bits > memory_bits {
@@ -193,6 +195,56 @@ impl CompressionParams {
     pub fn resolve(&mut self) -> Result<(), String> {
         self.context_bits = self.context_width()?;
         self.validate_mixer()
+    }
+
+    // Keep the default and smaller budgets fast. Above the default,
+    // 25-bit columns cost more page faults than 24 without improving
+    // the six ZIPs. Use 26 when the context budget can accommodate them.
+    fn compact_width(&self) -> Option<u8> {
+        if !self.pair_successor || !self.surprise || self.context_bytes_per_entry() != 2 {
+            return None;
+        }
+        let columns = self.columns() as u64;
+        let per_column = self.context_capacity() / columns;
+        // At 26 bits the array length (including the successor column)
+        // must fit a signed JS shift. Keep this wider than the mapped
+        // limit so the two layouts stay distinct when a script grows.
+        if (17..=30).contains(&columns) && per_column >= 1 << 26 {
+            return Some(26);
+        }
+        if self.max_memory_mb > DEFAULT_MEMORY_MB && per_column >= 1 << 25 && columns <= 32 {
+            return Some(24);
+        }
+        if per_column >= 1 << (SUCCESSOR_BITS + 2) {
+            Some(SUCCESSOR_BITS + 1)
+        } else if per_column >= 1 << (SUCCESSOR_BITS + 1) {
+            Some(SUCCESSOR_BITS)
+        } else {
+            None
+        }
+    }
+
+    pub(crate) fn compact_table(&self) -> bool {
+        self.compact_width() == Some(self.context_bits)
+    }
+
+    pub(crate) fn resolve_for_input(&mut self, source_len: usize) -> Result<(), String> {
+        self.resolve()?;
+        let Some(bits) = self.compact_width() else { return Ok(()) };
+        // Leave at least 32 slots per source byte when limiting the width.
+        if source_len <= (1 << SUCCESSOR_BITS) / 32 {
+            // A resolved 25-bit table is the mapped limit for the models
+            // that can use 26 direct bits. Preserve narrower custom widths.
+            if self.context_bits >= bits || (bits == 26 && self.context_bits == 25) {
+                self.context_bits = bits;
+            }
+        } else if self.context_bits == bits {
+            // Rust callers can pass a previous result directly to a rebuild.
+            // A growing source may need the full width again.
+            self.context_bits = 0;
+            self.resolve()?;
+        }
+        Ok(())
     }
 
     pub(crate) fn validate(&self) -> Result<(), String> {

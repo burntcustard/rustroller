@@ -2,11 +2,12 @@
 
 use crate::CompressionParams;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[path = "influence.rs"]
 mod influence;
 
 // Keep adjacent seven-bit symbols close, then leave room for bit prefixes
 // and the quote offset. Both multipliers were chosen by measuring ZIPs.
+// Reusing 137 and 97 elsewhere in the decoder also helps compression.
 pub(crate) const HASH_MULTIPLIER: u32 = 137;
 pub(crate) const WORD_MULTIPLIER: u32 = 97;
 pub(crate) const QUOTE_OFFSET: u32 = 999_999;
@@ -23,6 +24,7 @@ struct History {
 struct Contexts<'a> {
     data: &'a [u8],
     history: Vec<History>,
+    classes: Vec<u8>,
     quotes: Vec<u8>,
 }
 
@@ -78,14 +80,35 @@ impl<'a> Contexts<'a> {
             prev = prev << 7 | byte as usize;
         }
         quotes.sort_unstable();
-        Self { data, history, quotes }
+        let classes = data.iter().map(|&byte| class(byte) as u8).collect();
+        Self { data, history, classes, quotes }
+    }
+
+    fn mixer_rows(&self, params: &CompressionParams) -> Vec<[u16; 3]> {
+        if params.class_models {
+            let [pair, class, bracket] = params.history_columns();
+            self.hashes(pair)
+                .zip(self.hashes(class))
+                .zip(self.hashes(bracket))
+                .map(|((pair, class), bracket)| [pair as u16, (class & 8191) as u16, (bracket & 4095) as u16])
+                .collect()
+        } else {
+            Vec::new()
+        }
     }
 
     fn hashes(&self, column: Column) -> impl Iterator<Item = u32> + '_ {
-        let lags: Vec<_> = column.lags().map(|lag| lag as usize).collect();
-        self.history.iter().enumerate().map(move |(i, history)| {
-            let mut h = 0;
-            for &property in column.properties {
+        let mut hashes = vec![0; self.data.len()];
+        self.fill_hashes(column, &mut hashes);
+        hashes.into_iter()
+    }
+
+    // Sweep each lag over the full input. The work for adjacent positions
+    // is independent, so the compiler can vectorize the hash recurrence.
+    fn fill_hashes(&self, column: Column, hashes: &mut [u32]) {
+        hashes.fill(0);
+        for &property in column.properties {
+            for (h, history) in hashes.iter_mut().zip(&self.history) {
                 use Property::*;
                 let value = match property {
                     Open => u32::from(history.open),
@@ -97,19 +120,21 @@ impl<'a> Contexts<'a> {
                     Pair => u32::from(history.successors[1]),
                     Triple => u32::from(history.successors[2]),
                 };
-                h = append(h, value);
+                *h = append(*h, value);
             }
-            for &lag in &lags {
-                if i < lag {
-                    // Adding an absent lag in JS resets the accumulator to zero.
-                    h = 0;
-                } else {
-                    let b = self.data[i - lag];
-                    h = append(h, if column.classes { class(b) } else { u32::from(b) });
-                }
+        }
+        let data = if column.classes { &self.classes[..] } else { self.data };
+        for lag in column.lags() {
+            // Adding an absent lag in JS resets the accumulator to zero.
+            let (missing, rest) = hashes.split_at_mut((lag as usize).min(data.len()));
+            missing.fill(0);
+            for (h, &byte) in rest.iter_mut().zip(data) {
+                *h = append(*h, u32::from(byte));
             }
-            append(h, if history.quoted { QUOTE_OFFSET } else { 0 })
-        })
+        }
+        for (h, history) in hashes.iter_mut().zip(&self.history) {
+            *h = append(*h, if history.quoted { QUOTE_OFFSET } else { 0 });
+        }
     }
 }
 
@@ -162,6 +187,7 @@ pub struct Features<'a> {
     input: &'a [u8],
     columns: Vec<Column>,
     values: Vec<u16>,
+    history_columns: [Column; 3],
     history_rows: Vec<[u16; 3]>,
     pub quotes: Vec<u8>,
 }
@@ -226,7 +252,9 @@ impl Predictor {
         // All seven prefixes lie in 1..=127 and touch at most two pages,
         // even when the context wraps around the end of the table.
         let cells = size.min(input.len().saturating_mul(2 * PAGE));
-        let pages = if cells < size { size / PAGE } else { 0 };
+        // Reserving room for a whole column does not mean we touch it.
+        // For large tables, initialize only the pages actually visited.
+        let pages = if cells < size || size > (1 << 21) { size / PAGE } else { 0 };
 
         let contexts = Contexts::new(input, params);
         // A six-bit count and ten-bit prediction have just 65,536 states.
@@ -282,24 +310,20 @@ impl Predictor {
         }
         // The decoder reuses these three hashes from the selector loop.
         // A candidate can share predictions but use a different mixer history.
-        let history_rows = if params.class_models {
-            let [pair, class, bracket] = params.history_columns();
-            contexts
-                .hashes(pair)
-                .zip(contexts.hashes(class))
-                .zip(contexts.hashes(bracket))
-                .map(|((pair, class), bracket)| [pair as u16, (class & 8191) as u16, (bracket & 4095) as u16])
-                .collect()
-        } else {
-            Vec::new()
-        };
-        Ok(Features { input, columns, values, history_rows, quotes: contexts.quotes })
+        let history_rows = contexts.mixer_rows(params);
+        Ok(Features {
+            input,
+            columns,
+            values,
+            history_columns: params.history_columns(),
+            history_rows,
+            quotes: contexts.quotes,
+        })
     }
 }
 
 // Each predictor hashes named properties of the output array, followed
 // by byte lags in descending order. These names also appear in the decoder.
-// A space coerces to lag zero, where JS stores the previous byte's successor.
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub(crate) enum Property {
@@ -308,7 +332,7 @@ pub(crate) enum Property {
     Closed = b't',
     Punctuation = b'x',
     Word = b'a',
-    Byte = b' ',
+    Byte = b'r',
     Pair = b'l',
     Triple = b'i',
 }
@@ -341,8 +365,7 @@ const BRACKET_HISTORY: Column = Column::classes(&[Property::Open], 1);
 
 // A compact selector stores nine lag bits, a property group and a flag for
 // character classes. Only the first nine groups are safe to fold: their
-// values cannot be ASCII letters or digits. A missing successor must be the
-// first property, because adding undefined in the decoder resets the hash.
+// values cannot be ASCII letters or digits.
 pub(crate) const GROUPS: &[&[Property]] = {
     use Property::*;
     &[
@@ -458,16 +481,21 @@ impl CompressionParams {
 
     // Reuse requires the same prepared input and the same updates to each
     // requested column. Dropping columns can change the resolved context width.
-    pub(crate) fn can_reuse(&self, base: &Self) -> bool {
-        let available: Vec<_> = base.predictors().collect();
+    pub(crate) fn same_prediction_rules(&self, base: &Self) -> bool {
         self.context_bits == base.context_bits
             && self.dynamic_models == base.dynamic_models
-            && self.history_columns() == base.history_columns()
             && self.dictionary_order == base.dictionary_order
             && self.model_max_count == base.model_max_count
             && self.model_recip_base_count == base.model_recip_base_count
             && self.num_abbreviations == base.num_abbreviations
             && self.surprise == base.surprise
+    }
+
+    #[cfg(any(test, not(target_arch = "wasm32")))]
+    pub(crate) fn can_reuse(&self, base: &Self) -> bool {
+        let available: Vec<_> = base.predictors().collect();
+        self.same_prediction_rules(base)
+            && self.history_columns() == base.history_columns()
             && self.predictors().all(|col| available.contains(&col))
     }
 
@@ -499,7 +527,9 @@ impl CompressionParams {
     ) {
         let mask = (1usize << self.context_bits) - 1;
         let Table { cells, pages, tag } = table;
+        let mut hashes = vec![0; contexts.data.len()];
         for (col, &column) in columns.iter().enumerate() {
+            contexts.fill_hashes(column, &mut hashes);
             cells.clear();
             *tag += 1;
             let owner = u32::from(*tag);
@@ -507,9 +537,9 @@ impl CompressionParams {
                 cells.resize(mask + 1, initial);
             }
             // Write each model contiguously instead of striding across the whole matrix.
-            let mut index = col * contexts.data.len() * 7;
-
-            for (&byte, h) in contexts.data.iter().zip(contexts.hashes(column)) {
+            let width = contexts.data.len() * 7;
+            let (output, _) = out[col * width..][..width].as_chunks_mut::<7>();
+            for ((&byte, &h), out) in contexts.data.iter().zip(&hashes).zip(output) {
                 let symbol = 128 + u32::from(byte);
                 let [lo, hi] = [h, h.wrapping_add(127)].map(|key| {
                     let address = key as usize & mask;
@@ -517,24 +547,27 @@ impl CompressionParams {
                         let page = &mut pages[address / PAGE];
                         if *page >> 24 != owner {
                             *page = (owner << 24) | (cells.len() / PAGE) as u32;
-                            cells.resize(cells.len() + PAGE, initial);
+                            cells.extend_from_slice(&[initial; PAGE]);
                         }
                         (*page as usize & 0xffffff) * PAGE
                     } else {
                         address & !(PAGE - 1)
                     }
                 });
+                // Both bases include the low bits of the hash. A prefix
+                // reaching the next page needs that page’s base minus PAGE.
+                let offset = h as usize % PAGE;
+                let lo = lo + offset;
+                let hi = (hi + offset).wrapping_sub(PAGE);
                 for k in (0..7).rev() {
                     let bit = (byte >> k & 1) as u32;
-                    let prefix = symbol >> (k + 1);
-                    let address = h as usize % PAGE + prefix as usize;
-                    let start = if address < PAGE { lo } else { hi };
-                    let address = (start + address % PAGE) & mask;
+                    let prefix = (symbol >> (k + 1)) as usize;
+                    let start = if prefix < PAGE - offset { lo } else { hi };
+                    let address = start.wrapping_add(prefix) & mask;
                     let slot = &mut cells[address];
                     let state = (*slot).into();
-                    out[index] = (state & (SCALE - 1)) as u16;
+                    out[6 - k] = (state & (SCALE - 1)) as u16;
                     *slot = update(state, bit);
-                    index += 1;
                 }
             }
         }
@@ -571,6 +604,15 @@ impl Features<'_> {
         &self,
         params: &CompressionParams,
     ) -> Vec<i32> {
+        // Changing mixer slots does not invalidate any predictor. Regenerate
+        // just the three row keys when borrowing a different layout's matrix.
+        let other;
+        let history_rows = if params.history_columns() == self.history_columns {
+            &self.history_rows
+        } else {
+            other = Contexts::new(self.input, params).mixer_rows(params);
+            &other
+        };
         let transition_model = COMPACT || params.transition_model;
         let lag3_pairs = !COMPACT && params.lag3_pairs;
         let half_log_odds = &*ODDS;
@@ -630,7 +672,7 @@ impl Features<'_> {
         for (position, &byte) in self.input.iter().enumerate() {
             let lag = |n: usize| if position >= n { self.input[position - n] as usize } else { 0 };
             let (extra, stack_index, pair) = if class_rows {
-                let [pair, class, bracket] = self.history_rows[position].map(usize::from);
+                let [pair, class, bracket] = history_rows[position].map(usize::from);
                 (class * m, bracket * m, pair)
             } else if params.history == 0 {
                 (0, 0, 0)
@@ -779,6 +821,8 @@ fn shared_columns_match_independent_predictions() {
     // predictor in the new layout is present in the original table.
     custom.context_selectors.swap(0, 2);
     assert!(!custom.can_reuse(&base));
+    assert!(custom.same_prediction_rules(&base));
+    assert_eq!(shared.mix(&custom), predictor.features(&custom, &data, 1).unwrap().mix(&custom));
     custom.context_selectors.swap(0, 2);
     custom.context_selectors.swap(1, 3);
     assert!(!custom.can_reuse(&base));

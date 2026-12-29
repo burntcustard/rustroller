@@ -3,7 +3,7 @@ use crate::{
     archive::archive,
     html::{Execution, Page},
     model::Predictor,
-    optimize::{Finalist, Round, Search, discover},
+    optimize::{Finalist, Round, Search, discover, refine_fast},
     prepare::{Prepared, Program},
     rans::{encode, encode_many},
     render::render,
@@ -12,7 +12,7 @@ use crate::{
 use serde::Serialize;
 use std::sync::{Arc, atomic::AtomicBool};
 
-/// Search effort for a fresh build. Saved compression parameters bypass all three levels.
+/// Search effort for a fresh build. Saved compression parameters bypass the search.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Optimization {
     /// Compare a fixed set of candidates and their rANS offsets (-O1).
@@ -140,26 +140,32 @@ impl Page<'_> {
         }
         #[cfg(not(target_arch = "wasm32"))]
         let start = std::time::Instant::now();
+
         let initial = CompressionParams::initial_search(max_memory_mb);
-        let search = discover(self, initial, thread_limit, options.optimization)?;
-        #[cfg(not(target_arch = "wasm32"))]
-        if options.optimization != Optimization::Fast {
-            return crate::refine::search(self, options, thread_limit.min(16), search, start);
-        }
+        let mut search = discover(self, initial, thread_limit)?;
         // A separate payload block lets all offsets share the compressed
         // decoder. Otherwise every offset costs a whole-page ZIP search.
         let f = &search.finalists[0];
         let html = self.render(&f.input, &f.params, &f.masses, &f.quotes)?;
-        if zopfli::payload(html.as_bytes()).is_some() {
+        let result = if zopfli::payload(html.as_bytes()).is_some() {
+            // Preserve the original order for ties. Every refinement has
+            // to beat the complete ZIPs of all earlier candidates.
+            let extra = refine_fast(self, f, thread_limit)?;
+            search.finalists.extend(extra);
             self.finish::<257>(search, thread_limit)
         } else {
             self.finish::<33>(search, thread_limit)
+        }?;
+        #[cfg(not(target_arch = "wasm32"))]
+        if options.optimization != Optimization::Fast {
+            return crate::refine::search(self, options, thread_limit.min(16), result, start);
         }
+        Ok(result)
     }
 
     // Verify contenders in a longer search exactly as a saved build would.
     pub(crate) fn rebuild(&self, mut params: CompressionParams, threads: usize) -> Result<BuildResult, String> {
-        params.resolve()?;
+        params.resolve_for_input(self.source.len())?;
         let input = Program::new(&self.source, params.dynamic_models != 0)?
             .abbreviate(params.num_abbreviations, &params.dictionary_order);
         let f = Predictor::default().features(&params, input.code.as_bytes(), threads)?;
