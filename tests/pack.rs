@@ -95,6 +95,19 @@ fn cli_discovery_is_deterministic_and_replayable() {
             .unwrap()
     };
 
+    for flag in ["-h", "--help", "-V", "--version"] {
+        let out = cli(&[flag]);
+        assert!(out.status.success());
+        assert!(out.stderr.is_empty());
+        let text = String::from_utf8(out.stdout).unwrap();
+        if matches!(flag, "-h" | "--help") {
+            assert!(text.starts_with("rustroller index.html [options]"));
+        } else {
+            assert_eq!(text.trim_end(), env!("CARGO_PKG_VERSION"));
+        }
+    }
+    assert!(!params_path.exists() && !dir.join("packed.zip").exists());
+
     let run = |args: &[&str]| {
         let out = cli(args);
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
@@ -103,7 +116,7 @@ fn cli_discovery_is_deterministic_and_replayable() {
         (out.stdout, stats)
     };
 
-    let reject = |args: &[&str]| assert!(!cli(args).status.success(), "{args:?}");
+    let reject = |args: &[&str]| assert_eq!(cli(args).status.code(), Some(2), "{args:?}");
     reject(&["-o", "game/index.html"]);
     reject(&["--scores", "game/input.js"]);
     reject(&["-o", "game/./rustroller.json"]);
@@ -220,7 +233,7 @@ fn cli_discovery_is_deterministic_and_replayable() {
     assert!(sizes.len() > 1);
     let i = extra["winner"].as_u64().unwrap() as usize;
     assert_eq!(stats["zipBytes"], sizes[i]);
-    assert_eq!(stats["zipBytes"].as_u64(), sizes.iter().filter_map(|n| n.as_u64()).min());
+    assert_eq!(stats["zipBytes"].as_u64(), sizes.iter().filter_map(serde_json::Value::as_u64).min());
     let params = json("game/rustroller.json");
     assert_eq!(extra["params"][i], params);
     assert_eq!(params["sparseSelectors"].as_array().unwrap().len(), 11);
@@ -300,6 +313,8 @@ fn finish_scores_every_offset_and_replays_the_winner() {
     let source = format!("<script>let values={data:?}</script>");
     let serial = pack_html(&source, &options).unwrap();
     assert_eq!(serial.scores.sizes.len(), (4 + 2 + 12) * 257);
+    assert_eq!(serial.scores.release.sizes, serial.scores.sizes);
+    assert_eq!(serial.scores.sizes[serial.scores.winner], Some(serial.zip.len()));
     let stopped = BuildOptions { optimization: Optimization::Infinite, ..options.clone() };
     stopped.stop.store(true, std::sync::atomic::Ordering::Relaxed);
     let longer = pack_html(&source, &stopped).unwrap();
@@ -308,6 +323,17 @@ fn finish_scores_every_offset_and_replays_the_winner() {
     assert_eq!(last.params.last(), Some(&serial.params));
     assert_eq!(last.sizes.last(), Some(&serial.zip.len()));
     assert_eq!(last.sizes[last.winner], longer.zip.len());
+    assert_eq!(last.params[last.winner], longer.params);
+    assert_eq!(last.sizes.iter().min(), Some(&longer.zip.len()));
+    assert!(longer.scores.screen.is_none());
+    assert_eq!(longer.scores.sizes, [Some(longer.zip.len())]);
+    assert_eq!(longer.scores.release.sizes, longer.scores.sizes);
+    if longer.zip.len() == serial.zip.len() {
+        assert_eq!(last.winner, last.sizes.len() - 1);
+        assert_eq!(longer.zip, serial.zip);
+    }
+    let replay = BuildOptions { params: Some(longer.params), ..options.clone() };
+    assert_eq!(pack_html(&source, &replay).unwrap().zip, longer.zip);
     options.threads = 3;
     let parallel = pack_html(&source, &options).unwrap();
     assert_eq!(serial.scores.sizes, parallel.scores.sizes);

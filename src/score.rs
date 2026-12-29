@@ -65,7 +65,7 @@ pub struct Pass {
 pub struct Scored {
     pub screen: Option<Pass>,
     pub release: Pass,
-    pub stream: Vec<u8>,
+    pub plan: zopfli::Plan,
     pub html: String,
 }
 
@@ -117,7 +117,7 @@ pub fn score(
         kept_first: Some(plan.selected_iterations == zopfli::STEP),
         selected_iterations: plan.selected_iterations,
     };
-    Ok(Scored { screen, release, stream: plan.encode(html.as_bytes()), html })
+    Ok(Scored { screen, release, plan, html })
 }
 
 #[test]
@@ -131,5 +131,6 @@ fn ties_prefer_first_page_then_latest_checkpoint() {
     let scored = score(2, 3, 4, |_| Ok("abcdef".into())).unwrap();
     assert_eq!(scored.release.winner, 0);
     assert_eq!(scored.release.selected_iterations, zopfli::ITERATIONS);
-    assert_eq!(scored.release.sizes, vec![Some(scored.stream.len() + OVERHEAD); 6]);
+    let stream = scored.plan.encode(scored.html.as_bytes());
+    assert_eq!(scored.release.sizes, vec![Some(stream.len() + OVERHEAD); 6]);
 }

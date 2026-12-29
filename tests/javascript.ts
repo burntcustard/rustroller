@@ -2,13 +2,13 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { runInNewContext } from 'node:vm'
 import { entries } from '../benchmark/competition.ts'
 import { download, sha256 } from '../benchmark/download.ts'
-import { readScript, scriptTag } from '../benchmark/fixtures.ts'
+import { readFixture, readPage, readScript, scriptTag } from '../benchmark/fixtures.ts'
 import { validate } from '../benchmark/validate.ts'
 import { buildCLI, root } from '../tools/cargo.ts'
 
@@ -205,6 +205,22 @@ try {
   for (const [input, changed] of [['String.raw`☕`', 'String.raw`\\u2615`'], ['1e999', 'null']]) {
     assert.throws(() => validate('changed', input, 'eval(' + JSON.stringify(changed) + ')'), /syntax tree/)
   }
+
+  // The decoder tree saves 10 bits and the literal-only payload saves 8.
+  // Only the end of the stream is byte-aligned.
+  const game = await readFixture('unicorn-mining-co')
+  writeFileSync(join(cwd, 'index.html'), game.html)
+  writeFileSync(join(cwd, 'input.js'), game.source)
+  copyFileSync(join(root, 'benchmark', game.id, 'optimized.json'), join(cwd, 'rustroller.json'))
+  const packed = execFileSync(exe, ['index.html', '--memory=1024', '--scores=scores.json'], { cwd, stdio: 'pipe' })
+  const zip = readFileSync(join(cwd, 'packed.zip'))
+  assert.deepEqual(readPage(zip), packed)
+  assert.equal(sha256(packed), 'e1e989d18ef11b66000120b541beefbb63a15de755d308e5115c5aff47fe0cf6')
+  assert.equal(zip.length, 11811)
+  assert.equal(sha256(zip), '2b0c5e447f4c422312741e3646388f3e5ab6b378ca83802aca3ca1db9b0b621e')
+  const scores = JSON.parse(readFileSync(join(cwd, 'scores.json'), 'utf8'))
+  assert.deepEqual(scores.sizes, [zip.length])
+  assert.deepEqual(scores.release.sizes, scores.sizes)
 } finally {
   rmSync(cwd, { recursive: true, force: true })
 }

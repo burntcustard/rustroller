@@ -9,6 +9,8 @@ use crate::{
 };
 use std::sync::OnceLock;
 
+mod lite;
+
 const ORDER: [usize; 19] = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15];
 pub const FIXED_D: [u32; 32] = [5; 32];
 pub const FIXED_LL: [u32; 288] = {
@@ -127,6 +129,7 @@ fn best_tree(ll: &[u32], d: &[u32]) -> (u64, bool) {
         .unwrap()
 }
 
+#[derive(Clone)]
 struct Tree {
     bits: u64,
     ll: [u32; LL],
@@ -385,53 +388,94 @@ impl Writer {
         }
         self.symbol(literals[256]);
     }
+}
 
-    fn block(&mut self, bytes: &[u8], tokens: &[Token], last: bool, polish: bool) {
-        if tokens.is_empty() {
-            self.put(2 + last as u32, 10); // Fixed block and end-of-block code.
-            return;
+// A checkpoint can score best with stored or fixed codes. Keep the
+// dynamic parse independently for the final decoder tree search.
+pub(crate) struct Decoder {
+    tree: Tree,
+    tokens: Vec<Token>,
+}
+
+impl Decoder {
+    pub fn bits(&self) -> u64 {
+        self.tree.bits
+    }
+
+    pub fn encode(&self, page: &[u8], mut p: Payload) -> Vec<u8> {
+        lite::literal_block(&mut p, page);
+        let mut tree = self.tree.clone();
+        if p.start <= lite::MAX_PREFIX && page.len() <= 131_072 {
+            tree = lite::shape(&Histogram::new(&self.tokens), tree);
         }
+        let mut writer = Writer::default();
+        writer.put(4, 3);
+        writer.header(&tree);
+        writer.tokens(&self.tokens, &tree.ll, &tree.d);
+        debug_assert_eq!(writer.bits(), tree.bits);
+        writer.finish(page, Some(&p))
+    }
+}
+
+pub(crate) struct Block {
+    pub decoder: Decoder,
+    stored: u64,
+    fixed: u64,
+    fixed_tokens: Option<Vec<Token>>,
+}
+
+impl Block {
+    pub fn new(bytes: &[u8], mut tokens: Vec<Token>, polish: bool) -> Self {
         // Only the first block can be stored. Each chunk needs a
         // byte-aligned header, LEN and NLEN.
         let size = bytes.len() as u64;
-        let raw = 8 * (size + 5 * size.div_ceil(65535));
-        let h = Histogram::new(tokens);
+        let stored = 8 * (size + 5 * size.div_ceil(65535));
+        let h = Histogram::new(&tokens);
         let mut tree = dynamic(&h);
-        let fixed = fixed_bits(&h);
-        // Try the more expensive fixed parse only where it may win.
-        let parsed;
-        let (fixed, fixed_tokens) = if fixed as f64 <= tree.bits as f64 * 1.1 {
-            parsed = squeeze::fixed(bytes, 0);
-            (fixed_bits(&Histogram::new(&parsed)), parsed.as_slice())
-        } else {
-            (fixed, tokens)
-        };
+        let mut fixed = fixed_bits(&h);
+        let mut fixed_tokens = None;
+        if fixed as f64 <= tree.bits as f64 * 1.1 {
+            let parsed = squeeze::fixed(bytes, 0);
+            fixed = fixed_bits(&Histogram::new(&parsed));
+            fixed_tokens = Some(parsed);
+        }
         // Refined lengths can favor a different sequence of literals and
         // matches. Reparse the short decoder block at those integer prices.
-        let mut tokens = tokens;
-        let reparsed;
-        if polish && !last {
+        if polish {
             tree = refine(&h, tree);
-            reparsed = squeeze::with_lengths(bytes, 0, &tree.ll, &tree.d);
+            let reparsed = squeeze::with_lengths(bytes, 0, &tree.ll, &tree.d);
             if reparsed != tokens {
                 let alt = Histogram::new(&reparsed);
                 let next = refine(&alt, dynamic(&alt));
                 if next.bits < tree.bits {
-                    tokens = &reparsed;
+                    tokens = reparsed;
                     tree = next;
                 }
             }
         }
-        if raw <= fixed.min(tree.bits) {
-            self.stored(bytes, last);
-        } else if fixed <= tree.bits {
-            self.put(2 + last as u32, 3);
-            self.tokens(fixed_tokens, &FIXED_LL, &FIXED_D);
+        Self { decoder: Decoder { tree, tokens }, stored, fixed, fixed_tokens }
+    }
+
+    pub fn bits(&self) -> u64 {
+        if self.stored == 0 { 10 } else { self.stored.min(self.fixed).min(self.decoder.bits()) }
+    }
+
+    pub fn whole(self, bytes: &[u8]) -> Writer {
+        let mut writer = Writer::default();
+        let Decoder { tree, tokens } = self.decoder;
+        if bytes.is_empty() {
+            writer.put(3, 10);
+        } else if self.stored <= self.fixed.min(tree.bits) {
+            writer.stored(bytes, true);
+        } else if self.fixed <= tree.bits {
+            writer.put(3, 3);
+            writer.tokens(self.fixed_tokens.as_deref().unwrap_or(&tokens), &FIXED_LL, &FIXED_D);
         } else {
-            self.put(4 + last as u32, 3);
-            self.header(&tree);
-            self.tokens(tokens, &tree.ll, &tree.d);
+            writer.put(5, 3);
+            writer.header(&tree);
+            writer.tokens(&tokens, &tree.ll, &tree.d);
         }
+        writer
     }
 }
 
@@ -571,12 +615,6 @@ pub fn payload_bits(page: &[u8]) -> Option<(usize, u64)> {
 }
 
 impl Writer {
-    pub fn prefix(bytes: &[u8], tokens: &[Token], last: bool, polish: bool) -> Self {
-        let mut writer = Self::default();
-        writer.block(bytes, tokens, last, polish);
-        writer
-    }
-
     pub fn bits(&self) -> u64 {
         self.out.len() as u64 * 8 + u64::from(self.used)
     }
@@ -655,10 +693,14 @@ fn six_bit_payload_cost_and_fallback() {
     // The decoder and its two trailing blocks share only final byte padding.
     let (end, bits) = payload_bits(&page).unwrap();
     let prefix = squeeze::optimal(&page[..end], crate::STEP);
-    let writer = Writer::prefix(&page[..end], &prefix, false, true);
-    let prefix_bits = writer.bits();
+    let decoder = Block::new(&page[..end], prefix, true).decoder;
+    let mut writer = Writer::default();
+    writer.put(4, 3);
+    writer.header(&decoder.tree);
+    writer.tokens(&decoder.tokens, &decoder.tree.ll, &decoder.tree.d);
+    assert_eq!(writer.bits(), decoder.bits());
     let stream = writer.finish(&page, Some(&plan));
-    assert_eq!(stream.len() as u64, (prefix_bits + bits).div_ceil(8));
+    assert_eq!(stream.len() as u64, (decoder.bits() + bits).div_ceil(8));
     let h = Histogram::new(&plan.tokens(&page));
     let tree = &plan.tree;
     assert_eq!(
@@ -675,4 +717,13 @@ fn six_bit_payload_cost_and_fallback() {
     }
     repeated.extend_from_slice(b"`))</script>");
     assert!(Payload::new(&repeated).is_none());
+
+    // A short repetitive stretch makes matches worthwhile without
+    // disqualifying the entire payload.
+    page[start..start + 120].fill(14);
+    let mut payload = Payload::new(&page).unwrap();
+    let before = payload.bits();
+    lite::literal_block(&mut payload, &page);
+    assert_eq!(payload.bits(), before);
+    assert!(!payload.matches.is_empty());
 }

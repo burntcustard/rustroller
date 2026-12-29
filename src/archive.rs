@@ -1,5 +1,5 @@
 //! Deterministic ZIP32 with one DEFLATE stream named index.html.
-//! Never recompress the chosen page. Validate its exact stream before returning.
+//! Validate each stream against the exact page before writing the archive.
 
 use miniz_oxide::inflate::{
     TINFLStatus,
@@ -64,7 +64,7 @@ fn verifies_the_winning_stream() {
     assert_eq!(zip.len(), OVERHEAD + raw.len());
     assert_eq!(&zip[30..40], NAME);
     assert_eq!(&zip[40..40 + raw.len()], raw);
-
+    assert!(archive(b"abc", &raw[..raw.len() - 1]).is_err());
     raw.push(0);
     assert!(archive(b"abc", &raw).is_err());
 }

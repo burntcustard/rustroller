@@ -52,7 +52,7 @@ pub extern "C" fn pack() -> usize {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn output() -> *const u8 {
-    BUFFER.with_borrow(|bytes| bytes.as_ptr())
+    BUFFER.with_borrow(Vec::as_ptr)
 }
 
 #[unsafe(no_mangle)]

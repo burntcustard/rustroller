@@ -2,7 +2,6 @@
 
 use crate::CompressionParams;
 
-#[path = "influence.rs"]
 mod influence;
 
 // Keep adjacent seven-bit symbols close, then leave room for bit prefixes

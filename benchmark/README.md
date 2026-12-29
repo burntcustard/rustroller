@@ -49,31 +49,37 @@ On Linux the benchmark reads the largest renderer `VmHWM` from `/proc` after the
 
 ## Rustroller 0.10.0 results
 
-The six ZIPs totaled **64,278 bytes** with the CLI defaults on an Intel Core Ultra X7 358H running Linux. We timed five fresh builds per game and five more with each game’s saved compression parameters. We [retimed Unicorn Mining Co separately](#search-levels) at `-O1`. The tables show medians for each game. We averaged the six medians before rounding.
+The six ZIPs totaled **64,271 bytes** with the CLI defaults on an Intel Core Ultra X7 358H running Linux. We timed five fresh builds per game and five rebuilds with each game’s saved compression parameters. We averaged the six game medians before rounding.
 
-| Game | ZIP bytes | Fresh build (ms) | Rebuild (ms) |
-| --- | ---: | ---: | ---: |
-| Unicorn Mining Co | 11,848 | 920 | 80 |
-| Tiny Yurts | 10,854 | 1,044 | 88 |
-| 20461 Dioretsa | 9,264 | 1,016 | 63 |
-| Dante | 10,537 | 1,051 | 74 |
-| 13th Floor | 11,147 | 1,119 | 76 |
-| Spectral Horn | 10,628 | 958 | 62 |
-| **Mean per game** | **10,713** | **1,018** | **74** |
+The [final encoder](../vendor/zopfli/README.md#final-zip-pass) saved 7 bytes across the six games compared with the original encoder. The two-pass version wrote the original ZIP, then tried a second stream and kept the smaller ZIP. Writing the new stream directly matched all six two-pass ZIPs byte for byte. The HTML and compression parameters were identical in all three versions.
 
-A fresh single-threaded build and all five rebuilds matched the default build byte for byte on each input. The ZIP, extracted HTML and saved compression parameters all matched.
+| Game | ZIP bytes | vs original (bytes) | Fresh build (ms) | vs two passes (ms) | Rebuild (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Unicorn Mining Co | 11,847 | -1 | 1,057 | -16 | 120 |
+| Tiny Yurts | 10,854 | 0 | 1,009 | +16 | 120 |
+| 20461 Dioretsa | 9,262 | -2 | 930 | +9 | 99 |
+| Dante | 10,536 | -1 | 922 | -23 | 105 |
+| 13th Floor | 11,145 | -2 | 1,015 | -22 | 120 |
+| Spectral Horn | 10,627 | -1 | 885 | -19 | 89 |
+| **Mean per game** | **10,712** | **-1** | **970** | **-9** | **109** |
+
+A fresh single-threaded build and all five rebuilds matched the default ZIP, HTML and saved compression parameters byte for byte.
+
+In a separate timing check, we ran all three encoders on each game in all six possible orders. Fresh builds averaged 1,015 ms with the original encoder, 1,054 ms with two passes and 1,028 ms with one. ZIP scoring and final encoding accounted for 46, 76 and 62 ms respectively. The single pass reuses the decoder parse and stores the Huffman search costs in 16 bits.
+
+Dante, 20461 Dioretsa and Spectral Horn used only literals in the payload block. The other three kept matches. Tiny Yurts produced a ZIP identical to the original encoder’s output. GNOME Archive Manager and Info-ZIP extracted identical HTML for all six builds on Linux.
 
 We timed five offline launches per game in Chromium. First paint measures first contentful paint. The context column shows the allocation for predictions and counts. Peak renderer memory includes the game and browser overhead.
 
 | Game | Decode (ms) | First paint (ms) | Second frame (ms) | Contexts (MB) | Peak renderer (MB) |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Unicorn Mining Co | 378 | 1,084 | 1,092 | 520 | 514 |
-| Tiny Yurts | 482 | 520 | 520 | 520 | 432 |
-| 20461 Dioretsa | 344 | 364 | 364 | 520 | 399 |
-| Dante | 347 | 424 | 638 | 520 | 469 |
-| 13th Floor | 414 | 520 | 519 | 520 | 428 |
-| Spectral Horn | 360 | 432 | 446 | 520 | 441 |
-| **Mean per game** | **388** | **557** | **597** | **520** | **447** |
+| Unicorn Mining Co | 373 | 1,084 | 1,094 | 520 | 513 |
+| Tiny Yurts | 482 | 524 | 522 | 520 | 431 |
+| 20461 Dioretsa | 342 | 360 | 367 | 520 | 398 |
+| Dante | 346 | 420 | 641 | 520 | 469 |
+| 13th Floor | 417 | 520 | 520 | 520 | 428 |
+| Spectral Horn | 345 | 420 | 428 | 520 | 444 |
+| **Mean per game** | **384** | **555** | **595** | **520** | **447** |
 
 ### Search levels
 
@@ -81,53 +87,49 @@ We used automatic threading and the default 1,024 MB context budget. At `-O1` we
 
 | Game | `-O1` bytes | `-O1` ms | `-O2` bytes | `-O2` ms |
 | --- | ---: | ---: | ---: | ---: |
-| Unicorn Mining Co | 11,848 | 920 | 11,815 | 19,710 |
-| Tiny Yurts | 10,854 | 1,044 | 10,819 | 19,587 |
-| 20461 Dioretsa | 9,264 | 1,016 | 9,196 | 19,730 |
-| Dante | 10,537 | 1,051 | 10,520 | 19,657 |
-| 13th Floor | 11,147 | 1,119 | 11,128 | 19,611 |
-| Spectral Horn | 10,628 | 958 | 10,624 | 19,693 |
-| **Mean per game** | **10,713** | **1,018** | **10,684** | **19,665** |
+| Unicorn Mining Co | 11,847 | 1,057 | 11,814 | 19,683 |
+| Tiny Yurts | 10,854 | 1,009 | 10,821 | 19,722 |
+| 20461 Dioretsa | 9,262 | 930 | 9,195 | 19,657 |
+| Dante | 10,536 | 922 | 10,518 | 19,760 |
+| 13th Floor | 11,145 | 1,015 | 11,127 | 19,664 |
+| Spectral Horn | 10,627 | 885 | 10,623 | 19,795 |
+| **Mean per game** | **10,712** | **970** | **10,683** | **19,713** |
 
-The longer `-O2` search saved 176 bytes in total over `-O1`. The number of batches completed at `-O2` can vary. Unicorn Mining Co produced 11,815 bytes in all five runs.
+The longer `-O2` search saved 173 bytes in total over `-O1`. The number of batches completed at `-O2` can vary. Unicorn Mining Co produced 11,814 bytes in all five runs. Tiny Yurts chose a different page and used 3 more bytes than in the previous timed search. The other five ZIPs were unchanged. Rebuilding each of the ten results with its saved parameters reproduced its ZIP byte for byte.
 
-At `-O1`, 14 of 30 fresh builds finished under one second. At `-O2`, 10 of 10 finished under 20 seconds. The slowest builds took 1,253 ms and 19,792 ms respectively. Time depends on input size, machine and load.
-
-We timed Unicorn Mining Co separately after the full run. The charts and tables use the median of those five standalone builds (920 ms). Its median in the rotating run was 1,150 ms. Both sets produced identical ZIPs.
+The slowest of 30 fresh `-O1` builds took 1,118 ms. The slowest of ten `-O2` builds took 19,822 ms. Time depends on input size, machine and load.
 
 #### Decode time at the default memory budget
 
-We rotated Rustroller at both search levels, the 512 MB `-O1` build, Roadroller and Roadroller+ in offline Chromium. Each version ran five times per input. The first three time columns are medians. The last two compare the extremes across all ten Rustroller launches and five Roadroller launches for each game.
+We rotated Rustroller at all eight `-O1` memory budgets, the default `-O2` build, Roadroller and Roadroller+ in offline Chromium. Each version ran five times per input. We reused timings for byte-identical HTML and timed Tiny Yurts at `-O2` again after its search chose a different page. The first three time columns are medians. The last two compare the extremes across the ten default-budget Rustroller launches and five Roadroller launches for each game.
 
 | Game | Roadroller | `-O1` | `-O2` | Slowest Rustroller run | Fastest Roadroller run |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Unicorn Mining Co | 468 ms | 378 ms | 378 ms | 380 ms | 459 ms |
-| Tiny Yurts | 652 ms | 482 ms | 487 ms | 496 ms | 638 ms |
-| 20461 Dioretsa | 421 ms | 344 ms | 338 ms | 369 ms | 402 ms |
-| Dante | 470 ms | 347 ms | 348 ms | 359 ms | 462 ms |
-| 13th Floor | 482 ms | 414 ms | 428 ms | 443 ms | 460 ms |
-| Spectral Horn | 387 ms | 360 ms | 355 ms | 364 ms | 374 ms |
-| **Mean per game** | **480 ms** | **388 ms** | **389 ms** | **402 ms** | **466 ms** |
+| Unicorn Mining Co | 458 ms | 373 ms | 371 ms | 387 ms | 457 ms |
+| Tiny Yurts | 637 ms | 482 ms | 528 ms | 537 ms | 620 ms |
+| 20461 Dioretsa | 407 ms | 342 ms | 323 ms | 348 ms | 397 ms |
+| Dante | 461 ms | 346 ms | 347 ms | 370 ms | 449 ms |
+| 13th Floor | 477 ms | 417 ms | 421 ms | 437 ms | 445 ms |
+| Spectral Horn | 385 ms | 345 ms | 349 ms | 356 ms | 381 ms |
+| **Mean per game** | **471 ms** | **384 ms** | **390 ms** | **406 ms** | **458 ms** |
 
 Both levels decoded faster than Roadroller on every input in all five rounds. Even the slowest Rustroller run on each input beat the fastest Roadroller run on that input. Timings vary by browser, hardware and input.
 
 #### Decoder trade-offs
 
-At `-O1`, the default 1,024 MB budget doubles the slots per predictor compared with 512 MB on all six inputs. With fewer collisions, the six ZIPs shrank by 49 bytes in total. Average peak renderer memory rose from 340 to 447 MB. The table shows the change from 512 MB to 1,024 MB. Times are medians of five launches per game in the same Chromium session.
+At `-O1`, the default 1,024 MB budget doubles the slots per predictor compared with 512 MB on all six inputs. With fewer collisions, the six ZIPs shrank by 51 bytes in total. Average peak renderer memory rose from 339 to 447 MB. The table shows the change from 512 MB to 1,024 MB. Times are medians of five launches per game in the same Chromium session.
 
 | Game | 512 MB ZIP (bytes) | 1,024 MB ZIP (bytes) | Change (bytes) | 512 MB decode (ms) | 1,024 MB decode (ms) | Change (ms) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Unicorn Mining Co | 11,858 | 11,848 | -10 | 343.4 | 378.1 | +34.7 |
-| Tiny Yurts | 10,866 | 10,854 | -12 | 432.2 | 482.2 | +50.0 |
-| 20461 Dioretsa | 9,271 | 9,264 | -7 | 302.4 | 343.6 | +41.2 |
-| Dante | 10,544 | 10,537 | -7 | 278.0 | 347.1 | +69.1 |
-| 13th Floor | 11,153 | 11,147 | -6 | 361.9 | 414.1 | +52.2 |
-| Spectral Horn | 10,635 | 10,628 | -7 | 299.8 | 360.1 | +60.3 |
-| **Mean** | **10,721** | **10,713** | **-8** | **336.3** | **387.5** | **51.3** |
+| Unicorn Mining Co | 11,857 | 11,847 | -10 | 338.3 | 373.4 | +35.1 |
+| Tiny Yurts | 10,866 | 10,854 | -12 | 442.8 | 481.5 | +38.7 |
+| 20461 Dioretsa | 9,270 | 9,262 | -8 | 302.6 | 341.7 | +39.1 |
+| Dante | 10,543 | 10,536 | -7 | 283.5 | 345.8 | +62.3 |
+| 13th Floor | 11,152 | 11,145 | -7 | 360.6 | 416.5 | +55.9 |
+| Spectral Horn | 10,634 | 10,627 | -7 | 302.2 | 344.6 | +42.4 |
+| **Mean** | **10,720** | **10,712** | **-9** | **338.3** | **383.9** | **+45.6** |
 
-The previous default produced exactly the same ZIPs as 512 MB. The 3 ms gap in the earlier chart reversed when we alternated launch order across 60 pairs of runs. The 512 MB ZIPs are unchanged.
-
-We also tested a 24-bit table with direct indexing at 1,024 MB. In a separate five-round comparison, it saved another 51 bytes across the six ZIPs but increased average decode time from 390 to 453 ms. Unicorn Mining Co saved just 2 bytes for an extra 71 ms. Spectral Horn took 418 ms with 24 bits, 346 ms with 23 bits and 389 ms with Roadroller. We kept 23 bits so all six games stayed faster than Roadroller in these tests.
+Before adding the final ZIP pass we also tested a 24-bit table with direct indexing at 1,024 MB. In a separate five-round comparison, it saved another 51 bytes across the six ZIPs but increased average decode time from 390 to 453 ms. Unicorn Mining Co saved just 2 bytes for an extra 71 ms. Spectral Horn took 418 ms with 24 bits, 346 ms with 23 bits and 389 ms with Roadroller. We kept 23 bits so all six games stayed faster than Roadroller in these tests.
 
 To evaluate a change, compare it with lowering the existing decoder’s memory budget. Run `npm run benchmark -- --runs 5 --threads 0 --browser --memory 1024` on both versions. Repeat with `4096`, `2048`, `512`, `256`, `128`, `64` and `32`. Keep the browser tables separately.
 
@@ -141,17 +143,19 @@ All the opening layouts stay in contention. Rustroller compares dictionary sizes
 
 The predictor round tests nine layouts for each combination of dictionary and probability settings, up to 45 models in total. The search carries forward up to four distinct pages with the best estimates. When it can compress the decoder separately, Rustroller also tests each of 16 additional mixer histories. It keeps the three most promising histories and all three pairs. Prediction errors guide the next trials, which replace individual byte histories, combine independent changes on shorter inputs and try different predictor orders. The six best estimates from this step also reach ZIP scoring.
 
-When the payload compresses separately, the opening layouts and later finalists compete on complete ZIP size across 257 terminal states each, up to 4,883 candidates. Whole-page compression uses up to seven finalists and 33 states each.
+When the payload compresses separately, Rustroller scores the opening layouts and later finalists across 257 terminal states each, up to 4,883 candidates. Scores include the decoder, payload, closing HTML and ZIP overhead. Whole-page compression uses up to seven finalists and 33 states each.
 
-At `-O2` and `-OO`, Rustroller retains the `-O1` winner and uses its underlying model and other promising estimates to start the next search. It keeps the quote mode fixed so dictionary entries refer to the same words. It explores changes to the dictionary, histories, observation counts and learning rates. Five terminal states per trial help to rank models before building complete ZIPs.
+Rustroller saves the best dynamic parse from the decoder search. Once it selects a page, it refines the Huffman trees and writes one verified ZIP. At `-O2` and `-OO` it does this for the opening winner and the best refinement, then compares the two verified ZIPs. A tie keeps the opening winner. In the `refine` round the final entry is the opening result. The two finalists show their final sizes and the other entries keep their original search costs.
+
+At `-O2` and `-OO`, Rustroller retains the `-O1` winner and uses its underlying model and other promising estimates to start the next search. It keeps the quote mode fixed so dictionary entries refer to the same words. It explores changes to the dictionary, histories, observation counts and learning rates. Five terminal states per trial help to rank models before scoring all four Zopfli checkpoints.
 
 The `-O2` budget includes all earlier rounds. Rustroller measures batch times to reserve time for ties, mixer tuning, predictor orders and nearby learning rates. A longer search can keep the previous winner even when none of the new trials improve it.
 
-`-OO` runs until stopped. If at least half of the first 96 batches produce a candidate worth verifying, Rustroller gives this population another 192 batches. It then starts another population from the earlier model with simpler mixer histories. This second search keeps up to 20 models, tries nine terminal states per model and can change several dictionary entries at once. It can explore a larger ZIP without discarding the smallest ZIP found so far.
+`-OO` runs until stopped. If at least half of the first 96 batches produce a candidate worth scoring at all four checkpoints, Rustroller gives this population another 192 batches. It then starts another population from the earlier model with simpler mixer histories. This second search keeps up to 20 models, tries nine terminal states per model and can change several dictionary entries at once. It can explore a larger ZIP without discarding the smallest ZIP found so far.
 
 When time allows, the longer searches try every other history, including the sparse histories and final word predictor, then try pairs from the best six. They compare the original choice and the six best candidates from each pass using 129 terminal states per candidate. Zopfli compresses the repeated lookup code along with the rest of the decoder.
 
-During the second search, Rustroller tests 16 predictor orders for each new record or verified tie. It keeps the best ZIP with the tuned mixer separately, so a larger initial ZIP can still lead to a smaller one after tuning. Every 4,096 new candidates, it tests new orders for both winners. For the tuned mixer, every other pass also tries nearby learning rates. Reordering can change floating-point rounding, so both longer searches mix the predictions again for each order. When they match exactly, all orders share one search over 2,048 terminal states. Otherwise each order gets 33 states.
+During the second search, Rustroller tests 16 predictor orders for each new record or tied score. It keeps the best ZIP with the tuned mixer separately, so a larger initial ZIP can still lead to a smaller one after tuning. Every 4,096 new candidates, it tests new orders for both winners. For the tuned mixer, every other pass also tries nearby learning rates. Reordering can change floating-point rounding, so both longer searches mix the predictions again for each order. When they match exactly, all orders share one search over 2,048 terminal states. Otherwise each order gets 33 states.
 
 Rustroller remembers the current and previous groups of 65,536 candidates. After the first group, if the local ZIP has gone 16,384 candidates without shrinking, it redirects half the structured history batches and some history combinations to tuning counts and learning rates. A local improvement restores the original mix.
 
@@ -159,7 +163,9 @@ Once the mixer has tried every single lag change, it can change two lags or swit
 
 For comparison with Roadroller and Roadroller+, the benchmark requests a stop after five minutes. Finishing the current batch can take the build slightly past that time.
 
-The five-minute Unicorn Mining Co `-OO` search produced 11,814 bytes in 300.43 s. The best [saved parameters](unicorn-mining-co/optimized.json) came from the previous five-minute search. Five rebuilds in one directory reproduced the same 11,813-byte ZIP in a median of 77 ms.
+The five-minute Unicorn Mining Co `-OO` search produced 11,813 bytes in 300.37 s. The best [saved parameters](unicorn-mining-co/optimized.json) came from an earlier five-minute search. Five rebuilds in one directory reproduced the same 11,811-byte ZIP in a median of 127 ms.
+
+With those saved parameters the final pass saved 71 bits in the Huffman headers and spent 53 more bits on the data. Removing all 14 payload matches saved 8 bits overall. The decoder block saved another 10 bits. Either change alone produced 11,812 bytes. Together they reduced the stream from 93,557 to 93,539 bits, keeping the fixed tail and all 118 bytes of ZIP overhead. Both ZIPs extracted to the same 16,010-byte HTML file.
 
 #### Earlier long searches
 
@@ -182,26 +188,26 @@ One fresh 15-minute search per game saved another 12 bytes in total compared wit
 
 Use `--memory` on every build, or set `memory` in the JavaScript API.
 
-The [memory chart](memory.svg) compares eight budgets from 4,096 to 32 MB. At `-O1`, raising the budget from 1,024 to 2,048 MB saved 53 bytes across the six ZIPs and added 56 ms to average decode time. At 4,096 MB the savings reached 67 bytes and decoding took 161.3 ms longer than the default.
+The [memory chart](memory.svg) compares eight budgets from 4,096 to 32 MB. At `-O1`, raising the budget from 1,024 to 2,048 MB saved 51 bytes across the six ZIPs and added 53.3 ms to average decode time. At 4,096 MB the savings reached 69 bytes and decoding took 154.8 ms longer than the default.
 
-Unicorn Mining Co was smallest at 2,048 MB. Its ZIP went from 11,848 bytes at the default to 11,844 at 2,048 MB and 11,845 at 4,096 MB. Median decode times were 378, 441 and 545 ms respectively.
+Unicorn Mining Co went from 11,847 bytes at the default to 11,843 at both 2,048 and 4,096 MB. Median decode times were 373, 438 and 533 ms respectively.
 
-Going from 1,024 to 256 MB saved 84.6 ms for 20 extra bytes per ZIP on average, or 4.30 ms per extra byte. On Unicorn Mining Co, the same change saved 73.8 ms for 21 bytes, or 3.51 ms per extra byte. Dropping to 32 MB saved 138.6 ms for 124 extra bytes per ZIP on average relative to the default.
+Going from 1,024 to 256 MB saved 80.7 ms for 20 extra bytes per ZIP on average, or 4.07 ms per extra byte. On Unicorn Mining Co, the same change saved 71.7 ms for 21 bytes, or 3.41 ms per extra byte. Dropping to 32 MB saved 137.7 ms for 124 extra bytes per ZIP on average relative to the default.
 
-Each budget used five fresh `-O1` builds and five offline Chromium launches per input. Each input’s median has equal weight in the averages. We alternated 2,048 and 4,096 MB in one browser session and retained the earlier measurements for unchanged outputs at 1,024 MB and below. The context column reports the prediction table allocation. Peak renderer memory includes the game and counts resident pages. Negative ZIP differences mean fewer bytes per game than the 1,024 MB default.
+Each budget used five fresh `-O1` builds per input. All 48 combinations of budget and input matched the two-pass encoder’s ZIP size and extracted HTML. Nine tied ZIPs used different DEFLATE streams. We reused the five offline Chromium launches per input and budget for the identical HTML. Each input’s median has equal weight in the averages. We rotated all eight budgets in one browser session. The context column reports the prediction table allocation. Peak renderer memory includes the game and counts resident pages. Negative ZIP differences mean fewer bytes per game than the 1,024 MB default.
 
 | Budget (MB) | Contexts (MB) | Total ZIP bytes | ZIP size vs default (bytes) | Build (ms) | Decode (ms) | First paint (ms) | Peak renderer (MB) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 4,096 | 4,040 | 64,211 | -11 | 1,079 | 549 | 725 | 851 |
-| 2,048 | 1,020 | 64,225 | -9 | 856 | 444 | 619 | 590 |
-| 1,024 | 520 | 64,278 | 0 | 1,018 | 388 | 557 | 447 |
-| 512 | 260 | 64,327 | 8 | 1,044 | 336 | 509 | 340 |
-| 256 | 252 | 64,396 | 20 | 1,005 | 303 | 472 | 339 |
-| 128 | 126 | 64,490 | 35 | 1,056 | 273 | 443 | 274 |
-| 64 | 64 | 64,693 | 69 | 1,051 | 259 | 431 | 221 |
-| 32 | 32 | 65,020 | 124 | 1,032 | 249 | 419 | 216 |
+| 4,096 | 4,040 | 64,202 | -12 | 990 | 539 | 716 | 851 |
+| 2,048 | 1,020 | 64,220 | -9 | 1,038 | 437 | 611 | 590 |
+| 1,024 | 520 | 64,271 | 0 | 970 | 384 | 555 | 447 |
+| 512 | 260 | 64,322 | 9 | 1,070 | 338 | 509 | 339 |
+| 256 | 252 | 64,390 | 20 | 1,074 | 303 | 474 | 339 |
+| 128 | 126 | 64,483 | 35 | 1,081 | 275 | 445 | 274 |
+| 64 | 64 | 64,685 | 69 | 1,050 | 259 | 429 | 222 |
+| 32 | 32 | 65,017 | 124 | 1,051 | 246 | 414 | 216 |
 
-At 512 MB the six ZIPs totaled 64,327 bytes. Compared with the default, decoding took 51.3 ms less for 8 extra bytes per game on average.
+At 512 MB the six ZIPs totaled 64,322 bytes. Compared with the default, decoding took 45.6 ms less for 9 extra bytes per game on average.
 
 The number of contexts per predictor grows in powers of two. A fresh search can drop one predictor to double the available contexts for the remaining predictors. A rebuild keeps the saved predictors and adjusts the width of their tables. To tune for a new budget, start a fresh search by clearing `rustroller.json`.
 
@@ -209,30 +215,30 @@ The number of contexts per predictor grows in powers of two. A fresh search can 
 
 | Game | 4,096 MB | 2,048 MB | 1,024 MB | 512 MB | 256 MB | 128 MB | 64 MB | 32 MB |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Unicorn Mining Co | 11,845 | 11,844 | 11,848 | 11,858 | 11,869 | 11,893 | 11,922 | 11,970 |
-| Tiny Yurts | 10,844 | 10,847 | 10,854 | 10,866 | 10,878 | 10,896 | 10,951 | 11,031 |
-| 20461 Dioretsa | 9,254 | 9,263 | 9,264 | 9,271 | 9,282 | 9,296 | 9,322 | 9,371 |
-| Dante | 10,526 | 10,527 | 10,537 | 10,544 | 10,556 | 10,566 | 10,591 | 10,635 |
-| 13th Floor | 11,125 | 11,128 | 11,147 | 11,153 | 11,164 | 11,181 | 11,220 | 11,286 |
-| Spectral Horn | 10,617 | 10,616 | 10,628 | 10,635 | 10,647 | 10,658 | 10,687 | 10,727 |
-| **Total** | **64,211** | **64,225** | **64,278** | **64,327** | **64,396** | **64,490** | **64,693** | **65,020** |
+| Unicorn Mining Co | 11,843 | 11,843 | 11,847 | 11,857 | 11,868 | 11,892 | 11,920 | 11,969 |
+| Tiny Yurts | 10,843 | 10,847 | 10,854 | 10,866 | 10,878 | 10,896 | 10,950 | 11,030 |
+| 20461 Dioretsa | 9,253 | 9,261 | 9,262 | 9,270 | 9,281 | 9,296 | 9,321 | 9,371 |
+| Dante | 10,524 | 10,525 | 10,536 | 10,543 | 10,555 | 10,565 | 10,589 | 10,635 |
+| 13th Floor | 11,124 | 11,128 | 11,145 | 11,152 | 11,163 | 11,179 | 11,219 | 11,285 |
+| Spectral Horn | 10,615 | 10,616 | 10,627 | 10,634 | 10,645 | 10,655 | 10,686 | 10,727 |
+| **Total** | **64,202** | **64,220** | **64,271** | **64,322** | **64,390** | **64,483** | **64,685** | **65,017** |
 
 #### Decode time at higher memory budgets
 
 | Game | 1,024 MB (ms) | 2,048 MB (ms) | 4,096 MB (ms) |
 | --- | ---: | ---: | ---: |
-| Unicorn Mining Co | 378.1 | 441.3 | 545.2 |
-| Tiny Yurts | 482.2 | 555.5 | 690.7 |
-| 20461 Dioretsa | 343.6 | 391.2 | 481.0 |
-| Dante | 347.1 | 379.7 | 492.8 |
-| 13th Floor | 414.1 | 482.1 | 579.2 |
-| Spectral Horn | 360.1 | 411.6 | 504.1 |
+| Unicorn Mining Co | 373.4 | 437.9 | 532.8 |
+| Tiny Yurts | 481.5 | 549.4 | 668.7 |
+| 20461 Dioretsa | 341.7 | 388.9 | 477.5 |
+| Dante | 345.8 | 374.5 | 483.7 |
+| 13th Floor | 416.5 | 474.7 | 572.8 |
+| Spectral Horn | 344.6 | 398.0 | 497.0 |
 
 #### Direct indexing and block mapping
 
 For scripts up to 128 KiB, Rustroller can use direct indexing with 16-bit states, pair successors and surprise updates. On these six inputs the search chose 30 prediction columns. Each column had 22 address bits at 512 MB, 23 at 1,024 MB, 24 at 2,048 MB and 26 at 4,096 MB. Each extra bit doubles the slots available to that predictor. Fewer collisions can make the ZIP smaller, but writes spread across more memory pages.
 
-Among the 30-column layouts we tested, the smallest 25-bit variant totaled 64,226 bytes, one byte more than the 24-bit layout. At 26 bits the decoder uses `-1>>>6` to keep the low 26 bits of each hash. The array length must fit a signed 32-bit integer because the decoder uses a JavaScript left shift. With 30 prediction columns and one successor column, its array length is `31<<26`. One more column would set the sign bit.
+In the earlier 30-column layout experiment, before the final ZIP pass, the smallest 25-bit variant totaled 64,226 bytes, one byte more than the 24-bit layout. At 26 bits the decoder uses `-1>>>6` to keep the low 26 bits of each hash. The array length must fit a signed 32-bit integer because the decoder uses a JavaScript left shift. With 30 prediction columns and one successor column, its array length is `31<<26`. One more column would set the sign bit.
 
 A leading marker and three seven-bit characters give the successor keys 22 bits. The decoder reserves a full column for them so it can add one to the column index without a separate offset. This saved 17 bytes across the default ZIPs and 13 bytes at 4,096 MB compared with the same layouts using an unpadded 22-bit offset.
 
@@ -266,9 +272,9 @@ Direct indexing spread writes over more pages. Mean peak renderer memory at 512 
 
 </details>
 
-**Smaller budgets**
+**Earlier experiments with smaller budgets**
 
-At 256 MB and below, we rotated three versions through five offline Chromium launches for each of the six inputs at each budget. The original decoder used direct indexing and an update cache. The mapped version used the large-table layout at every budget. The current decoder used direct indexing and the compact cache at these four budgets. The versions searched independently, so their compression parameters could differ. The ZIP columns show changes in bytes per input. Peak memory includes the game.
+Before the final ZIP pass, we rotated three versions through five offline Chromium launches for each of the six inputs at each budget of 256 MB or less. The original decoder used direct indexing and an update cache. The mapped version used the large-table layout at every budget. The current decoder used direct indexing and the compact cache at these four budgets. The versions searched independently, so their compression parameters could differ. The ZIP columns show changes in bytes per input. Peak memory includes the game.
 
 | Budget (MB) | Original (ms) | Mapped (ms) | Current (ms) | ZIP bytes vs original | ZIP bytes vs mapped | Peak MB vs mapped |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -342,28 +348,28 @@ For [Roadroller](https://www.npmjs.com/package/roadroller/v/2.1.0) and [Roadroll
 
 In the Unicorn Mining Co chart, each optimization level for Roadroller and Roadroller+ combines one recorded CLI run (Node.js seed 1) with the median of five ZIP runs on its exact output. Roadroller+ used [Unicorn Mining Co’s build options](https://github.com/burntcustard/unicorn-mining-co/blob/ff08937991bb036a15b62ff2c6c7b0398f950486/plugins/vite-js13k.js#L130-L148), including decoder globals, SSE, a 2,000 MB memory limit and Zopfli scoring of the wrapped HTML during search.
 
-The three Js13kGames charts and the tables below show medians from five fresh builds per tool and game. Each packer used its default build options without saved compression parameters. Roadroller and Roadroller+ used Node.js seeds 1–5. Rustroller used automatic threading. We rotated the game order and then repeated the [Unicorn Mining Co timing](#search-levels) separately. We averaged the six game medians before rounding times to the nearest millisecond.
+The three Js13kGames charts and the tables below show medians from five fresh builds per tool and game. Each packer used its default build options without saved compression parameters. Roadroller and Roadroller+ used Node.js seeds 1–5. Rustroller used automatic threading. We rotated the game order and averaged the six game medians before rounding times to the nearest millisecond.
 
-The Unicorn Mining Co and three Js13kGames charts share the same Rustroller `-O1` measurements. For Unicorn Mining Co at `-OO`, we sent Roadroller and Roadroller+ a stop signal at 300 seconds. Finishing the search and creating the ZIP brought their build times to 300.32 s and 300.61 s respectively. Rustroller creates ZIPs during its search. Its Optimized point uses the median of five rebuilds with the parameters from the previous five-minute `-OO` search. To reproduce the point, copy [optimized.json](unicorn-mining-co/optimized.json) to `rustroller.json` beside the game in a fresh directory.
+The Unicorn Mining Co and three Js13kGames charts share the same Rustroller `-O1` measurements. For Unicorn Mining Co at `-OO`, we sent Roadroller and Roadroller+ a stop signal at 300 seconds. Finishing the search and creating the ZIP brought their build times to 300.32 s and 300.61 s respectively. Rustroller includes the ZIP overhead during search and writes the two finalists at the end. Its Optimized point uses the median of five rebuilds with the best parameters from an earlier five-minute `-OO` search. To reproduce the point, copy [optimized.json](unicorn-mining-co/optimized.json) to `rustroller.json` beside the game in a fresh directory.
 
-To repeat the full benchmark and the separate Unicorn Mining Co timing, use the `x86-64-v3` build with automatic threading on the same machine.
+To repeat the full benchmark and the thorough Unicorn Mining Co timing, use the `x86-64-v3` build with automatic threading on the same machine.
 
 ```sh
 npm run benchmark -- --runs 5 --threads 0 --browser
-npm run benchmark -- unicorn-mining-co -O1 --runs 5 --threads 0
+npm run benchmark -- unicorn-mining-co -O2 --runs 5 --threads 0
 ```
 
 ### ZIP size by packer
 
 | Game | Roadroller (bytes) | Roadroller+ (bytes) | Rustroller (bytes) |
 | --- | ---: | ---: | ---: |
-| Unicorn Mining Co | 14,124 | 13,653 | 11,848 |
+| Unicorn Mining Co | 14,124 | 13,653 | 11,847 |
 | Tiny Yurts | 13,360 | 12,841 | 10,854 |
-| 20461 Dioretsa | 10,900 | 10,545 | 9,264 |
-| Dante | 12,167 | 11,862 | 10,537 |
-| 13th Floor | 13,161 | 12,762 | 11,147 |
-| Spectral Horn | 12,295 | 11,959 | 10,628 |
-| **Mean per game** | **12,668** | **12,270** | **10,713** |
+| 20461 Dioretsa | 10,900 | 10,545 | 9,262 |
+| Dante | 12,167 | 11,862 | 10,536 |
+| 13th Floor | 13,161 | 12,762 | 11,145 |
+| Spectral Horn | 12,295 | 11,959 | 10,627 |
+| **Mean per game** | **12,668** | **12,270** | **10,712** |
 
 ### Build time by packer
 
@@ -371,13 +377,13 @@ Build times include ZIP creation and recompression. Roadroller and Roadroller+ b
 
 | Game | Roadroller | Roadroller+ | Rustroller |
 | --- | ---: | ---: | ---: |
-| Unicorn Mining Co | 3,009 ms | 5,958 ms | 920 ms |
-| Tiny Yurts | 3,880 ms | 8,291 ms | 1,044 ms |
-| 20461 Dioretsa | 2,530 ms | 5,020 ms | 1,016 ms |
-| Dante | 2,797 ms | 5,566 ms | 1,051 ms |
-| 13th Floor | 3,008 ms | 5,805 ms | 1,119 ms |
-| Spectral Horn | 2,443 ms | 4,979 ms | 958 ms |
-| **Mean per game** | **2,945 ms** | **5,937 ms** | **1,018 ms** |
+| Unicorn Mining Co | 3,009 ms | 5,958 ms | 1,057 ms |
+| Tiny Yurts | 3,880 ms | 8,291 ms | 1,009 ms |
+| 20461 Dioretsa | 2,530 ms | 5,020 ms | 930 ms |
+| Dante | 2,797 ms | 5,566 ms | 922 ms |
+| 13th Floor | 3,008 ms | 5,805 ms | 1,015 ms |
+| Spectral Horn | 2,443 ms | 4,979 ms | 885 ms |
+| **Mean per game** | **2,945 ms** | **5,937 ms** | **970 ms** |
 
 ### Decode time by packer
 
@@ -385,13 +391,13 @@ Rustroller used the default `-O1` search. We remeasured the five archived Roadro
 
 | Game | Roadroller | Roadroller+ | Rustroller |
 | --- | ---: | ---: | ---: |
-| Unicorn Mining Co | 468 ms | 665 ms | 378 ms |
-| Tiny Yurts | 652 ms | 810 ms | 482 ms |
-| 20461 Dioretsa | 421 ms | 543 ms | 344 ms |
-| Dante | 470 ms | 608 ms | 347 ms |
-| 13th Floor | 482 ms | 632 ms | 414 ms |
-| Spectral Horn | 387 ms | 554 ms | 360 ms |
-| **Mean per game** | **480 ms** | **635 ms** | **388 ms** |
+| Unicorn Mining Co | 458 ms | 671 ms | 373 ms |
+| Tiny Yurts | 637 ms | 793 ms | 482 ms |
+| 20461 Dioretsa | 407 ms | 545 ms | 342 ms |
+| Dante | 461 ms | 609 ms | 346 ms |
+| 13th Floor | 477 ms | 635 ms | 417 ms |
+| Spectral Horn | 385 ms | 548 ms | 345 ms |
+| **Mean per game** | **471 ms** | **634 ms** | **384 ms** |
 
 ## Examples
 
@@ -434,33 +440,35 @@ Dante, Tiny Yurts, 13th Floor and Spectral Horn reuse the [chart inputs](#exampl
 
 ### One fresh build per game
 
+On the same packed HTML, the new Huffman trees reduced 23 ZIPs and tied the other two compared with the original encoder. Across 25 games the total fell from 268,650 to 268,607 bytes. Tiny Yurts produced identical bytes. Whiskers Witch Adventure used a different DEFLATE stream of the same size. Castle Escape saved the most at 8 bytes.
+
 All 25 passed in offline Chromium 160.0.8195.19 at 960 × 600 on Linux with an Intel Core Ultra X7 358H. Build time includes the parameter search and writing the ZIP. Decode time ends when Rustroller hands off the reconstructed script. These single runs check compatibility and are separate from the five-run chart medians. Chromium ran muted with autoplay allowed. The checks cover startup and the listed interaction on desktop.
 
 | Year | Rank | Game | License | ZIP bytes | Build (ms) | Decode (ms) | Response to input |
 | ---: | ---: | --- | --- | ---: | ---: | ---: | --- |
-| 2022 | 1 | [Dante](https://js13kgames.com/2022/games/dante) | [MIT](https://github.com/Js13kGames/dante) | 10,537 | 835 | 355 | Play, then Escape restores the menu |
-| 2022 | 3 | [Norman the Necromancer](https://js13kgames.com/2022/games/norman-the-necromancer) | [None found](https://github.com/Js13kGames/norman-the-necromancer) | 10,742 | 773 | 312 | Click starts combat and shows health |
-| 2022 | 4 | [Soul Jumper](https://js13kgames.com/2022/games/soul-jumper) | [ISC](https://github.com/Js13kGames/soul-jumper) | 9,743 | 858 | 363 | T starts a level and shows the death counter |
-| 2022 | 5 | [The Neatness](https://js13kgames.com/2022/games/the-neatness) | [GPL-3.0](https://github.com/Js13kGames/the-neatness) | 8,425 | 839 | 361 | Drag connects the dots and opens puzzle two |
-| 2022 | 6 | [Charon Jr.](https://js13kgames.com/2022/games/charon-jr) | [None found](https://github.com/Js13kGames/charon-jr) | 11,168 | 859 | 370 | Enter starts the race timer |
-| 2023 | 2 | [Merlin vs Alfonso](https://js13kgames.com/2023/games/merlin-vs-alfonso) | [None found](https://github.com/Js13kGames/merlin-vs-alfonso) | 9,918 | 876 | 359 | Continue opens the dragging tutorial |
-| 2023 | 3 | [Casual Crusade](https://js13kgames.com/2023/games/casual-crusade) | [MIT](https://github.com/Js13kGames/casual-crusade) | 11,556 | 928 | 445 | Play reveals the board and life counter |
-| 2023 | 4 | [Tiny Yurts](https://js13kgames.com/2023/games/tiny-yurts) | [MIT](https://github.com/Js13kGames/tiny-yurts) | 10,854 | 882 | 482 | Start shows January |
-| 2023 | 5 | [Upyri](https://js13kgames.com/2023/games/upyri) | [None found](https://github.com/Js13kGames/upyri) | 11,175 | 861 | 393 | Two clicks enter first-person play |
-| 2023 | 6 | [Castle Escape (2023)](https://js13kgames.com/2023/games/castle-escape-2023) | [None found](https://github.com/Js13kGames/castle-escape-2023) | 11,780 | 918 | 431 | New game opens the cell |
-| 2024 | 1 | [13th Floor](https://js13kgames.com/2024/games/13th-floor) | [MIT](https://github.com/Js13kGames/13th-floor) | 11,147 | 882 | 424 | Start reveals the health bar |
-| 2024 | 2 | [Coup Ahoo](https://js13kgames.com/2024/games/coup-ahoo) | [MIT](https://github.com/Js13kGames/coup-ahoo) | 11,220 | 828 | 450 | Roll reveals Keep |
-| 2024 | 3 | [Ghosted](https://js13kgames.com/2024/games/ghosted) | [MIT](https://github.com/Js13kGames/ghosted) | 9,948 | 810 | 329 | Enter highlights Start Game |
-| 2024 | 4 | [13 Steps to Escape](https://js13kgames.com/2024/games/13-steps-to-escape) | [MIT](https://github.com/Js13kGames/13-steps-to-escape) | 10,777 | 830 | 343 | Enter opens character customization |
-| 2024 | 5 | [The Way of the Dodo](https://js13kgames.com/2024/games/the-way-of-the-dodo) | [None found](https://github.com/Js13kGames/the-way-of-the-dodo) | 11,418 | 951 | 451 | Space makes the bird jump |
-| 2025 | 2 | [Cat Survivors](https://js13kgames.com/2025/games/cat-survivors) | [None found](https://github.com/Js13kGames/cat-survivors) | 11,371 | 884 | 406 | Click starts level one |
-| 2025 | 3 | [Witchcat](https://js13kgames.com/2025/games/witchcat) | [MIT](https://github.com/Js13kGames/witchcat) | 11,855 | 821 | 353 | Right arrow scrolls past a checkpoint |
-| 2025 | 6 | [Catculus](https://js13kgames.com/2025/games/catculus) | [MIT](https://github.com/Js13kGames/catculus) | 11,114 | 796 | 431 | Play reveals the lives counter |
-| 2025 | 7 | [Non-Mewtonian Cat](https://js13kgames.com/2025/games/non-mewtonian-cat) | [GPL-3.0](https://github.com/Js13kGames/non-mewtonian-cat) | 7,617 | 704 | 265 | Click opens level selection |
-| 2025 | 8 | [Whiskers Witch Adventure](https://js13kgames.com/2025/games/whiskers-witch-adventure) | [MIT](https://github.com/Js13kGames/whiskers-witch-adventure) | 11,467 | 949 | 430 | Start reveals the 0 / 13 counter |
-| 2026 | 1 | [Spectral Horn](https://js13kgames.com/2026/games/spectral-horn) | [MIT](https://github.com/Js13kGames/spectral-horn) | 10,628 | 842 | 352 | Select level two and see Prismatic Party |
-| 2026 | 2 | [Panzercorn](https://js13kgames.com/2026/games/panzercorn) | [MIT](https://github.com/Js13kGames/panzercorn) | 11,504 | 815 | 323 | Start in desktop mode and see health hearts |
-| 2026 | 3 | [HueCorn](https://js13kgames.com/2026/games/huecorn) | [ISC](https://github.com/Js13kGames/huecorn) | 11,471 | 952 | 413 | Click starts level one |
-| 2026 | 4 | [Gjallarhorn](https://js13kgames.com/2026/games/gjallarhorn) | [None found](https://github.com/Js13kGames/gjallarhorn) | 9,700 | 663 | 280 | Play opens the board and dialogue |
-| 2026 | 5 | [PRISMHOOF](https://js13kgames.com/2026/games/prismhoof) | [CC0](https://github.com/Js13kGames/prismhoof) | 11,515 | 885 | 376 | Enter opens the story prompt |
-| | | **Median across 25 games** | | **11,147** | **858** | **370** | |
+| 2022 | 1 | [Dante](https://js13kgames.com/2022/games/dante) | [MIT](https://github.com/Js13kGames/dante) | 10,536 | 902 | 384 | Play, then Escape restores the menu |
+| 2022 | 3 | [Norman the Necromancer](https://js13kgames.com/2022/games/norman-the-necromancer) | [None found](https://github.com/Js13kGames/norman-the-necromancer) | 10,741 | 817 | 344 | Click starts combat and shows health |
+| 2022 | 4 | [Soul Jumper](https://js13kgames.com/2022/games/soul-jumper) | [ISC](https://github.com/Js13kGames/soul-jumper) | 9,740 | 966 | 413 | T starts a level and shows the death counter |
+| 2022 | 5 | [The Neatness](https://js13kgames.com/2022/games/the-neatness) | [GPL-3.0](https://github.com/Js13kGames/the-neatness) | 8,424 | 984 | 379 | Drag connects the dots and opens puzzle two |
+| 2022 | 6 | [Charon Jr.](https://js13kgames.com/2022/games/charon-jr) | [None found](https://github.com/Js13kGames/charon-jr) | 11,166 | 967 | 397 | Enter starts the race timer |
+| 2023 | 2 | [Merlin vs Alfonso](https://js13kgames.com/2023/games/merlin-vs-alfonso) | [None found](https://github.com/Js13kGames/merlin-vs-alfonso) | 9,917 | 982 | 388 | Continue opens the dragging tutorial |
+| 2023 | 3 | [Casual Crusade](https://js13kgames.com/2023/games/casual-crusade) | [MIT](https://github.com/Js13kGames/casual-crusade) | 11,555 | 1,059 | 490 | Play reveals the board and life counter |
+| 2023 | 4 | [Tiny Yurts](https://js13kgames.com/2023/games/tiny-yurts) | [MIT](https://github.com/Js13kGames/tiny-yurts) | 10,854 | 974 | 528 | Start shows January |
+| 2023 | 5 | [Upyri](https://js13kgames.com/2023/games/upyri) | [None found](https://github.com/Js13kGames/upyri) | 11,173 | 1,000 | 438 | Two clicks enter first-person play |
+| 2023 | 6 | [Castle Escape (2023)](https://js13kgames.com/2023/games/castle-escape-2023) | [None found](https://github.com/Js13kGames/castle-escape-2023) | 11,772 | 1,021 | 484 | New game opens the cell |
+| 2024 | 1 | [13th Floor](https://js13kgames.com/2024/games/13th-floor) | [MIT](https://github.com/Js13kGames/13th-floor) | 11,145 | 1,054 | 456 | Start reveals the health bar |
+| 2024 | 2 | [Coup Ahoo](https://js13kgames.com/2024/games/coup-ahoo) | [MIT](https://github.com/Js13kGames/coup-ahoo) | 11,219 | 954 | 511 | Roll reveals Keep |
+| 2024 | 3 | [Ghosted](https://js13kgames.com/2024/games/ghosted) | [MIT](https://github.com/Js13kGames/ghosted) | 9,947 | 921 | 364 | Enter highlights Start Game |
+| 2024 | 4 | [13 Steps to Escape](https://js13kgames.com/2024/games/13-steps-to-escape) | [MIT](https://github.com/Js13kGames/13-steps-to-escape) | 10,775 | 974 | 386 | Enter opens character customization |
+| 2024 | 5 | [The Way of the Dodo](https://js13kgames.com/2024/games/the-way-of-the-dodo) | [None found](https://github.com/Js13kGames/the-way-of-the-dodo) | 11,417 | 1,160 | 499 | Space makes the bird jump |
+| 2025 | 2 | [Cat Survivors](https://js13kgames.com/2025/games/cat-survivors) | [None found](https://github.com/Js13kGames/cat-survivors) | 11,370 | 1,024 | 441 | Click starts level one |
+| 2025 | 3 | [Witchcat](https://js13kgames.com/2025/games/witchcat) | [MIT](https://github.com/Js13kGames/witchcat) | 11,854 | 991 | 387 | Right arrow scrolls past a checkpoint |
+| 2025 | 6 | [Catculus](https://js13kgames.com/2025/games/catculus) | [MIT](https://github.com/Js13kGames/catculus) | 11,113 | 932 | 468 | Play reveals the lives counter |
+| 2025 | 7 | [Non-Mewtonian Cat](https://js13kgames.com/2025/games/non-mewtonian-cat) | [GPL-3.0](https://github.com/Js13kGames/non-mewtonian-cat) | 7,614 | 735 | 299 | Click opens level selection |
+| 2025 | 8 | [Whiskers Witch Adventure](https://js13kgames.com/2025/games/whiskers-witch-adventure) | [MIT](https://github.com/Js13kGames/whiskers-witch-adventure) | 11,467 | 1,060 | 493 | Start reveals the 0 / 13 counter |
+| 2026 | 1 | [Spectral Horn](https://js13kgames.com/2026/games/spectral-horn) | [MIT](https://github.com/Js13kGames/spectral-horn) | 10,627 | 949 | 412 | Select level two and see Prismatic Party |
+| 2026 | 2 | [Panzercorn](https://js13kgames.com/2026/games/panzercorn) | [MIT](https://github.com/Js13kGames/panzercorn) | 11,502 | 896 | 361 | Start in desktop mode and see health hearts |
+| 2026 | 3 | [HueCorn](https://js13kgames.com/2026/games/huecorn) | [ISC](https://github.com/Js13kGames/huecorn) | 11,468 | 1,021 | 446 | Click starts level one |
+| 2026 | 4 | [Gjallarhorn](https://js13kgames.com/2026/games/gjallarhorn) | [None found](https://github.com/Js13kGames/gjallarhorn) | 9,698 | 765 | 317 | Play opens the board and dialogue |
+| 2026 | 5 | [PRISMHOOF](https://js13kgames.com/2026/games/prismhoof) | [CC0](https://github.com/Js13kGames/prismhoof) | 11,513 | 1,010 | 418 | Enter opens the story prompt |
+| | | **Median across 25 games** | | **11,145** | **974** | **413** | |

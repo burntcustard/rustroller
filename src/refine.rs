@@ -6,7 +6,7 @@ use crate::{
     archive::OVERHEAD,
     model::{Column, FOLDED, Features, GROUPS, Predictor},
     optimize::{Finalist, HISTORIES, Search, estimate, loss, mixer_trials, order, predictors, reorder},
-    pack::offsets,
+    pack::{Candidate, offsets},
     prepare::{Prepared, Program},
     rans::encode_many,
     render::render,
@@ -133,7 +133,7 @@ impl Population {
         self.parents[self.rng.next(n)].1.clone()
     }
 
-    // Revisit the best verified ZIP so a misleading estimate cannot steer
+    // Revisit the best scoring page so a misleading estimate cannot steer
     // the entire search. Vary the counts together with the learning rate.
     fn proposals(&mut self, best: &Params, round: usize) -> Vec<Params> {
         let p = if !self.broad {
@@ -672,7 +672,7 @@ fn independent<const N: usize>(
 
 // Restart from the simple mixer histories. Rank by decoder order before
 // choosing a terminal state to avoid steering both searches to the same model.
-fn restart(page: &Page<'_>, base: &Params, program: &Program, threads: usize) -> Result<BuildResult, String> {
+fn restart(page: &Page<'_>, base: &Params, program: &Program, threads: usize) -> Result<Candidate, String> {
     let trials: Vec<_> = predictors(base)
         .into_iter()
         .take(3)
@@ -700,7 +700,7 @@ fn polish(
     threads: usize,
     orders: usize,
     pass: usize,
-) -> Result<BuildResult, String> {
+) -> Result<Candidate, String> {
     let input = program.abbreviate(base.num_abbreviations, &base.dictionary_order);
     let f = Predictor::default().features(base, input.code.as_bytes(), threads)?;
     let mut finalists = parallel(orders, threads, |i| {
@@ -748,7 +748,7 @@ fn polish(
     page.finish::<33>(Search { finalists, rounds: vec![] }, threads)
 }
 
-fn remix(page: &Page<'_>, program: &Program, base: &Params, threads: usize) -> Result<BuildResult, String> {
+fn remix(page: &Page<'_>, program: &Program, base: &Params, threads: usize) -> Result<Candidate, String> {
     let input = program.abbreviate(base.num_abbreviations, &base.dictionary_order);
     let f = Predictor::default().features(base, input.code.as_bytes(), threads)?;
     let mut finalists = mixer_trials(base, &input, &f, threads, 1..base.columns() as u8, 6)?;
@@ -761,12 +761,12 @@ fn remix(page: &Page<'_>, program: &Program, base: &Params, threads: usize) -> R
 impl Round {
     // A new population can start above the previous winner. Use complete
     // ZIP sizes across both, retaining the earliest result on a tie.
-    fn record(&mut self, result: &BuildResult) {
-        if result.zip.len() < self.sizes[self.winner] {
+    fn record(&mut self, result: &Candidate) {
+        if result.size() < self.sizes[self.winner] {
             self.winner = self.sizes.len();
         }
         self.params.push(result.params.clone());
-        self.sizes.push(result.zip.len());
+        self.sizes.push(result.size());
     }
 }
 
@@ -774,13 +774,13 @@ pub(crate) fn search(
     page: &Page<'_>,
     options: &BuildOptions,
     threads: usize,
-    opening: BuildResult,
+    mut opening: Candidate,
     start: Instant,
 ) -> Result<BuildResult, String> {
-    let mut rounds = opening.scores.rounds;
+    let mut rounds = std::mem::take(&mut opening.rounds);
     let mut population = Population::new(false);
 
-    // Keep the exact winning ZIP. Explore changes to the underlying model
+    // Keep the opening plan. Explore changes to the underlying model
     // with the single transition row used by the substitution estimates.
     // Extra mixer keys depend on predictor order, so choose them again
     // after changing columns.
@@ -789,7 +789,7 @@ pub(crate) fn search(
     anchor.set_transitions(Vec::new());
     let program = Program::new(&page.source, anchor.dynamic_models != 0)?;
     let mut best = page.rebuild(anchor.clone(), threads)?;
-    population.remember(best.zip.len() as u64 * 8, anchor.clone());
+    population.remember(best.size() as u64 * 8, anchor.clone());
     // Reuse the earlier estimates as alternative parents. Keep the quote
     // mode fixed so dictionary edits use the same word ranks and markers.
     for round in &rounds {
@@ -804,7 +804,7 @@ pub(crate) fn search(
     }
     anchor.dictionary_order.clear();
     let mut refinement =
-        Round { phase: Phase::Refine, params: vec![best.params.clone()], sizes: vec![best.zip.len()], winner: 0 };
+        Round { phase: Phase::Refine, params: vec![best.params.clone()], sizes: vec![best.size()], winner: 0 };
     let mut ordered = zopfli::payload(best.html.as_bytes()).is_some();
     let mut reserve = Duration::from_millis(200);
     const BUDGET: Duration = Duration::from_millis(19850);
@@ -815,7 +815,7 @@ pub(crate) fn search(
     let mut ties = Vec::new();
     // Keep the tuned mixer separate. It can produce a smaller ZIP even
     // when the underlying model is larger, and vice versa.
-    let mut mixed = None::<BuildResult>;
+    let mut mixed = None::<Candidate>;
     let mut mixed_size = usize::MAX;
     let timed = options.optimization == Optimization::Thorough;
     while !options.stop.load(Ordering::Relaxed) {
@@ -849,19 +849,19 @@ pub(crate) fn search(
                 refinement.record(&result);
                 // The earlier mixer can still be better. Spend any remaining
                 // batches on its order and rate as well as the new mix.
+                let mut size = result.size();
                 let mut tuned = result.params;
-                let mut size = result.zip.len();
-                if opening.zip.len() < size {
+                if opening.size() < size {
                     tuned = opening.params.clone();
                     tuned.init_contexts();
-                    size = opening.zip.len();
+                    size = opening.size();
                 }
                 let mut pass = 0;
                 while !options.stop.load(Ordering::Relaxed) && start.elapsed() + reserve < BUDGET {
                     let before = Instant::now();
                     let result = polish(page, &program, &tuned, threads, 16, pass)?;
-                    if result.zip.len() < size {
-                        size = result.zip.len();
+                    if result.size() < size {
+                        size = result.size();
                         tuned = result.params.clone();
                     }
                     refinement.record(&result);
@@ -876,14 +876,14 @@ pub(crate) fn search(
             reordered = None;
             ordered = zopfli::payload(best.html.as_bytes()).is_some();
             population = Population::new(true);
-            population.remember(best.zip.len() as u64 * 8, best.params.clone());
+            population.remember(best.size() as u64 * 8, best.params.clone());
             local_start = refinement.sizes.len();
             refinement.record(&best);
             round = 0;
             continue;
         }
         // Bound the history of an infinite search. Keep the current
-        // population and both verified endpoints when recycling trials.
+        // population and both leading candidates when recycling trials.
         if refinement.params.len() >= 4096 {
             local_start = 0;
             let winner = refinement.winner;
@@ -898,12 +898,12 @@ pub(crate) fn search(
         if population.broad && ordered && refinement.sizes[refinement.winner] < mixed_size {
             mixed_size = refinement.sizes[refinement.winner];
             let result = remix(page, &program, &refinement.params[refinement.winner], threads)?;
-            if mixed.as_ref().is_none_or(|old| result.zip.len() < old.zip.len()) {
+            if mixed.as_ref().is_none_or(|old| result.size() < old.size()) {
                 mixed = Some(result);
             }
             continue;
         }
-        // Keep exploring the smallest verified page even while the new
+        // Keep exploring the best scoring page even while the new
         // population works its way down from a larger starting ZIP.
         if population.broad && ordered && population.tried.count >= next_order {
             let winner = &refinement.params[refinement.winner];
@@ -913,7 +913,7 @@ pub(crate) fn search(
                 && !options.stop.load(Ordering::Relaxed)
             {
                 let result = polish(page, &program, &tuned.params, threads, 16, pass)?;
-                if result.zip.len() < tuned.zip.len() {
+                if result.size() < tuned.size() {
                     *tuned = result;
                 }
             }
@@ -945,11 +945,11 @@ pub(crate) fn search(
         if let Some((estimate, params)) = contender
             && timed
             && ordered
-            && estimate.div_ceil(8) == best.zip.len() as u64
+            && estimate.div_ceil(8) == best.size() as u64
         {
             ties.push(params.clone());
         } else if let Some((estimate, params)) = contender
-            && (!ordered || *estimate <= best.zip.len() as u64 * 8)
+            && (!ordered || *estimate <= best.size() as u64 * 8)
         {
             let candidate = page.rebuild(params.clone(), threads)?;
             refinement.record(&candidate);
@@ -957,12 +957,12 @@ pub(crate) fn search(
             // original parent on ties so this comparison is independent.
             if population.broad
                 && ordered
-                && candidate.zip.len() == refinement.sizes[refinement.winner]
+                && candidate.size() == refinement.sizes[refinement.winner]
                 && !options.stop.load(Ordering::Relaxed)
             {
                 refinement.record(&polish(page, &program, &candidate.params, threads, 16, 0)?);
             }
-            if candidate.zip.len() < best.zip.len() {
+            if candidate.size() < best.size() {
                 best = candidate;
                 population.last_gain = population.tried.count;
                 reordered = None;
@@ -978,18 +978,46 @@ pub(crate) fn search(
     if let Some(result) = mixed {
         refinement.record(&result);
     }
-    if opening.zip.len() <= refinement.sizes[refinement.winner] {
-        refinement.winner = refinement.params.len();
-    }
-    refinement.params.push(opening.params);
-    refinement.sizes.push(opening.zip.len());
+    // An order sweep, remix or restart can leave a different local parent.
     let winner = &refinement.params[refinement.winner];
-    if &best.params != winner || best.scores.screen.is_some() {
+    if &best.params != winner {
         best = page.rebuild(winner.clone(), threads)?;
     }
+
+    // Compare the two complete ZIPs. Identical pages need just one encoding,
+    // and the opening wins ties so that extending a search cannot lose space.
+    let start = Instant::now();
+    let opening = opening.finalize()?;
+    let split = Instant::now();
+    let refined = if best.html == opening.html { None } else { Some(best.finalize()?) };
+    let refined_time = split.elapsed();
+    refinement.sizes[refinement.winner] = refined.as_ref().unwrap_or(&opening).zip.len();
+    refinement.params.push(opening.params.clone());
+    refinement.sizes.push(opening.zip.len());
+    // Each finalist already includes its own encoding time. Report the
+    // winning search and the time spent finishing both pages.
+    let (mut result, other_time) = match refined {
+        Some(result) if result.zip.len() < opening.zip.len() => (result, split - start),
+        _ => {
+            refinement.winner = refinement.params.len() - 1;
+            (opening, refined_time)
+        }
+    };
+
+    // Extended searches report one release candidate, even when the winner
+    // came from an offset sweep with multiple checkpoints.
     rounds.push(refinement);
-    best.scores.rounds = rounds;
-    Ok(best)
+    let scores = &mut result.scores;
+    scores.finish_micros += other_time.as_micros() as u64;
+    scores.rounds = rounds;
+    scores.screen = None;
+    scores.winner = 0;
+    scores.sizes = vec![Some(result.zip.len())];
+    scores.release.winner = 0;
+    scores.release.sizes = scores.sizes.clone();
+    scores.release.threads = 1;
+    result.threads = 1;
+    Ok(result)
 }
 
 #[test]

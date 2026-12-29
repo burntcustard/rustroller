@@ -7,9 +7,10 @@ use std::{
     fs,
     io::{self, Read, Write},
     path::{Path, PathBuf},
+    process::ExitCode,
 };
 
-const HELP: &str = r#"rustroller index.html [options]
+const HELP: &str = "rustroller index.html [options]
 
   -h, --help            Show usage and options, then exit
   -m, --memory <MB>     Limit total memory for the decoder’s context table
@@ -29,13 +30,17 @@ Each build writes a ZIP. By default it replaces packed.zip in the working direct
 The finished HTML goes to stdout unless saved separately.
 The first build saves rustroller.json beside the HTML. All levels reuse it.
 Delete it to search again.
-With stdin (-), scripts and rustroller.json use the working directory."#;
+With stdin (-), scripts and rustroller.json use the working directory.";
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-type Flags = HashMap<&'static str, String>;
+struct Arguments {
+    input: String,
+    flags: HashMap<&'static str, String>,
+    optimization: Optimization,
+}
 
-fn arguments() -> Result<(String, Flags, Optimization)> {
+fn arguments() -> Result<Option<Arguments>> {
     let mut args = std::env::args().skip(1);
     let mut flags = HashMap::new();
     let mut input = None;
@@ -71,11 +76,11 @@ fn arguments() -> Result<(String, Flags, Optimization)> {
             }
             "-h" | "--help" if value.is_none() => {
                 println!("{HELP}");
-                std::process::exit(0);
+                return Ok(None);
             }
             "-V" | "--version" if value.is_none() => {
                 println!("{}", env!("CARGO_PKG_VERSION"));
-                std::process::exit(0);
+                return Ok(None);
             }
             "-m" | "--memory" => "--memory",
             "-o" | "--output" => "--output",
@@ -93,7 +98,7 @@ fn arguments() -> Result<(String, Flags, Optimization)> {
         }
     }
 
-    Ok((input.ok_or(HELP)?, flags, optimization.unwrap_or_default()))
+    Ok(Some(Arguments { input: input.ok_or(HELP)?, flags, optimization: optimization.unwrap_or_default() }))
 }
 
 fn read_params(path: &Path) -> Result<Option<CompressionParams>> {
@@ -223,7 +228,7 @@ fn distinct<'a>(files: impl Iterator<Item = &'a Path>) -> Result<()> {
 }
 
 fn run() -> Result<()> {
-    let (input, flags, optimization) = arguments()?;
+    let Some(Arguments { input, flags, optimization }) = arguments()? else { return Ok(()) };
     let path = |k: &str| flags.get(k).map(String::as_str);
     let dir = Path::new(&input).parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     let params_path = dir.join("rustroller.json");
@@ -328,13 +333,14 @@ fn run() -> Result<()> {
     Ok(())
 }
 
-fn main() {
+fn main() -> ExitCode {
     // Keep the target and version in the executable so cross-platform packaging
     // can check a prebuilt binary without running it on the build host.
     std::hint::black_box(concat!("rustroller-bin:", env!("CARGO_PKG_VERSION"), ":", env!("RUSTROLLER_TARGET"), ";"));
 
     if let Err(err) = run() {
         eprintln!("rustroller: {err}");
-        std::process::exit(2);
+        return ExitCode::from(2);
     }
+    ExitCode::SUCCESS
 }

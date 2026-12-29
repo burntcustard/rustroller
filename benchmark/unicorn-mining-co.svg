@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1216" height="860" viewBox="0 0 1216 860" role="img" aria-labelledby="title desc">
   <title id="title">Unicorn Mining Co ZIP sizes and build times</title>
-  <desc id="desc">Smaller, faster builds are at the lower left. The linear time axis skips 25–155 and 165–295 seconds. -OO searches were limited to 5 minutes. Optimized rebuilds reused the best known parameters for each tool. Rustroller produced 11,848 bytes in 0.92 seconds at -O1, 11,815 bytes in 19.71 seconds at -O2 and 11,814 bytes in 300 seconds at -OO. The Optimized rebuild produced 11,813 bytes in 0.08 seconds. With 8,000 advzip iterations, Roadroller took 11.83 seconds for 13,982 bytes and Roadroller+ took 12.93 seconds for 13,311 bytes.</desc>
+  <desc id="desc">Smaller, faster builds are at the lower left. The linear time axis skips 25–155 and 165–295 seconds. -OO searches were limited to 5 minutes. Optimized rebuilds reused the best known parameters for each tool. Rustroller produced 11,847 bytes in 1.06 seconds at -O1, 11,814 bytes in 19.68 seconds at -O2 and 11,813 bytes in 300 seconds at -OO. The Optimized rebuild produced 11,811 bytes in 0.13 seconds. With 8,000 advzip iterations, Roadroller took 11.83 seconds for 13,982 bytes and Roadroller+ took 12.93 seconds for 13,311 bytes.</desc>
   <style>
     text { font: 18px Arial, Helvetica, sans-serif; fill: #1e2c40; font-variant-numeric: tabular-nums }
     .heading { font-size: 38px; font-weight: bold }
@@ -67,8 +67,8 @@
     <path stroke="#415aa6" d="M124.88 191L171.89 204.8L576.77 214.8L615 214.89M696 220.7L896 221.15M977 226.96L1083.37 227.2"/>
     <path stroke="#415aa6" d="M124.88 191L172 144H208 M171.89 204.8L194 176H208"/>
     <path stroke="#EECC33" d="M582.48 316.6L615 316.67M696 322.45L761.71 322.6L896 323.18M977 334.32L1089.21 334.8"/>
-    <path stroke="#D34516" d="M133.41 654.4L509.21 661L615 661M696 661.1L896 661.1M977 661.2L1085.63 661.2"/>
-    <path stroke="#D34516" d="M116.55 661.4L135 691H141 M133.41 654.4L161 616H195"/>
+    <path stroke="#D34516" d="M136.13 654.6L508.66 661.2L615 661.2M696 661.3L896 661.3M977 661.4L1084.48 661.4"/>
+    <path stroke="#D34516" d="M117.55 661.8L135 692H141 M136.13 654.6L161 617H195"/>
   </g>
 
   <use xlink:href="#stock" x="124.88" y="191"/>
@@ -82,10 +82,10 @@
   <use xlink:href="#roadroller-plus" x="761.71" y="322.6"/>
   <use xlink:href="#roadroller-plus" x="1089.21" y="334.8"/>
 
-  <use xlink:href="#rust" x="116.55" y="661.4"/>
-  <use xlink:href="#rust" x="133.41" y="654.4"/>
-  <use xlink:href="#rust" x="509.21" y="661"/>
-  <use xlink:href="#rust" x="1085.63" y="661.2"/>
+  <use xlink:href="#rust" x="117.55" y="661.8"/>
+  <use xlink:href="#rust" x="136.13" y="654.6"/>
+  <use xlink:href="#rust" x="508.66" y="661.2"/>
+  <use xlink:href="#rust" x="1084.48" y="661.4"/>
 
   <text class="label" x="218" y="150"><tspan class="flag">-O0</tspan><tspan dx="6"> 14,165 B</tspan><tspan dx="6"> 0.49 s</tspan></text>
   <text class="label" x="218" y="182"><tspan class="flag">-O1</tspan><tspan dx="6"> 14,096 B</tspan><tspan dx="6"> 2.84 s</tspan></text>
@@ -98,10 +98,10 @@
   <text class="label" x="796" y="359" text-anchor="middle"><tspan class="flag">-O2</tspan><tspan dx="6"> 13,507 B</tspan><tspan dx="6"> 158 s</tspan></text>
   <text class="label" x="1077" y="371" text-anchor="middle"><tspan class="flag">-OO</tspan><tspan dx="6"> 13,446 B</tspan><tspan dx="6"> 301 s</tspan></text>
 
-  <text class="label" y="622"><tspan x="238" class="flag" text-anchor="end">-O1</tspan><tspan x="249"> 11,848 B</tspan><tspan dx="6"> 0.92 s</tspan></text>
-  <text class="label" y="697"><tspan x="238" text-anchor="end">Optimized</tspan><tspan x="249"> 11,813 B</tspan><tspan dx="6"> 0.08 s</tspan></text>
-  <text class="label" x="509.21" y="697" text-anchor="middle"><tspan class="flag">-O2</tspan><tspan dx="6"> 11,815 B</tspan><tspan dx="6"> 19.71 s</tspan></text>
-  <text class="label" x="1077" y="697" text-anchor="middle"><tspan class="flag">-OO</tspan><tspan dx="6"> 11,814 B</tspan><tspan dx="6"> 300 s</tspan></text>
+  <text class="label" y="623"><tspan x="238" class="flag" text-anchor="end">-O1</tspan><tspan x="249"> 11,847 B</tspan><tspan dx="6"> 1.06 s</tspan></text>
+  <text class="label" y="698"><tspan x="238" text-anchor="end">Optimized</tspan><tspan x="249"> 11,811 B</tspan><tspan dx="6"> 0.13 s</tspan></text>
+  <text class="label" x="508.66" y="698" text-anchor="middle"><tspan class="flag">-O2</tspan><tspan dx="6"> 11,814 B</tspan><tspan dx="6"> 19.68 s</tspan></text>
+  <text class="label" x="1077" y="698" text-anchor="middle"><tspan class="flag">-OO</tspan><tspan dx="6"> 11,813 B</tspan><tspan dx="6"> 300 s</tspan></text>
 
   <text class="note" x="24" y="832">-OO searches were limited to 5 minutes. Optimized rebuilds reused the best known parameters for each tool.</text>
 </svg>

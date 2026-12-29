@@ -1,7 +1,6 @@
 //! JavaScript input preparation, ported from Roadroller's JS/eval path.
 //! Copyright 2021 Kang Seonghoon, MIT license. See LICENSE.txt.
 
-#[path = "lexer.rs"]
 mod lexer;
 
 use lexer::Kind;

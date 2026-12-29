@@ -1,6 +1,6 @@
 //! Search DEFLATE-friendly orders for a full model's decimal selectors.
 use crate::{
-    deflate::{Writer, dynamic_bits},
+    deflate::{Block, dynamic_bits},
     lz77::Histogram,
     squeeze,
     symbols::*,
@@ -218,7 +218,7 @@ pub fn best_order(decoder: &[u8], range: Range<usize>, deep: bool) -> Option<(u6
         })
         .min_by_key(|&(bits, order, _)| (bits, order))?;
     write(&order, &mut data);
-    let bits = Writer::prefix(&data, &tokens, false, true).bits();
+    let bits = Block::new(&data, tokens, true).bits();
     Some((bits, order[..n].iter().map(|&i| i as usize).collect()))
 }
 
@@ -252,7 +252,7 @@ fn selector_order_preserves_groups_and_mixer_rows() {
         let reordered = order.into_iter().map(|i| words[i]).collect::<Vec<_>>().join("0");
         decoder[range].copy_from_slice(format!("{reordered}0a").as_bytes());
         let tokens = squeeze::optimal(&decoder, ORDER_ITERATIONS);
-        assert_eq!(bits, Writer::prefix(&decoder, &tokens, false, true).bits());
+        assert_eq!(bits, Block::new(&decoder, tokens, true).bits());
         assert!(best_order(&decoder, 0..usize::MAX, false).is_none());
     }
 }

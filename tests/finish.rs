@@ -40,25 +40,37 @@ fn shared_decoder_searches_match_independent_runs() {
         let own = PrefixCache::default().plan(page);
         assert_eq!(plan.selected_iterations, own.selected_iterations);
         assert!(plan.size <= plan.first_size);
-        let size = plan.size;
+        assert_eq!(plan.size, own.size);
         let stream = plan.encode(page);
-        assert_eq!(size, stream.len());
         assert_eq!(stream, own.encode(page));
         assert_eq!(miniz_oxide::inflate::decompress_to_vec(&stream).unwrap(), *page);
     }
 }
 
 #[test]
-fn stored_prefix_and_whole_page_fallback_round_trip() {
-    // The stored prefix must leave BFINAL clear for the payload and tail.
-    let mut stored: Vec<u8> = (0..=255).collect();
-    stored.extend_from_slice(b"(`");
-    stored.extend(sample());
-    stored.extend_from_slice(b"`))</script>");
+fn split_pages_always_write_the_dynamic_decoder() {
+    // A stored prefix would be smaller for the first input. A fixed
+    // prefix would tie the final stream size for the second.
+    let stored: Vec<u8> = (0..=255).collect();
+    let fixed: Vec<_> = (0..8).flat_map(|i| format!("let a{i}={};", i * 5).into_bytes()).collect();
     let cache = PrefixCache::default();
-    assert_eq!(cache.plan(&stored).encode(&stored)[0] & 7, 0);
+    for (mut page, score, size) in [(stored, 5405, 5426), (fixed, 5190, 5190)] {
+        page.extend_from_slice(b"(`");
+        page.extend(sample());
+        page.extend_from_slice(b"`))</script>");
+        let plan = cache.plan(&page);
+        assert_eq!(plan.size, score);
+        let stream = plan.encode(&page);
+        assert_eq!(stream[0] & 7, 4);
+        assert_eq!(stream.len(), size);
+        assert_eq!(miniz_oxide::inflate::decompress_to_vec(&stream).unwrap(), page);
+    }
+}
 
-    for data in [Vec::new(), stored, b"abcabc".repeat(140), vec![42; 1500]] {
+#[test]
+fn whole_page_scores_match_encoded_sizes() {
+    let cache = PrefixCache::default();
+    for data in [Vec::new(), (0..=255).collect(), b"abcabc".repeat(140), vec![42; 1500]] {
         let plan = cache.plan(&data);
         let size = plan.size;
         let stream = plan.encode(&data);
