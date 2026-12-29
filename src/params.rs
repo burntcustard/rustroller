@@ -197,6 +197,10 @@ impl CompressionParams {
         self.validate_mixer()
     }
 
+    pub(crate) fn small_table(&self, cells: u64) -> bool {
+        cells * self.context_bytes_per_entry() <= 512 << 20
+    }
+
     // Keep the default and smaller budgets fast. Above the default,
     // 25-bit columns cost more page faults than 24 without improving
     // the six ZIPs. Use 26 when the context budget can accommodate them.
@@ -215,13 +219,15 @@ impl CompressionParams {
         if self.max_memory_mb > DEFAULT_MEMORY_MB && per_column >= 1 << 25 && columns <= 32 {
             return Some(24);
         }
-        if per_column >= 1 << (SUCCESSOR_BITS + 2) {
-            Some(SUCCESSOR_BITS + 1)
+        let bits = if per_column >= 1 << (SUCCESSOR_BITS + 2) {
+            SUCCESSOR_BITS + 1
         } else if per_column >= 1 << (SUCCESSOR_BITS + 1) {
-            Some(SUCCESSOR_BITS)
+            SUCCESSOR_BITS
         } else {
-            None
-        }
+            return None;
+        };
+        // Narrow columns only when the smaller table allows direct indexing.
+        self.small_table(columns << bits).then_some(bits)
     }
 
     pub(crate) fn compact_table(&self) -> bool {

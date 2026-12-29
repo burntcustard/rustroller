@@ -311,10 +311,8 @@ fn prediction_table(params: &CompressionParams, n: usize, mixer: usize, scratch:
     let bits = params.context_bits;
     let width = params.context_bytes_per_entry();
     let cells = (n as u64) << bits;
-    // Large custom models with narrower columns still use block mapping.
-    let small = cells * width <= 512 << 20;
-    let compact = (small || bits >= 24) && params.compact_table();
-    let direct = small || compact;
+    let compact = params.compact_table();
+    let direct = compact || params.small_table(cells);
     let hash = if compact && bits == 26 {
         // Keep the low 26 bits without spelling out a large mask twice.
         "ω[Δ]+ν&-1>>>6".to_owned()
@@ -516,6 +514,20 @@ mod tests {
         assert_eq!(quote_start(&[96, 34]), "ν%62==34&&ν");
         assert_eq!(ratio(1, 1_000_000), "0.000001");
         assert_eq!(ratio(1, 2_000_000), "5e-7");
+    }
+
+    #[test]
+    fn compact_width_requires_direct_indexing() {
+        // With 16-bit cells, 32 columns at 23 bits or 64 at 22 bits fill
+        // exactly 512 MiB. One more column still requires block mapping.
+        for (columns, bits, direct) in [(32, 23, true), (33, 24, false), (64, 22, true), (65, 23, false)] {
+            let mut params = CompressionParams::initial_search(2048);
+            params.sparse_selectors = (0..columns - 18).collect();
+            params.resolve_for_input(1 << 17).unwrap();
+            assert_eq!(params.context_bits, bits);
+            let table = prediction_table(&params, params.columns(), 0, "θ");
+            assert_eq!(table.lookup == table.address, direct);
+        }
     }
 
     #[test]

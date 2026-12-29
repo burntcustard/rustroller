@@ -1,4 +1,4 @@
-//! Final Huffman fitting for a selected page. The decoder parse
+//! Final Huffman fitting for split pages. The decoder parse
 //! and payload matches come from the shared checkpoint search.
 use super::*;
 
@@ -148,20 +148,19 @@ pub(super) fn shape(freq: &Histogram, mut best: Tree) -> Tree {
 // RFC 1951 section 3.2.7. With no matches, one zero-length distance code
 // suffices. Share a six-bit leaf between a rare digit and end-of-block.
 // The position of the longer literal affects the header's run boundaries.
-pub(super) fn literal_block(p: &mut Payload, page: &[u8]) {
-    let body = &page[p.start..p.end];
-    let mut counts = [0u64; 256];
-    for &c in body {
-        counts[c as usize] += 1;
-    }
+pub(super) fn literal_block(p: &mut Payload, counts: &[u32; 64]) {
+    // Only the seven-bit digit varies. Reuse the headers across offsets.
+    static HEADERS: [OnceLock<(u64, bool)>; 64] = [const { OnceLock::new() }; 64];
+    let base = 3 + 6 * (p.end - p.start) as u64 + 7;
     let mut ll = [0; LL];
     ll[14..78].fill(6);
     ll[256] = 7;
     let d = [0; D];
-    for rare in 14..78 {
+    for (digit, &count) in counts.iter().enumerate() {
+        let rare = digit + 14;
         ll[rare] = 7;
-        let (header, short_zeros) = best_tree(&ll, &d);
-        let bits = 3 + header + 6 * body.len() as u64 + counts[rare] + 7;
+        let &(header, short_zeros) = HEADERS[digit].get_or_init(|| best_tree(&ll, &d));
+        let bits = base + header + u64::from(count);
         if bits < p.tree.bits {
             p.tree = Tree { bits, ll, d, short_zeros };
             p.matches.clear();
@@ -191,9 +190,14 @@ fn final_block_costs() {
     page.extend(14..78);
     page.extend([14, 77, 41, 41, 41, 41]);
     page.extend_from_slice(b"`))</script>");
-    let mut p = Payload::new(&page).unwrap();
-    assert!(!p.matches.is_empty());
-    let original_bits = p.tree.bits;
+    let p = Payload::new(&page).unwrap();
+    assert!(p.matches.is_empty());
+    assert_eq!(p.tree.d, [0; D]);
+    // Both endpoints occur twice but save four header bits over the
+    // rarer interior digits. The first endpoint wins.
+    assert_eq!((p.tree.ll[14], p.tree.ll[77]), (7, 6));
+    let (_, nl, nd) = combined(&p.tree.ll, &p.tree.d);
+    assert_eq!((nl, nd), (257, 1));
     let Decoder { tree, tokens } = crate::parses(&page[..p.start])
         .into_iter()
         .map(|(_, t)| Block::new(&page[..p.start], t, true).decoder)
@@ -203,26 +207,17 @@ fn final_block_costs() {
     let tree = shape(&Histogram::new(&tokens), tree);
     let shaped = block(&tree, &tokens);
     assert!(shaped.bits() < prefix.bits());
-    for literal_only in [false, true] {
-        if literal_only {
-            literal_block(&mut p, &page);
-            assert!(p.matches.is_empty());
-            assert!(p.tree.bits < original_bits);
-            assert_eq!(p.tree.d, [0; D]);
-            // Both endpoints occur twice but save four header bits
-            // over the rarer interior digits. The first endpoint wins.
-            assert_eq!((p.tree.ll[14], p.tree.ll[77]), (7, 6));
-            let (_, nl, nd) = combined(&p.tree.ll, &p.tree.d);
-            assert_eq!((nl, nd), (257, 1));
-        }
-        block(&p.tree, &p.tokens(&page));
-        for writer in [&prefix, &shaped] {
-            let bits = writer.bits() + p.bits();
-            let stream = writer.clone().finish(&page, Some(&p));
-            assert_eq!(stream.len() as u64, bits.div_ceil(8));
-        }
+    block(&p.tree, &p.tokens(&page));
+    for writer in [&prefix, &shaped] {
+        let bits = writer.bits() + p.bits();
+        let stream = writer.clone().finish(&page, Some(&p));
+        assert_eq!(stream.len() as u64, bits.div_ceil(8));
     }
-    assert_eq!(crate::PrefixCache::default().plan(&page).encode(&page), shaped.finish(&page, Some(&p)));
+    let plan = crate::PrefixCache::default().plan(&page);
+    let size = plan.size;
+    let stream = plan.encode(&page);
+    assert_eq!(stream.len(), size);
+    assert!(size <= shaped.finish(&page, Some(&p)).len());
 }
 
 #[test]

@@ -15,7 +15,7 @@ mod util;
 pub use deflate::payload_bits as payload;
 pub use order::best_order;
 
-use deflate::{Block, Decoder, Payload, Writer};
+use deflate::{Block, Payload, Writer};
 use lz77::Token;
 use std::{
     collections::HashMap,
@@ -57,42 +57,43 @@ fn parses(decoder: &[u8]) -> Vec<(u32, Vec<Token>)> {
 
 struct Checkpoints {
     scores: Vec<(u32, u64)>,
-    decoder: Arc<Decoder>,
+    prefix: Writer,
 }
 
 impl Checkpoints {
-    fn new(prefix: &[u8]) -> Self {
+    fn new(prefix: &[u8], fit: bool) -> Self {
+        let mut blocks = Vec::new();
         let mut scores = Vec::new();
-        // Keep the first minimum in dynamic bits, independent of the
-        // checkpoint selected by the rounded search score.
-        let decoder = parses(prefix)
-            .into_iter()
-            .map(|(level, tokens)| {
-                let block = Block::new(prefix, tokens, true);
-                scores.push((level, block.bits()));
-                block.decoder
-            })
-            .min_by_key(Decoder::bits)
-            .unwrap();
-        Self { scores, decoder: Arc::new(decoder) }
+        for (level, tokens) in parses(prefix) {
+            let block = Block::new(prefix, tokens, true);
+            scores.push((level, block.bits()));
+            blocks.push(block);
+        }
+
+        // Fit the cheapest dynamic parse once per decoder. A stored or
+        // fixed block can still beat it, even after fitting.
+        if fit {
+            let best = blocks.iter_mut().min_by_key(|b| b.decoder.bits()).unwrap();
+            best.decoder.fit(prefix.len());
+        }
+        let block = blocks.into_iter().min_by_key(Block::bits).unwrap();
+        Self { scores, prefix: block.write(prefix, false) }
     }
 }
 
 type Prefixes = Arc<OnceLock<Checkpoints>>;
 
-/// All offsets for the same decoder share its search and final parse.
+/// Offsets share the finished decoder block, including any pending bits.
+/// Pages on opposite sides of the tree fitting limit need distinct blocks.
 #[derive(Default)]
-pub struct PrefixCache(Mutex<HashMap<Vec<u8>, Prefixes>>);
-
-enum Encoding {
-    Whole(Writer),
-    Split(Arc<Decoder>, Box<Payload>),
-}
+pub struct PrefixCache(Mutex<HashMap<(Vec<u8>, bool), Prefixes>>);
 
 pub struct Plan {
-    encoding: Encoding,
-    /// Checkpoint scores before the final Huffman search, in bytes.
+    prefix: Writer,
+    payload: Option<Payload>,
+    /// Size at the first checkpoint, before final decoder fitting.
     pub first_size: usize,
+    /// Exact encoded size in bytes, including final padding.
     pub size: usize,
     pub selected_iterations: u32,
 }
@@ -113,34 +114,38 @@ impl PrefixCache {
                 .min_by_key(|(level, size, _)| (*size, std::cmp::Reverse(*level)))
                 .unwrap();
             return Plan {
-                encoding: Encoding::Whole(block.whole(page)),
+                prefix: block.write(page, true),
+                payload: None,
                 first_size: first.unwrap(),
                 size,
                 selected_iterations,
             };
         };
         let prefix = &page[..payload.start];
-        let cache = Arc::clone(self.0.lock().unwrap().entry(prefix.to_owned()).or_default());
-        let checkpoints = cache.get_or_init(|| Checkpoints::new(prefix));
+        let fit = page.len() <= 131_072;
+        let key = (prefix.to_owned(), fit);
+        let cache = Arc::clone(self.0.lock().unwrap().entry(key).or_default());
+        let checkpoints = cache.get_or_init(|| Checkpoints::new(prefix, fit));
         let tail = payload.bits();
         let size = |bits: u64| (bits + tail).div_ceil(8) as usize;
-        let &(level, bits) =
+        // Report the original checkpoint separately from the fitted size.
+        let &(level, _) =
             checkpoints.scores.iter().min_by_key(|&&(level, bits)| (size(bits), std::cmp::Reverse(level))).unwrap();
         Plan {
-            encoding: Encoding::Split(Arc::clone(&checkpoints.decoder), Box::new(payload)),
+            prefix: checkpoints.prefix.clone(),
+            payload: Some(payload),
             first_size: size(checkpoints.scores[0].1),
-            size: size(bits),
+            size: size(checkpoints.prefix.bits()),
             selected_iterations: level,
         }
     }
 }
 
 impl Plan {
-    /// Encode the selected page. Final tree fitting can change its size.
+    /// Emit the exact blocks priced by PrefixCache::plan.
     pub fn encode(self, page: &[u8]) -> Vec<u8> {
-        match self.encoding {
-            Encoding::Whole(writer) => writer.finish(page, None),
-            Encoding::Split(decoder, payload) => decoder.encode(page, *payload),
-        }
+        let stream = self.prefix.finish(page, self.payload.as_ref());
+        debug_assert_eq!(stream.len(), self.size);
+        stream
     }
 }

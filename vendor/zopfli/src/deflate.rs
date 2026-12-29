@@ -402,18 +402,10 @@ impl Decoder {
         self.tree.bits
     }
 
-    pub fn encode(&self, page: &[u8], mut p: Payload) -> Vec<u8> {
-        lite::literal_block(&mut p, page);
-        let mut tree = self.tree.clone();
-        if p.start <= lite::MAX_PREFIX && page.len() <= 131_072 {
-            tree = lite::shape(&Histogram::new(&self.tokens), tree);
+    pub fn fit(&mut self, prefix_len: usize) {
+        if prefix_len <= lite::MAX_PREFIX {
+            self.tree = lite::shape(&Histogram::new(&self.tokens), self.tree.clone());
         }
-        let mut writer = Writer::default();
-        writer.put(4, 3);
-        writer.header(&tree);
-        writer.tokens(&self.tokens, &tree.ll, &tree.d);
-        debug_assert_eq!(writer.bits(), tree.bits);
-        writer.finish(page, Some(&p))
     }
 }
 
@@ -460,21 +452,23 @@ impl Block {
         if self.stored == 0 { 10 } else { self.stored.min(self.fixed).min(self.decoder.bits()) }
     }
 
-    pub fn whole(self, bytes: &[u8]) -> Writer {
+    pub fn write(self, bytes: &[u8], last: bool) -> Writer {
+        let bits = self.bits();
         let mut writer = Writer::default();
         let Decoder { tree, tokens } = self.decoder;
         if bytes.is_empty() {
-            writer.put(3, 10);
+            writer.put(2 + u32::from(last), 10);
         } else if self.stored <= self.fixed.min(tree.bits) {
-            writer.stored(bytes, true);
+            writer.stored(bytes, last);
         } else if self.fixed <= tree.bits {
-            writer.put(3, 3);
+            writer.put(2 + u32::from(last), 3);
             writer.tokens(self.fixed_tokens.as_deref().unwrap_or(&tokens), &FIXED_LL, &FIXED_D);
         } else {
-            writer.put(5, 3);
+            writer.put(4 + u32::from(last), 3);
             writer.header(&tree);
             writer.tokens(&tokens, &tree.ll, &tree.d);
         }
+        debug_assert_eq!(writer.bits(), bits);
         writer
     }
 }
@@ -593,7 +587,9 @@ impl Payload {
             }
         }
 
-        Some(Self { start, end, tree: best?, matches: winner, tail: squeeze::fixed(bytes, end) })
+        let mut payload = Self { start, end, tree: best?, matches: winner, tail: squeeze::fixed(bytes, end) };
+        lite::literal_block(&mut payload, &counts);
+        Some(payload)
     }
 
     pub fn bits(&self) -> u64 {
@@ -721,9 +717,6 @@ fn six_bit_payload_cost_and_fallback() {
     // A short repetitive stretch makes matches worthwhile without
     // disqualifying the entire payload.
     page[start..start + 120].fill(14);
-    let mut payload = Payload::new(&page).unwrap();
-    let before = payload.bits();
-    lite::literal_block(&mut payload, &page);
-    assert_eq!(payload.bits(), before);
+    let payload = Payload::new(&page).unwrap();
     assert!(!payload.matches.is_empty());
 }

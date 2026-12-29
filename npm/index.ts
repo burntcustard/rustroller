@@ -45,12 +45,12 @@ export interface BuildResult {
   stats: {
     zipBytes: number
     scriptBytes: number
-    /** Candidates in the winning build's ZIP scoring pass. A verified refinement or a rebuild has one. */
+    /** Reported ZIP candidates. Extended searches and rebuilds report the winner only. */
     candidates: number
     /** Rounded size of prediction cells in bytes, excluding successor storage and layout padding. */
     contextBytes: number
     memoryMB: number
-    /** Microseconds spent scoring all offsets and emitting the winning DEFLATE stream. */
+    /** Microseconds spent scoring offsets and writing the ZIP in the winning pass. */
     finishMicros: number
     /** Winning Zopfli checkpoint, including cumulative work across seeded searches. */
     selectedIterations: number
@@ -58,10 +58,10 @@ export interface BuildResult {
     threads: number
     /** Retained entries in the search rounds, including verified refinements. Zero for a rebuild. */
     probes: number
-    /** Candidates that received the full ZIP search. */
+    /** Reported candidates that received the full ZIP search. */
     finalists: number
     ansOffset: number
-    /** True when the first 24-iteration search won after Huffman refinement. */
+    /** True when the first 24-iteration search won before final Huffman fitting. */
     keptFirst: boolean
     encoder: 'rust'
     scorer: 'rust'

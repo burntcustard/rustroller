@@ -228,6 +228,7 @@ fn cli_discovery_is_deterministic_and_replayable() {
     let (refined, stats) = run(&["-02", "--memory=250", "--threads=2", "-s", "refined.json"]);
     let report = json("refined.json");
     assert_eq!(stats["candidates"], 1);
+    assert_eq!(stats["threads"], report["release"]["threads"]);
     assert!(report.get("screen").is_none());
     assert_eq!(report["rounds"][2]["phase"], "predictors");
     assert_eq!(report["rounds"][2]["params"].as_array().unwrap().len(), 45);
@@ -319,11 +320,14 @@ fn finish_scores_every_offset_and_replays_the_winner() {
     assert_eq!(serial.scores.sizes.len(), (4 + 2 + 12) * 257);
     assert_eq!(serial.scores.release.sizes, serial.scores.sizes);
     assert_eq!(serial.scores.sizes[serial.scores.winner], Some(serial.zip.len()));
-    let stopped = BuildOptions { optimization: Optimization::Infinite, ..options.clone() };
+    // Stopping immediately leaves the parallel opening and one serial
+    // rebuild. The one reported candidate keeps its winning pass's threads.
+    let stopped = BuildOptions { optimization: Optimization::Infinite, threads: 3, ..options.clone() };
     stopped.stop.store(true, std::sync::atomic::Ordering::Relaxed);
     let longer = pack_html(&source, &stopped).unwrap();
     assert!(longer.zip.len() <= serial.zip.len());
     let last = longer.scores.rounds.last().unwrap();
+    assert_eq!(last.sizes.len(), 2);
     assert_eq!(last.params.last(), Some(&serial.params));
     assert_eq!(last.sizes.last(), Some(&serial.zip.len()));
     assert_eq!(last.sizes[last.winner], longer.zip.len());
@@ -332,10 +336,17 @@ fn finish_scores_every_offset_and_replays_the_winner() {
     assert!(longer.scores.screen.is_none());
     assert_eq!(longer.scores.sizes, [Some(longer.zip.len())]);
     assert_eq!(longer.scores.release.sizes, longer.scores.sizes);
+    assert_eq!(longer.scores.release.threads, longer.threads);
     if longer.zip.len() == serial.zip.len() {
+        assert_eq!(longer.threads, stopped.threads);
+        assert_eq!(longer.selected_iterations, serial.selected_iterations);
         assert_eq!(last.winner, last.sizes.len() - 1);
         assert_eq!(longer.zip, serial.zip);
+    } else {
+        assert_eq!(longer.threads, 1);
     }
+    let anchor = BuildOptions { params: Some(last.params[0].clone()), ..options.clone() };
+    assert_eq!(pack_html(&source, &anchor).unwrap().zip.len(), last.sizes[0]);
     let replay = BuildOptions { params: Some(longer.params), ..options.clone() };
     assert_eq!(pack_html(&source, &replay).unwrap().zip, longer.zip);
     options.threads = 3;

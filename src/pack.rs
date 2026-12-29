@@ -66,41 +66,6 @@ pub struct BuildResult {
     pub selected_iterations: u32,
 }
 
-// Retain the chosen parse through search. Only the finalists need their
-// Huffman trees tuned and their complete streams written and verified.
-pub(crate) struct Candidate {
-    pub html: String,
-    pub params: CompressionParams,
-    pub rounds: Vec<Round>,
-    plan: zopfli::Plan,
-    screen: Option<Pass>,
-    release: Pass,
-    script_bytes: usize,
-    finish_micros: u64,
-}
-
-impl Candidate {
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn size(&self) -> usize {
-        self.plan.size + crate::archive::OVERHEAD
-    }
-
-    pub fn finalize(self) -> Result<BuildResult, String> {
-        #[cfg(not(target_arch = "wasm32"))]
-        let start = std::time::Instant::now();
-        let Self { html, params, rounds, plan, screen, mut release, script_bytes, finish_micros } = self;
-        let page = html.as_bytes();
-        let zip = archive(page, &plan.encode(page))?;
-        #[cfg(not(target_arch = "wasm32"))]
-        let finish_micros = finish_micros + start.elapsed().as_micros() as u64;
-        let Pass { winner, threads, selected_iterations, .. } = release;
-        release.sizes[winner] = Some(zip.len());
-        let sizes = release.sizes.clone();
-        let scores = Scores { winner, sizes, screen, release, rounds, finish_micros };
-        Ok(BuildResult { script_bytes, html, zip, params, scores, threads, selected_iterations })
-    }
-}
-
 impl Page<'_> {
     pub(crate) fn wrap(&self, script: &str) -> Result<String, String> {
         if script.as_bytes().windows(9).any(|s| {
@@ -167,7 +132,7 @@ impl Page<'_> {
                 params.max_memory_mb = max_memory_mb;
                 params.context_bits = 0;
             }
-            return self.rebuild(params, thread_limit)?.finalize();
+            return self.rebuild(params, thread_limit);
         }
 
         #[cfg(target_arch = "wasm32")]
@@ -196,11 +161,11 @@ impl Page<'_> {
         if options.optimization != Optimization::Fast {
             return crate::refine::search(self, options, thread_limit.min(16), result, start);
         }
-        result.finalize()
+        Ok(result)
     }
 
     // Score contenders with the same parse search used for saved parameters.
-    pub(crate) fn rebuild(&self, mut params: CompressionParams, threads: usize) -> Result<Candidate, String> {
+    pub(crate) fn rebuild(&self, mut params: CompressionParams, threads: usize) -> Result<BuildResult, String> {
         params.resolve_for_input(self.source.len())?;
         let input = Program::new(&self.source, params.dynamic_models != 0)?
             .abbreviate(params.num_abbreviations, &params.dictionary_order);
@@ -210,7 +175,7 @@ impl Page<'_> {
         self.finish::<1>(Search { finalists: vec![saved], rounds: vec![] }, threads)
     }
 
-    pub(crate) fn finish<const N: usize>(&self, search: Search, thread_limit: usize) -> Result<Candidate, String> {
+    pub(crate) fn finish<const N: usize>(&self, search: Search, thread_limit: usize) -> Result<BuildResult, String> {
         let Search { finalists, rounds } = search;
         // Each finalist's terminal states share its prediction stream.
         let initial = finalists[0].params.ans_offset;
@@ -231,12 +196,20 @@ impl Page<'_> {
         #[cfg(not(target_arch = "wasm32"))]
         let start = std::time::Instant::now();
         let Scored { screen, release, plan, html } = score(finalists.len(), N, thread_limit, render)?;
+        let page = html.as_bytes();
+        let zip = archive(page, &plan.encode(page))?;
+        let Pass { winner, threads, selected_iterations, .. } = release;
+        let sizes = release.sizes.clone();
+        if sizes[winner] != Some(zip.len()) {
+            return Err("scored size differs from the finished ZIP".into());
+        }
         #[cfg(not(target_arch = "wasm32"))]
         let finish_micros = start.elapsed().as_micros() as u64;
         #[cfg(target_arch = "wasm32")]
         let finish_micros = 0;
-        let params = candidate(release.winner);
+        let params = candidate(winner);
         let script_bytes = html.len() - self.prefix.len() - self.suffix.len();
-        Ok(Candidate { html, params, rounds, plan, screen, release, script_bytes, finish_micros })
+        let scores = Scores { winner, sizes, screen, release, rounds, finish_micros };
+        Ok(BuildResult { script_bytes, html, zip, params, scores, threads, selected_iterations })
     }
 }

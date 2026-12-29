@@ -10,7 +10,7 @@ Rustroller knows where the decoder ends and the game data starts. For a typical 
 
 **Decoder and opening HTML**
 
-Rustroller emits matching loop headers and uses the same expressions to read and update predictor weights. DEFLATE can encode each repetition as a length and a distance back to the earlier text. A hash table links each three-byte sequence to earlier occurrences within DEFLATE’s 32 KiB window. A greedy parse gives initial prices for literals and matches. Zopfli then finds the cheapest path through the same matches at each iteration, updates the prices and varies them when the search stalls. The search compares stored, fixed-Huffman and dynamic-Huffman costs. The final decoder block uses dynamic Huffman codes.
+Rustroller emits matching loop headers and uses the same expressions to read and update predictor weights. DEFLATE can encode each repetition as a length and a distance back to the earlier text. A hash table links each three-byte sequence to earlier occurrences within DEFLATE’s 32 KiB window. A greedy parse gives initial prices for literals and matches. Zopfli then finds the cheapest path through the same matches at each iteration, updates the prices and varies them when the search stalls. The encoder compares stored, fixed-Huffman and dynamic-Huffman blocks and writes the cheapest one.
 
 **Game data**
 
@@ -30,13 +30,13 @@ The encoder locates the payload by its delimiters and checks the alphabet, repet
 
 ## Search and scoring
 
-`PrefixCache` shares decoder checkpoint costs and the best dynamic parse across all terminal states with the same prefix. Four searches of 24 iterations use different seeds and share the same match graph. On pages without a separate payload, the same searches cover the entire page. We chose the split and seeds by comparing ZIP sizes on the six benchmark games, including intermediate candidates.
+`PrefixCache` shares checkpoint costs and the final decoder block across terminal states with the same prefix and tree fitting limit. Four searches of 24 iterations use different seeds and share the same match graph. On pages without a separate payload, the same searches cover the entire page. We chose the split and seeds by comparing ZIP sizes on the six benchmark games, including intermediate candidates.
 
 For each distinct decoder parse, the writer refines Huffman lengths in two passes and tries parsing again at the resulting prices. The first pass uses typical decoder header costs. The second uses the winning header’s own prices and tries to avoid very short codes that make the header longer. Both passes compare the actual cost of the header and data.
 
 The same function counts and emits runs of code lengths. It compares two ways of encoding short runs of zeros, with and without DEFLATE repeat code 17. Code 16 can repeat the previous length three to six times. When eight repeats remain, groups of five and three avoid two leftover literals.
 
-The scorer adds the exact bit counts for the decoder, payload and closing HTML before rounding up to a byte. Equal sizes favor the latest checkpoint for a given page, then the earliest page in input order. These scores guide selection. The final encoder can produce a different size.
+The scorer adds the exact bit counts for the decoder, payload and closing HTML before rounding up to a byte. Ties between checkpoint scores favor the latest checkpoint. The final comparison uses the exact encoded size of each page, with ties going to the earliest page in input order.
 
 Rustroller also asks `best_order` to find a compact spelling of the predictor list. For each new order it tries every pairwise swap within the folded, structured and sparse groups, keeping the cheapest distinct orders for the next round. Slots 0, 1 and 3 supply mixer histories, so they stay fixed along with the final word predictor.
 
@@ -44,17 +44,17 @@ A quick estimate prices the literals and short matches in the list. Swaps reuse 
 
 Each trial prices the shortlisted orders against its own complete decoder. When more than three orders remain, three Zopfli iterations per order narrow the list to three. The encoder compares the remaining orders at eight iterations each. It refines the Huffman tree of the winning parse directly to estimate the decoder’s bit count.
 
-Changing the order of predictions can affect floating-point rounding and the payload itself. The fast search uses one Zopfli iteration to compare dictionary and context choices. It selects the predictor order before mixing and reuses the reordered decoder’s bit count when ranking the resulting pages. Both fast and extended searches add the cost of the payload and closing HTML before rounding up to whole bytes. Finalists go through the exact mixer and checkpoint scoring.
+Changing the order of predictions can affect floating-point rounding and the payload itself. The fast search uses one Zopfli iteration to compare dictionary and context choices. It selects the predictor order before mixing and reuses the reordered decoder’s bit count when ranking the resulting pages. Both fast and extended searches add the cost of the payload and closing HTML before rounding up to whole bytes. Finalists go through the exact mixer and ZIP scoring.
 
 ## Final ZIP pass
 
-For a selected page with a separate payload, `Plan::encode` uses the cached dynamic parse with the lowest exact bit count. Ties favor the first such parse, including integer-price reparses. Keeping those tokens fixed, it tries new Huffman lengths for up to three rounds. To bound the work, it skips these extra rounds for prefixes over 8,192 bytes or pages over 131,072 bytes. Assigning codes to unused symbols near the used ones can join runs of identical lengths. The header savings can outweigh the extra bits spent on the data. The encoder prices each proposed tree with the same run encoding the writer uses.
+For pages with a separate payload, the encoder fits the dynamic decoder parse with the lowest bit count before comparing pages. Ties favor the first such parse, including integer-price reparses. Keeping those tokens fixed, it tries new Huffman lengths for up to three rounds. To bound the work, it skips these extra rounds for prefixes over 8,192 bytes or pages over 131,072 bytes. Assigning codes to unused symbols near the used ones can join runs of identical lengths. The header savings can outweigh the extra bits spent on the data. The encoder prices each proposed tree with the same run encoding the writer uses.
 
 The search stores its cost table in 16 bits per cell. Every path to the same row covers the same symbols, so subtracting four bits per occurrence preserves the order of costs and all ties. The remaining cost fits because the search uses code lengths from four through eleven bits and the prefix length is bounded. The encoder uses the full bit counts when comparing trees.
 
 The payload can also cost less without matches. The encoder tries each digit as the seven-bit literal, gives the end marker seven bits and describes a single zero-length distance code as allowed by [RFC 1951 §3.2.7](https://datatracker.ietf.org/doc/html/rfc1951#section-3.2.7). It keeps the original payload block unless this saves bits.
 
-The fixed tail shares the last partial byte of the payload. The encoder writes one stream, even when a fixed or stored prefix scored better. Rustroller verifies that the stream inflates to exactly the selected page before writing its ZIP.
+The fixed tail shares the last partial byte of the payload. `Plan::encode` writes the same blocks that determined the winning size. Rustroller verifies the decompressed HTML and checks the finished ZIP length against the score.
 
 ## Verification
 

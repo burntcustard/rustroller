@@ -50,7 +50,10 @@ assert(Number.isSafeInteger(runs) && runs > 0, 'Expected a positive whole number
 assert.equal(new Set(positionals).size, positionals.length, 'Duplicate input')
 type Trial = Awaited<ReturnType<typeof trial>>
 const selected = positionals.length ? positionals : benchmarkIds
-const fixtures = await Promise.all(selected.map(readFixture))
+// Avoid a burst of simultaneous downloads on fresh CI runners. Each game
+// already fetches its script, HTML and license in parallel.
+const fixtures = []
+for (const id of selected) fixtures.push(await readFixture(id))
 const cases = fixtures.map(test => ({ ...test, builds: [] as Trial[] }))
 
 function buildArgs(optimization: string) {

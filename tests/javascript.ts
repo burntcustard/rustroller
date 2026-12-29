@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto'
 import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { mock } from 'node:test'
 import { runInNewContext } from 'node:vm'
 import { entries } from '../benchmark/competition.ts'
 import { download, sha256 } from '../benchmark/download.ts'
@@ -22,19 +23,34 @@ for (const submissions of years.values()) {
   assert(ranks.every((rank, i) => rank > (ranks[i - 1] ?? 0) && rank <= 10))
 }
 
-// Data URLs exercise cold downloads, offline reuse and checksum failures
-// without relying on the competition site or altering any real fixture.
+// Simulate rate limiting on a cold cache without contacting the fixture host.
 const cacheKey = 'test-' + randomUUID()
 const cached = join(root, 'target/fixtures', cacheKey)
+const requests = mock.method(globalThis, 'fetch').mock
 try {
   const digest = sha256('original')
   const get = (value: string) => download(cacheKey, 'data:,' + value, digest)
+  const limited = async () => new Response(null, { status: 429, headers: { 'Retry-After': '0' } })
+  requests.mockImplementationOnce(limited)
   assert.equal((await get('original')).toString(), 'original')
   assert.equal((await get('changed')).toString(), 'original')
+  assert.equal(requests.callCount(), 2)
+
   writeFileSync(cached, 'corrupt')
+  requests.resetCalls()
+  requests.mockImplementationOnce(async () => new Response(null, { status: 404 }))
+  await assert.rejects(get('original'), /HTTP 404/)
   await assert.rejects(get('changed'), /SHA-256 mismatch/)
+  assert.equal(requests.callCount(), 2)
   assert.equal((await get('original')).toString(), 'original')
+
+  rmSync(cached)
+  requests.resetCalls()
+  requests.mockImplementation(limited)
+  await assert.rejects(get('original'), /HTTP 429/)
+  assert.equal(requests.callCount(), 4)
 } finally {
+  requests.restore()
   rmSync(cached, { force: true })
 }
 
@@ -194,6 +210,13 @@ try {
     validate('edited ' + format, cases.literals, pack(cases.literals))
   }
 
+  // 33 columns exceed the direct layout even at 23 bits. Keep all 24
+  // bits in the mapped layout, including when the source is short.
+  writeParams({ pairSuccessor: true, surprise: true, sparseSelectors: Array.from({ length: 30 }, (_, i) => i) })
+  const mapped = pack(strings, 2048)
+  assert(mapped.includes('new Int16Array(56e7)'))
+  validate('33 mapped columns', strings, mapped)
+
   // Exercise long lags, a named canvas, a lexical binding and a dynamic global lookup.
   writeParams({
     sparseSelectors: [0, 1, 513], wordModel: true, mixerBias: true, classModels: true,
@@ -208,8 +231,8 @@ try {
     assert.throws(() => validate('changed', input, 'eval(' + JSON.stringify(changed) + ')'), /syntax tree/)
   }
 
-  // The decoder tree saves 10 bits and the literal-only payload saves 8.
-  // Only the end of the stream is byte-aligned.
+  // Rebuilding with the best saved parameters must reproduce the exact
+  // page, ZIP and score from the five-minute search.
   const game = await readFixture('unicorn-mining-co')
   writeFileSync(join(cwd, 'index.html'), game.html)
   writeFileSync(join(cwd, 'input.js'), game.source)
@@ -217,9 +240,9 @@ try {
   const packed = execFileSync(exe, ['index.html', '--memory=1024', '--scores=scores.json'], { cwd, stdio: 'pipe' })
   const zip = readFileSync(join(cwd, 'packed.zip'))
   assert.deepEqual(readPage(zip), packed)
-  assert.equal(sha256(packed), 'e1e989d18ef11b66000120b541beefbb63a15de755d308e5115c5aff47fe0cf6')
-  assert.equal(zip.length, 11811)
-  assert.equal(sha256(zip), '2b0c5e447f4c422312741e3646388f3e5ab6b378ca83802aca3ca1db9b0b621e')
+  assert.equal(sha256(packed), '051a7ec4662733ef83f28efb04a298552ccaca61af49f6554030df284a72b85b')
+  assert.equal(zip.length, 11807)
+  assert.equal(sha256(zip), '1c554fb1a64955b826d612caa00d9d192f116ab700f266daf4a19b99c1a42f29')
   const scores = JSON.parse(readFileSync(join(cwd, 'scores.json'), 'utf8'))
   assert.deepEqual(scores.sizes, [zip.length])
   assert.deepEqual(scores.release.sizes, scores.sizes)
