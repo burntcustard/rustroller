@@ -229,6 +229,9 @@ mod tests {
             ("obj.return[key];({return:1,return(){return;}})", "obj.return[key];({return:1,return(){return;}})"),
             ("var x/*\n*/ /[' ]/.test(x)", "var x\n/[' ]/.test(x)"),
             ("x=12\n/3/2", "x=12\n/3/2"),
+            ("x=12\n/(3/2); import('x')", "x=12\n/(3/2); import('x')"),
+            ("let x\n/import.meta/.test(x); obj?.import.meta", "let x\n/import.meta/.test(x); obj?.import.meta"),
+            ("function f(){return\n{}/import.meta/}", "function f(){return\n{}/import.meta/}"),
             ("for (const of of /a +b/.source) f(of)", "for(const of of/a +b/.source)f(of)"),
             (r"x?.default / 2; \u{61} / 2", r"x?.default/2;\u{61}/2"),
             ("class A { #x=4; y(){return this.#x / 2} }", "class A{#x=4;y(){return(this.#x/2)}}"),
@@ -283,6 +286,9 @@ mod tests {
     fn observable_literal_spelling() {
         let source = "String.raw`α${1}\0abcd${2}🚀\\``+/π'/u.source+\"\\π\"";
         for quotes in [false, true] {
+            // An ambiguous slash preserves the entire suffix, including whitespace and comments.
+            let raw = "if(x){}/import.meta/.test('import.meta');  /* import.meta */\n`import.meta`; obj.import.meta";
+            assert_eq!(prepare(raw, quotes, 0).unwrap().code, raw);
             let p = prepare(source, quotes, 0).unwrap();
             assert!(p.restore_unicode);
             assert_eq!(
@@ -293,9 +299,21 @@ mod tests {
     }
 
     #[test]
-    fn rejects_unclosed_tokens_and_empty_programs() {
+    fn rejects_invalid_eval_input() {
         for input in ["/*", "/*empty*/", "/*/", "'unfinished", "`unterminated", "`a${x", "let x=/[abc/;"] {
             assert!(prepare(input, true, 0).is_err(), "{input}");
+        }
+        for input in [
+            "import.meta.url",
+            "if(true){} /x/.test('x'); console.log(import.meta.url)",
+            "let x\n/a/.test(x); if(x){} /b/.test(x); import /* gap */ .meta",
+            "async function f(){await /a/.test('a'); return `${import.meta.url}`}",
+            "x=12\n/3/2; import.meta.url",
+            "x=12\n/import.meta.url.length/2",
+            "const n={}/import.meta.url.length/2",
+            "function f(){return {} / import.meta.url.length / 2}",
+        ] {
+            assert!(prepare(input, true, 0).unwrap_err().contains("bundle import.meta"), "{input}");
         }
     }
 }

@@ -19,7 +19,7 @@ enum Group {
     Control,
     ForHeader,
     Brackets,
-    Braces,
+    Braces(Context),
     Interpolation,
 }
 
@@ -27,7 +27,10 @@ enum Group {
 #[derive(Clone, Copy, PartialEq)]
 enum Context {
     Start,
-    Ambiguous,
+    // Both preserve ambiguous source verbatim. The preferred reading
+    // only affects validation of the remaining tokens.
+    MaybeRegex,
+    MaybeDivision,
     Jump,
     ControlWord,
     ForWord,
@@ -173,6 +176,9 @@ pub(super) fn tokenize<'a>(input: &'a str, mut emit: impl FnMut(Kind, &'a str, u
 
     let mut stack = Vec::new();
     let mut context = Start;
+    let mut previous = "";
+    let mut binding = false;
+    let mut verbatim = false;
     let mut newline = false;
     let mut line_start = true;
     let mut postfix = false;
@@ -210,7 +216,7 @@ pub(super) fn tokenize<'a>(input: &'a str, mut emit: impl FnMut(Kind, &'a str, u
                 } else if context == Value {
                     // After a bare declaration a slash starts a new statement
                     // (let x\n/re/). After an expression it may still divide.
-                    context = Ambiguous;
+                    context = if binding { MaybeRegex } else { MaybeDivision };
                 }
             }
             i += n;
@@ -218,23 +224,34 @@ pub(super) fn tokenize<'a>(input: &'a str, mut emit: impl FnMut(Kind, &'a str, u
         }
 
         // Delay until the next token to collapse blank lines and drop trailing newlines.
-        if newline {
+        if newline && !verbatim {
             emit(Kind::Other, "\n", stack.len());
-            newline = false;
         }
         line_start = false;
 
         // A closing brace may end a statement or an expression. Likewise
         // await and yield may be identifiers. If both slash readings are
-        // possible, keep the suffix verbatim to avoid rewriting regex data.
-        if c == '/' && context == Ambiguous && regex(s).is_some() {
-            emit(Kind::Raw, s, stack.len());
-            return Ok(());
-        }
+        // possible, preserve the suffix once. Keep scanning for import.meta
+        // with the same rules for comments, strings and template expressions.
+        let pattern = match (c, context) {
+            ('/', Start) => Some(regex(s).ok_or_else(error)?),
+            ('/', MaybeRegex | MaybeDivision) => {
+                let n = regex(s);
+                if !verbatim && n.is_some() {
+                    emit(Kind::Raw, s, stack.len());
+                    if !s.contains("import") {
+                        return Ok(());
+                    }
+                    verbatim = true;
+                }
+                n.filter(|_| context == MaybeRegex)
+            }
+            _ => None,
+        };
 
         let depth = stack.len();
-        let (n, kind, next) = if c == '/' && context == Start {
-            (regex(s).ok_or_else(error)?, Kind::Regex, Value)
+        let (n, kind, next) = if let Some(n) = pattern {
+            (n, Kind::Regex, Value)
         } else if c == '\'' || c == '"' {
             (quoted(bytes, bytes[0]).ok_or_else(error)?, Kind::Quoted(c), Value)
         } else if c == '`' || (c == '}' && stack.last() == Some(&Group::Interpolation)) {
@@ -276,11 +293,18 @@ pub(super) fn tokenize<'a>(input: &'a str, mut emit: impl FnMut(Kind, &'a str, u
                 },
 
                 "{" => {
-                    stack.push(Group::Braces);
+                    // A slash after an object literal can divide by import.meta.
+                    // A newline after return starts a new statement instead.
+                    let after = match previous {
+                        "return" if !newline => MaybeDivision,
+                        "=" | "(" | "[" | "," | "?" | "throw" => MaybeDivision,
+                        _ => MaybeRegex,
+                    };
+                    stack.push(Group::Braces(after));
                     Start
                 }
                 "}" => match stack.pop() {
-                    Some(Group::Braces) => Ambiguous,
+                    Some(Group::Braces(after)) => after,
                     _ => return Err(error()),
                 },
 
@@ -314,12 +338,15 @@ pub(super) fn tokenize<'a>(input: &'a str, mut emit: impl FnMut(Kind, &'a str, u
                 "await" if context == ForWord => ForWord,
                 "if" | "while" | "with" => ControlWord,
                 "var" | "let" | "const" if stack.last() == Some(&Group::ForHeader) => Start,
-                "of" | "in" if matches!(context, Value | Ambiguous) && stack.last() == Some(&Group::ForHeader) => {
+                "of" | "in"
+                    if matches!(context, Value | MaybeRegex | MaybeDivision)
+                        && stack.last() == Some(&Group::ForHeader) =>
+                {
                     *stack.last_mut().unwrap() = Group::Control;
                     Start
                 }
                 "break" | "continue" => Jump,
-                "await" | "yield" => Ambiguous,
+                "await" | "yield" => MaybeRegex,
                 "return" | "throw" | "else" | "debugger" | "extends" | "case" | "default" | "delete" | "do" | "in"
                 | "instanceof" | "new" | "typeof" | "void" => Start,
                 _ => Value,
@@ -327,9 +354,14 @@ pub(super) fn tokenize<'a>(input: &'a str, mut emit: impl FnMut(Kind, &'a str, u
             (n, Kind::Id, next)
         };
 
+        newline = false;
         context = next;
-        postfix = matches!(context, Value | Ambiguous | ControlWord | ForWord);
-        emit(kind, &s[..n], depth);
+        postfix = matches!(context, Value | MaybeRegex | MaybeDivision | ControlWord | ForWord);
+        binding = kind == Kind::Id && matches!(previous, "let" | "var" | ",");
+        previous = &s[..n];
+        if !verbatim {
+            emit(kind, previous, depth);
+        }
         i += n;
     }
 

@@ -265,6 +265,13 @@ fn rejects_invalid_script_inputs() {
         assert!(Page::parse_inline(page).is_err());
     }
 
+    // Module metadata is valid in the original script but unavailable inside eval.
+    let module = "<script type=module>if(true){} /x/.test('x'); console.log(import.meta.url)</script>";
+    let page = Page::parse_inline(module).unwrap();
+    assert!(page.pack(&options).unwrap_err().contains("bundle import.meta"));
+    let saved = BuildOptions { params: Some(CompressionParams::default()), ..options };
+    assert!(page.pack(&saved).unwrap_err().contains("bundle import.meta"));
+
     // Pasted input has no directory, even when the referenced file exists.
     assert!(Page::parse_inline("<script src=src/main.rs></script>").is_err());
     assert!(Page::parse_inline("<script>let a=1</script>").is_ok());
