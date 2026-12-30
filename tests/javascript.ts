@@ -61,6 +61,7 @@ const dictionary = (length: number, value: number) =>
 
 const cases = {
   legacy: '<!--\nlet x=4;<!-- ignored\n --> ignored\nx-->1',
+  increments: 'let x=6;x++/2;x/*\n*/++x;x--/2',
   digit: '`' + String.fromCharCode(...Array.from({ length: 47 }, (_, i) => i + 1)) + '`;let abc=true,def=true,ghi=true;abc+def+ghi',
   newline: 'let x\n/a  b/.test(x)',
   division: 'var await=6;var n=await/(3/2);"import";n',

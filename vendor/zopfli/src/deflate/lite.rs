@@ -112,13 +112,11 @@ fn fit<const N: usize>(freq: &[usize; N], price: &Prices, zeros: &[u32], depth: 
 
 // Price the runs from the current tree, then try giving either a longer
 // code or the repeat symbol a low price. Only real bit counts can win.
-pub(super) fn shape(freq: &Histogram, mut best: Tree) -> Tree {
+pub(super) fn shape(freq: &Histogram, best: &mut Tree) {
     let base = 3 + extra_bits(freq);
     let fit_distances = freq.d.iter().filter(|&&n| n > 0).count() >= 2;
     for _ in 0..3 {
-        let (values, nl, nd) = combined(&best.ll, &best.d);
-        let counts = header_runs(&values[..nl + nd], best.short_zeros, |_, _, _| {});
-        let price = lengths(&counts, 7).map(|p| if p == 0 { 7 } else { p });
+        let price = best.header_prices();
         let old = best.bits;
         for trial in [None, Some(10), Some(16)] {
             let mut price = price;
@@ -130,11 +128,7 @@ pub(super) fn shape(freq: &Histogram, mut best: Tree) -> Tree {
             for depth in [9, 10, 11] {
                 let ll = fit(&freq.ll, &price, &zeros, depth);
                 for (ll, d) in [(ll, d), (ll, best.d), (best.ll, d)] {
-                    let (header, short_zeros) = best_tree(&ll, &d);
-                    let bits = base + header + payload(&freq.ll, &ll) + payload(&freq.d, &d);
-                    if bits < best.bits {
-                        best = Tree { ll, d, bits, short_zeros };
-                    }
+                    best.consider(freq, base, ll, d);
                 }
             }
         }
@@ -142,7 +136,6 @@ pub(super) fn shape(freq: &Histogram, mut best: Tree) -> Tree {
             break;
         }
     }
-    best
 }
 
 // RFC 1951 section 3.2.7. With no matches, one zero-length distance code
@@ -180,9 +173,7 @@ fn final_block_costs() {
 
     let block = |tree: &Tree, tokens: &[Token]| {
         let mut writer = Writer::default();
-        writer.put(4, 3);
-        writer.header(tree);
-        writer.tokens(tokens, &tree.ll, &tree.d);
+        writer.dynamic_block(tree, tokens, false);
         assert_eq!(tree.bits, writer.bits());
         writer
     };
@@ -198,13 +189,13 @@ fn final_block_costs() {
     assert_eq!((p.tree.ll[14], p.tree.ll[77]), (7, 6));
     let (_, nl, nd) = combined(&p.tree.ll, &p.tree.d);
     assert_eq!((nl, nd), (257, 1));
-    let Decoder { tree, tokens } = crate::parses(&page[..p.start])
+    let Decoder { mut tree, tokens } = crate::parses(&page[..p.start])
         .into_iter()
         .map(|(_, t)| Block::new(&page[..p.start], t, true).decoder)
         .min_by_key(Decoder::bits)
         .unwrap();
     let prefix = block(&tree, &tokens);
-    let tree = shape(&Histogram::new(&tokens), tree);
+    shape(&Histogram::new(&tokens), &mut tree);
     let shaped = block(&tree, &tokens);
     assert!(shaped.bits() < prefix.bits());
     block(&p.tree, &p.tokens(&page));
@@ -225,7 +216,8 @@ fn sparse_distances_keep_compatibility_codes() {
     let tokens = [Token::literal(0, b'x'), Token { start: 1, value: 3, distance: 1 }];
     for len in 1..=2 {
         let h = Histogram::new(&tokens[..len]);
-        let tree = shape(&h, refine(&h, dynamic(&h)));
+        let mut tree = refine(&h, dynamic(&h));
+        shape(&h, &mut tree);
         assert_eq!(tree.d, distance_lengths(&h.d));
     }
     // Two adjacent symbols cannot fill a tree with a minimum length of four.

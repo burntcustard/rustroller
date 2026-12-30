@@ -6,6 +6,7 @@ use crate::{
     html::Page,
     model::{Column, Features, Predictor, Property},
     prepare::{Prepared, Program},
+    rans::encode,
     score::parallel,
 };
 use serde::Serialize;
@@ -262,13 +263,14 @@ pub(crate) fn estimate(
     // The prefix does not depend on the payload. Finalize the predictor
     // order before mixing so we always sum in the decoder's order.
     let decoder = if reorder {
-        let prefix = html.render(input, params, &[], &f.quotes)?;
-        order(html, &prefix, params, true)
+        let render = html.renderer(input, params, &f.quotes)?;
+        order(html, &render(""), params, true)
     } else {
         None
     };
     let masses = f.mix(params);
-    let page = html.render(input, params, &masses, &f.quotes)?;
+    let render = html.renderer(input, params, &f.quotes)?;
+    let page = render(&encode(&masses, params.precision, params.ans_offset));
     // Use the reordered decoder’s refined bit count. Round only after adding both trailing blocks.
     let size = match decoder.and_then(|bits| zopfli::payload(page.as_bytes()).map(|(_, tail)| bits + tail)) {
         Some(bits) => bits.div_ceil(8) as usize,
@@ -374,13 +376,22 @@ fn opening(
 }
 
 // Follow the mixer's original predictor hashes when reordering a decoder.
-pub(crate) fn reorder(page: &Page<'_>, decoder: &str, p: &mut CompressionParams, base: &CompressionParams, deep: bool) {
-    order(page, decoder, p, deep);
+pub(crate) fn reorder(
+    page: &Page<'_>,
+    input: &Prepared,
+    quotes: &[u8],
+    p: &mut CompressionParams,
+    base: &CompressionParams,
+    deep: bool,
+) -> Result<(), String> {
+    let render = page.renderer(input, p, quotes)?;
+    order(page, &render(""), p, deep);
     for (slot, &old) in base.transition_selectors.iter().enumerate() {
         let key = base.predictors().nth(old as usize).unwrap();
         let new = p.predictors().position(|c| c == key).unwrap();
         p.transition_selectors[slot] = new as u8;
     }
+    Ok(())
 }
 
 // The leading model uses one transition key. Use its prediction errors to
@@ -437,8 +448,7 @@ pub(crate) fn refine_fast(page: &Page<'_>, lead: &Finalist, threads: usize) -> R
             params.context_selectors.swap(c, d);
             params.sparse_selectors.swap(e, f);
         }
-        let decoder = page.render(&lead.input, &params, &[], &lead.quotes)?;
-        reorder(page, &decoder, &mut params, mixer, true);
+        reorder(page, &lead.input, &lead.quotes, &mut params, mixer, true)?;
         let masses = f.mix(&params);
         Ok((loss(&masses), params, masses))
     })?;
@@ -466,13 +476,12 @@ fn prediction_groups(candidates: &[CompressionParams]) -> Vec<(CompressionParams
         // Discovery always uses the full model. The histories draw on all
         // three successor tables and the word predictor stays last.
         debug_assert!(params.class_models && params.word_model && params.byte_successor && params.pair_successor);
-        let index = groups.iter().position(|(g, _)| params.same_prediction_rules(g)).unwrap_or_else(|| {
+        let Some((group, members)) = groups.iter_mut().find(|(g, _)| params.same_prediction_rules(g)) else {
             let mut group = params.clone();
             group.init_contexts();
-            groups.push((group, Vec::new()));
-            groups.len() - 1
-        });
-        let (group, members) = &mut groups[index];
+            groups.push((group, vec![i]));
+            continue;
+        };
         for &code in &params.context_selectors {
             if !group.context_selectors.contains(&code) {
                 group.context_selectors.push(code);
@@ -489,7 +498,7 @@ fn prediction_groups(candidates: &[CompressionParams]) -> Vec<(CompressionParams
     groups
 }
 
-pub fn discover(html: &Page<'_>, mut best: CompressionParams, threads: usize) -> Result<Search, String> {
+pub fn discover(html: &Page<'_>, mut best: CompressionParams, threads: usize) -> Result<(Search, bool), String> {
     best.transition_selectors.push(0);
     // Each quote mode has at most 128 seven-bit dictionary markers.
     // Keep prepared inputs stable so predictions can span search rounds.
@@ -530,8 +539,7 @@ pub fn discover(html: &Page<'_>, mut best: CompressionParams, threads: usize) ->
         let mut params = layouts[i].clone();
         let input = prepare(&params)?;
         let f = compute(&params, workers)?;
-        let decoder = html.render(input, &params, &[], &f.quotes)?;
-        reorder(html, &decoder, &mut params, &layouts[i], false);
+        reorder(html, input, &f.quotes, &mut params, &layouts[i], false)?;
         let masses = f.mix(&params);
         Ok(Finalist { params, masses, quotes: f.quotes, input: input.clone() })
     })?;
@@ -638,8 +646,10 @@ pub fn discover(html: &Page<'_>, mut best: CompressionParams, threads: usize) ->
     }
 
     // Keep the opening layouts alongside the best estimates for complete ZIP scoring.
-    let finalists = ranked.into_inner().unwrap().into_iter().map(|(_, finalist, _)| finalist).chain(first).collect();
-    Ok(Search { finalists, rounds })
+    let ranked = ranked.into_inner().unwrap();
+    let separate_payload = zopfli::payload(ranked[0].2.as_bytes()).is_some();
+    let finalists = ranked.into_iter().map(|(_, finalist, _)| finalist).chain(first).collect();
+    Ok((Search { finalists, rounds }, separate_payload))
 }
 
 #[test]

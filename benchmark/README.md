@@ -133,7 +133,7 @@ The old decoder also used arrays for four or fewer columns. With only `{"sparseS
 
 ### Search levels
 
-We used automatic threading and the default 1,024 MB context budget. At `-O1` we ran five fresh builds per game. At `-O2` we ran five for Unicorn Mining Co and one for each other game. We measured the `-O1` defaults alongside the fast decoder at all eight budgets. The `-O2` results come from earlier runs on the same machine. Build times include writing the ZIP and compression parameters. We checked the decoded syntax tree of every distinct output, replayed the saved parameters from each reported build and tested interactions on all 12 extracted pages.
+In this earlier comparison, we used automatic threading and the default 1,024 MB context budget. At `-O1` we ran five fresh builds per game. At `-O2` we ran five for Unicorn Mining Co and one for each other game. We measured the `-O1` defaults alongside the fast decoder at all eight budgets. The `-O2` results come from earlier runs on the same machine. Build times include writing the ZIP and compression parameters. We checked the decoded syntax tree of every distinct output, replayed the saved parameters from each reported build and tested interactions on all 12 extracted pages.
 
 | Game | `-O1` bytes | `-O1` ms | `-O2` bytes | `-O2` ms |
 | --- | ---: | ---: | ---: | ---: |
@@ -195,7 +195,7 @@ All the opening layouts stay in contention. Rustroller compares dictionary sizes
 
 The predictor round tests nine layouts for each combination of dictionary and probability settings, up to 45 models in total. The search carries forward up to four distinct pages with the best estimates. When it can compress the decoder separately, Rustroller also tests each of 16 additional mixer histories. It keeps the three most promising histories and all three pairs. Prediction errors guide the next trials, which replace individual byte histories, combine independent changes on shorter inputs and try different predictor orders. The six best estimates from this step also reach ZIP scoring.
 
-When the payload compresses separately, Rustroller scores the opening layouts and later finalists across 257 terminal states each, up to 4,883 candidates. Scores include the decoder, payload, closing HTML and ZIP overhead. Whole-page compression uses up to seven finalists and 33 states each.
+Rustroller renders each finalist’s decoder once. Only the payload changes across terminal states. When the payload compresses separately, Rustroller scores the opening layouts and later finalists across 257 terminal states each, up to 4,883 candidates. Scores include the decoder, payload, closing HTML and ZIP overhead. Whole-page compression uses up to seven finalists and 33 states each.
 
 Rustroller fits the best dynamic decoder parse once and compares it with fixed and stored blocks. It prices each payload with and without matches before choosing the winning page. At `-O2` and `-OO`, every entry in the `refine` round reports a verified ZIP size. The opening result appears last and wins ties.
 
@@ -221,8 +221,8 @@ We ran separate 20-minute searches with and without `--fast-decode`. In each mod
 
 | Rustroller | Five-minute `-OO` (bytes) | Optimized (bytes) | Rebuild (ms) | Saved parameters |
 | --- | ---: | ---: | ---: | --- |
-| Default | 11,807 | 11,805 | 77 | [optimized.json](unicorn-mining-co/optimized.json) |
-| `--fast-decode` | 11,936 | 11,935 | 63 | [optimized-fast.json](unicorn-mining-co/optimized-fast.json) |
+| Default | 11,807 | 11,805 | 79 | [optimized.json](unicorn-mining-co/optimized.json) |
+| `--fast-decode` | 11,936 | 11,935 | 69 | [optimized-fast.json](unicorn-mining-co/optimized-fast.json) |
 
 With `--fast-decode`, Rustroller selected 32 MB at every search level. In a separate test with `--fast-decode -m 1024` and the default build’s saved parameters, five rebuilds produced an 11,863-byte ZIP in a median of 82 ms.
 
@@ -438,7 +438,7 @@ In the Unicorn Mining Co chart, each fresh search for Roadroller and Roadroller+
 
 The three Js13kGames charts and the tables below show medians from five fresh builds per tool and game. We used each packer’s defaults and measured Rustroller a second time with `--fast-decode`. All builds started without saved compression parameters. We reused the earlier Roadroller and Roadroller+ measurements from the same laptop. Roadroller and Roadroller+ used Node.js seeds 1–5. Rustroller used automatic threading. We rotated the game order and averaged the six game medians before rounding times to the nearest millisecond.
 
-The Unicorn Mining Co chart uses the [paired build timings](#build-time-by-packer) for Rustroller’s `-O1` points, 859 ms by default and 829 ms with `--fast-decode`. Each `-O1` and `-O2` point for Rustroller uses the median build time from five fresh builds and the ZIP size from that run. To reproduce either Optimized point, copy the [corresponding saved parameters](#unicorn-mining-co-optimized-builds) to `rustroller.json` beside the game in a fresh directory and build with the same options.
+The Unicorn Mining Co chart uses the [build timings](#build-time-by-packer) for Rustroller’s `-O1` points, 839 ms by default and 974 ms with `--fast-decode`. Each `-O1` and `-O2` point for Rustroller uses the median build time from five fresh builds and the ZIP size from that run. To reproduce either Optimized point, copy the [corresponding saved parameters](#unicorn-mining-co-optimized-builds) to `rustroller.json` beside the game in a fresh directory and build with the same options.
 
 At `-OO`, we sent Roadroller and Roadroller+ a stop signal at 300 seconds. Finishing the search and creating the ZIP brought their build times to 300 s and 301 s respectively. Rustroller includes the ZIP overhead during search and retains the smallest verified ZIP until stopped.
 
@@ -463,19 +463,21 @@ npm run benchmark -- unicorn-mining-co -O2 --runs 5 --threads 0
 
 ### Build time by packer
 
-Build times include ZIP creation and recompression. We ran all three packers on the same laptop in performance mode, one build at a time.
+Build times include ZIP creation and recompression. We ran all three packers on the same laptop in performance mode, one build at a time. The laptop ran on battery power when we updated the Rustroller CLI timings. We kept the earlier decode measurements because the HTML and ZIP hashes matched for all six games in both `-O1` modes.
 
-For the build time chart, we alternated five fresh builds per game with and without `--fast-decode` and averaged the two medians before rounding. The modes differed by 24 ms on average. The range from the fastest to the slowest run averaged 76 ms across games and modes. The [memory comparison](#choosing-a-memory-budget) and [search level comparison](#search-levels) used separate timing sessions.
+For the build time chart, we ran five fresh Rustroller builds per game with the defaults and five in a separate round with `--fast-decode`. We averaged the two medians before rounding. The absolute difference between the medians averaged 98 ms per game. Individual Rustroller builds took 701 to 979 ms. The [memory comparison](#choosing-a-memory-budget) and [search level comparison](#search-levels) used separate timing sessions.
 
 | Game | Roadroller | Roadroller+ | Rustroller | Rustroller `-f` | Rustroller average |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Unicorn Mining Co | 2,532 ms | 5,097 ms | 859 ms | 829 ms | 844 ms |
-| Tiny Yurts | 3,385 ms | 7,166 ms | 865 ms | 860 ms | 862 ms |
-| 20461 Dioretsa | 2,173 ms | 4,384 ms | 807 ms | 790 ms | 798 ms |
-| Dante | 2,425 ms | 4,926 ms | 789 ms | 765 ms | 777 ms |
-| 13th Floor | 2,538 ms | 5,050 ms | 856 ms | 828 ms | 842 ms |
-| Spectral Horn | 2,109 ms | 4,398 ms | 781 ms | 741 ms | 761 ms |
-| **Mean per game** | **2,527 ms** | **5,170 ms** | **826 ms** | **802 ms** | **814 ms** |
+| Unicorn Mining Co | 2,532 ms | 5,097 ms | 839 ms | 974 ms | 907 ms |
+| Tiny Yurts | 3,385 ms | 7,166 ms | 806 ms | 934 ms | 870 ms |
+| 20461 Dioretsa | 2,173 ms | 4,384 ms | 750 ms | 785 ms | 767 ms |
+| Dante | 2,425 ms | 4,926 ms | 780 ms | 858 ms | 819 ms |
+| 13th Floor | 2,538 ms | 5,050 ms | 821 ms | 929 ms | 875 ms |
+| Spectral Horn | 2,109 ms | 4,398 ms | 719 ms | 827 ms | 773 ms |
+| **Mean per game** | **2,527 ms** | **5,170 ms** | **786 ms** | **884 ms** | **835 ms** |
+
+We also compared the refactor that reuses each decoder with the [previous build](https://github.com/burntcustard/rustroller/commit/53780d27975493bcbcc973285a355675c4799096). We alternated the two binaries for ten pairs of fresh builds per game in each mode. The mean of the 12 medians went from 928 ms to 922 ms. That 6 ms difference was smaller than the variation between runs. Every pair produced byte-identical HTML and ZIP files.
 
 ### Decode time by packer
 

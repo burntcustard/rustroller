@@ -5,8 +5,8 @@ use crate::{
     model::Predictor,
     optimize::{Finalist, Round, Search, discover, refine_fast},
     prepare::{Prepared, Program},
-    rans::{encode, encode_many},
-    render::render,
+    rans::encode_many,
+    render::{PAYLOAD_END, decoder_prefix},
     score::{Pass, Scored, parallel, score},
 };
 use serde::Serialize;
@@ -79,8 +79,16 @@ pub struct BuildResult {
     pub selected_iterations: u32,
 }
 
-impl Page<'_> {
-    pub(crate) fn wrap(&self, script: &str) -> Result<String, String> {
+impl<'a> Page<'a> {
+    // Offsets change only the payload. Its digits (14..=77) cannot close
+    // the template literal or spell </script, so check the decoder once.
+    pub(crate) fn renderer(
+        &'a self,
+        prepared: &Prepared,
+        params: &CompressionParams,
+        quotes: &[u8],
+    ) -> Result<impl Fn(&str) -> String + use<'a>, String> {
+        let script = decoder_prefix(prepared, params, quotes, 0)?;
         if script.as_bytes().windows(9).any(|s| {
             s[..8].eq_ignore_ascii_case(b"</script")
                 && matches!(s[8], b'\t' | b'\n' | b'\x0c' | b'\r' | b' ' | b'/' | b'>')
@@ -90,28 +98,22 @@ impl Page<'_> {
 
         // A fresh classic script exposes lexical bindings to handlers and sets
         // document.currentScript even when execution waits for parsing to finish.
-        let (before, after) = match self.execution {
-            Execution::Eval => return Ok([&self.prefix, script, self.suffix].concat()),
-            Execution::Classic => ("", ""),
-            Execution::Deferred => ("document.addEventListener('readystatechange',()=>", ",{once:true})"),
-        };
         let source = script.strip_prefix("eval").ok_or("expected an eval decoder")?;
-        Ok(format!(
-            "{}((s,t=document.createElement('script'))=>{before}{{for(let a of s.attributes)t.setAttributeNode(a.cloneNode());\
-             t.text={source};s.replaceWith(t)}}{after})(document.currentScript){}",
-            self.prefix, self.suffix
-        ))
-    }
-
-    pub(crate) fn render(
-        &self,
-        prepared: &Prepared,
-        params: &CompressionParams,
-        masses: &[i32],
-        quotes: &[u8],
-    ) -> Result<String, String> {
-        let payload = encode(masses, params.precision, params.ans_offset);
-        self.wrap(&render(prepared, params, &payload, quotes)?)
+        let classic = |before: &str, after: &str| {
+            (
+                format!(
+                    "((s,t=document.createElement('script'))=>{before}{{for(let a of s.attributes)t.setAttributeNode(a.cloneNode());\
+                     t.text={source}"
+                ),
+                format!(";s.replaceWith(t)}}{after})(document.currentScript)"),
+            )
+        };
+        let (prefix, suffix) = match self.execution {
+            Execution::Eval => (script, String::new()),
+            Execution::Classic => classic("", ""),
+            Execution::Deferred => classic("document.addEventListener('readystatechange',()=>", ",{once:true})"),
+        };
+        Ok(move |payload: &str| [self.prefix.as_ref(), &prefix, payload, PAYLOAD_END, &suffix, self.suffix].concat())
     }
 }
 
@@ -194,15 +196,13 @@ impl Page<'_> {
 
     fn opening(&self, max_memory_mb: u32, fast_decode: bool, thread_limit: usize) -> Result<BuildResult, String> {
         let initial = CompressionParams { fast_decode, ..CompressionParams::initial_search(max_memory_mb) };
-        let mut search = discover(self, initial, thread_limit)?;
+        let (mut search, separate_payload) = discover(self, initial, thread_limit)?;
         // A separate payload block lets all offsets share the compressed
         // decoder. Otherwise every offset costs a whole-page ZIP search.
-        let f = &search.finalists[0];
-        let html = self.render(&f.input, &f.params, &f.masses, &f.quotes)?;
-        if zopfli::payload(html.as_bytes()).is_some() {
+        if separate_payload {
             // Preserve the original order for ties. Every refinement has
             // to beat the complete ZIPs of all earlier candidates.
-            let extra = refine_fast(self, f, thread_limit)?;
+            let extra = refine_fast(self, &search.finalists[0], thread_limit)?;
             search.finalists.extend(extra);
             self.finish::<257>(search, thread_limit)
         } else {
@@ -222,21 +222,18 @@ impl Page<'_> {
     }
 
     pub(crate) fn finish<const N: usize>(&self, search: Search, thread_limit: usize) -> Result<BuildResult, String> {
-        let Search { finalists, rounds } = search;
+        let Search { mut finalists, rounds } = search;
         // Each finalist's terminal states share its prediction stream.
         let initial = finalists[0].params.ans_offset;
         let states = offsets::<N>(initial);
-        let candidate = |i: usize| CompressionParams { ans_offset: states[i % N], ..finalists[i / N].params.clone() };
-
         let encoded = parallel(finalists.len(), thread_limit, |i| {
             let f = &finalists[i];
-            let precision = f.params.precision;
-            Ok(encode_many(&f.masses, precision, states))
+            let render = self.renderer(&f.input, &f.params, &f.quotes)?;
+            Ok((render, encode_many(&f.masses, f.params.precision, states)))
         })?;
-        let payloads: Vec<_> = encoded.into_iter().flatten().collect();
         let render = |i: usize| {
-            let finalist = &finalists[i / N];
-            self.wrap(&render(&finalist.input, &candidate(i), &payloads[i], &finalist.quotes)?)
+            let (render, payloads) = &encoded[i / N];
+            render(&payloads[i % N])
         };
         // Bare Wasm has no clock. The web worker times the whole build.
         #[cfg(not(target_arch = "wasm32"))]
@@ -253,7 +250,8 @@ impl Page<'_> {
         let finish_micros = start.elapsed().as_micros() as u64;
         #[cfg(target_arch = "wasm32")]
         let finish_micros = 0;
-        let params = candidate(winner);
+        let mut params = finalists.swap_remove(winner / N).params;
+        params.ans_offset = states[winner % N];
         let script_bytes = html.len() - self.prefix.len() - self.suffix.len();
         let scores = Scores { winner, sizes, screen, release, rounds, finish_micros };
         Ok(BuildResult { script_bytes, html, zip, params, scores, threads, selected_iterations })

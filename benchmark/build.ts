@@ -12,6 +12,11 @@ const run = promisify(execFile)
 
 export type Input = { title: string, html: string, source: string }
 
+export const decoderOptions = {
+  memory: { type: 'string', short: 'm' },
+  'fast-decode': { type: 'string' }
+} as const
+
 // parseArgs requires a value for string options. Reserve the empty value for
 // a bare --fast-decode and consume the next argument only if it is numeric.
 export function benchmarkArgs() {

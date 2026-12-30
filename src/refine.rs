@@ -9,7 +9,6 @@ use crate::{
     pack::offsets,
     prepare::{Prepared, Program},
     rans::encode_many,
-    render::render,
     score::parallel,
 };
 use std::{
@@ -136,12 +135,10 @@ impl Population {
     // Revisit the best scoring page so a misleading estimate cannot steer
     // the entire search. Vary the counts together with the learning rate.
     fn proposals(&mut self, best: &Params, round: usize) -> Vec<Params> {
-        let p = if !self.broad {
-            if self.rng.next(3) == 0 { self.parent() } else { canonical(best.clone()) }
-        } else if round < 6 || round.is_multiple_of(3) {
-            canonical(best.clone())
-        } else {
+        let p = if (!self.broad || round >= 6) && self.other_parent(round) {
             self.parent()
+        } else {
+            canonical(best.clone())
         };
         let sweep = if self.broad {
             match round {
@@ -444,10 +441,11 @@ fn best_payload<const N: usize>(
 ) -> Result<(String, Option<u64>), String> {
     let payloads = encode_many(masses, p.precision, states);
     p.ans_offset = states[0];
-    let mut html = page.wrap(&render(input, p, &payloads[0], &f.quotes)?)?;
+    let render = page.renderer(input, p, &f.quotes)?;
+    let mut html = render(&payloads[0]);
     if let Some((_, mut tail)) = zopfli::payload(html.as_bytes()) {
         for (offset, body) in states.into_iter().zip(payloads).skip(1) {
-            let candidate = page.wrap(&render(input, p, &body, &f.quotes)?)?;
+            let candidate = render(&body);
             if let Some((_, cost)) = zopfli::payload(candidate.as_bytes())
                 && cost < tail
             {
@@ -714,8 +712,7 @@ fn polish(
                 params.context_selectors.swap(folded[rng.next(5)], folded[rng.next(5)]);
                 params.context_selectors.swap(8 + rng.next(9), 8 + rng.next(9));
             }
-            let decoder = page.render(&input, &params, &[], &f.quotes)?;
-            reorder(page, &decoder, &mut params, base, true);
+            reorder(page, &input, &f.quotes, &mut params, base, true)?;
             // Alternate ordering sweeps with nearby learning rates for the
             // new mix. Trial zero always keeps the original rate and order.
             if !base.transition_selectors.is_empty() && pass % 2 == 1 {

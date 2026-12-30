@@ -73,7 +73,7 @@ pub fn score(
     pages: usize,
     offsets: usize,
     thread_limit: usize,
-    render: impl Fn(usize) -> Result<String, String> + Sync,
+    render: impl Fn(usize) -> String + Sync,
 ) -> Result<Scored, String> {
     let total = pages * offsets;
     let prefixes = PrefixCache::default();
@@ -81,7 +81,7 @@ pub fn score(
     // Interleave pages so each distinct decoder can start on its own worker.
     let lengths = parallel(total, thread_limit, |task| {
         let i = task % pages * offsets + task / pages;
-        let html = render(i)?;
+        let html = render(i);
         // The plan already includes the fitted prefix and the cheaper
         // payload encoding. Only the winning stream needs to be emitted.
         let plan = prefixes.plan(html.as_bytes());
@@ -130,7 +130,7 @@ fn joins_all_failed_workers() {
 #[test]
 fn ties_prefer_first_page_then_latest_checkpoint() {
     // No matches, so every search produces the same stream.
-    let scored = score(2, 3, 4, |_| Ok("abcdef".into())).unwrap();
+    let scored = score(2, 3, 4, |_| "abcdef".into()).unwrap();
     assert_eq!(scored.release.winner, 0);
     assert_eq!(scored.release.selected_iterations, zopfli::ITERATIONS);
     let stream = scored.plan.encode(scored.html.as_bytes());
@@ -146,10 +146,10 @@ fn ties_prefer_first_page_then_latest_checkpoint() {
             page.extend((14..18).map(char::from));
         }
         page.push_str("`))</script>");
-        Ok(page)
+        page
     };
     let archives = [0, 1].map(|i| {
-        let page = render(i).unwrap();
+        let page = render(i);
         let stream = PrefixCache::default().plan(page.as_bytes()).encode(page.as_bytes());
         crate::archive::archive(page.as_bytes(), &stream).unwrap()
     });

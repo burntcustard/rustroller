@@ -5,12 +5,6 @@ use super::{Column, CompressionParams, Features, ODDS};
 use crate::score::parallel;
 
 impl Features<'_> {
-    fn column(&self, column: Column) -> &[u16] {
-        let pos = self.columns.iter().position(|&x| x == column).unwrap();
-        let n = self.input.len() * 7;
-        &self.values[pos * n..][..n]
-    }
-
     pub(crate) fn substitutions(
         &self,
         p: &CompressionParams,

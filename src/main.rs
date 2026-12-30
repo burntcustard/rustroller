@@ -358,7 +358,7 @@ fn run() -> Result<()> {
     let over_limit = zip_limit.map_or(0, |limit| result.zip.len().saturating_sub(limit));
     let mut summary = json!({
         "encoder":"rust","scorer":"rust","threads":result.threads,"candidates":scores.sizes.len(),
-        "finalists":scores.sizes.iter().flatten().count(),"finishMicros":scores.finish_micros,
+        "finalists":scores.sizes.len(),"finishMicros":scores.finish_micros,
         "selectedIterations":result.selected_iterations,"memoryMB":params.max_memory_mb,"contextBytes":params.context_bytes(),
         "fastDecode":params.fast_decode,"probes":scores.rounds.iter().map(|r|r.sizes.len()).sum::<usize>(),
         "zipLimit":zip_limit,"overLimitBytes":over_limit,

@@ -260,7 +260,7 @@ impl Predictor {
         // Share their exact transitions between all columns and workers.
         // Larger counts and short inputs use the same calculation directly.
         let base = 1. / f64::from(params.model_recip_base_count);
-        let updates: Vec<_> = if params.model_max_count <= 63 && len >= 2 * 65536 {
+        let updates: Vec<_> = if params.context_bytes_per_entry() == 2 && len >= 2 * 65536 {
             let states = (u32::from(params.model_max_count) + 1) * SCALE;
             (0..states).map(|state| [0, 1].map(|bit| params.update(state, bit, base) as u16)).collect()
         } else {
@@ -574,16 +574,18 @@ impl CompressionParams {
 }
 
 impl Features<'_> {
+    fn column(&self, column: Column) -> &[u16] {
+        let pos = self.columns.iter().position(|&x| x == column).unwrap();
+        let n = self.input.len() * 7;
+        &self.values[pos * n..][..n]
+    }
+
     pub fn mix(&self, params: &CompressionParams) -> Vec<i32> {
         // Fixed widths let LLVM unroll the ordered sum.
         // Most large scripts use class history, transitions and a single
         // learning rate. Specialize that combination to elide the two
         // unused pair rows from both passes through the mixer.
-        let compact = params.history == 3
-            && params.class_models
-            && params.transition_model
-            && !params.lag3_pairs
-            && params.pair_recip_learning_rate == params.recip_learning_rate;
+        let compact = params.folded_transitions() && params.pair_recip_learning_rate == params.recip_learning_rate;
         match (params.columns(), compact, params.transition_selectors.len()) {
             (30, true, 2) => self.mix_width::<30, true, 2>(params),
             (30, true, 3) => self.mix_width::<30, true, 3>(params),
@@ -643,14 +645,7 @@ impl Features<'_> {
         let ratio = if COMPACT { 1. } else { lr / params.pair_recip_learning_rate as f64 };
         let bias = if params.mixer_bias { 0.14 } else { 0. };
         let (mut prev, mut older) = (0, 0);
-        let stride = self.input.len() * 7;
-        let columns: Vec<_> = params
-            .predictors()
-            .map(|column| {
-                let i = self.columns.iter().position(|&c| c == column).unwrap();
-                &self.values[i * stride..][..stride]
-            })
-            .collect();
+        let columns: Vec<_> = params.predictors().map(|c| self.column(c)).collect();
         debug_assert_eq!(columns.len(), m);
         let mut odds = vec![0.; m];
         let mut combined = vec![0.; m];

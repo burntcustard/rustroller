@@ -129,12 +129,35 @@ fn best_tree(ll: &[u32], d: &[u32]) -> (u64, bool) {
         .unwrap()
 }
 
-#[derive(Clone)]
 struct Tree {
     bits: u64,
     ll: [u32; LL],
     d: [u32; D],
     short_zeros: bool,
+}
+
+impl Tree {
+    fn new(h: &Histogram, base: u64, ll: [u32; LL], d: [u32; D]) -> Self {
+        let (header, short_zeros) = best_tree(&ll, &d);
+        let bits = base + header + payload(&h.ll, &ll) + payload(&h.d, &d);
+        Self { ll, d, short_zeros, bits }
+    }
+
+    fn consider(&mut self, h: &Histogram, base: u64, ll: [u32; LL], d: [u32; D]) {
+        if ll == self.ll && d == self.d {
+            return;
+        }
+        let candidate = Self::new(h, base, ll, d);
+        if candidate.bits < self.bits {
+            *self = candidate;
+        }
+    }
+
+    fn header_prices(&self) -> [u32; 19] {
+        let (values, nl, nd) = combined(&self.ll, &self.d);
+        let counts = header_runs(&values[..nl + nd], self.short_zeros, |_, _, _| {});
+        lengths(&counts, 7).map(|n| if n == 0 { 7 } else { n })
+    }
 }
 
 // Retain at least two distance codes for older decoders.
@@ -178,25 +201,14 @@ fn payload(counts: &[usize], bits: &[u32]) -> u64 {
 fn dynamic(h: &Histogram) -> Tree {
     debug_assert_eq!(h.ll[256], 1);
     let base = 3 + extra_bits(h);
-    let score = |ll: &[u32; LL], d: &[u32; D]| {
-        let (header, short_zeros) = best_tree(ll, d);
-        (header + base + payload(&h.ll, ll) + payload(&h.d, d), short_zeros)
-    };
-    let ll = lengths(&h.ll, 15);
-    let d = distance_lengths(&h.d);
-    let (bits, short_zeros) = score(&ll, &d);
+    let mut tree = Tree::new(h, base, lengths(&h.ll, 15), distance_lengths(&h.d));
     let mut alt = *h;
     smooth(&mut alt.ll);
     smooth(&mut alt.d);
-    let ll2 = if alt.ll == h.ll { ll } else { lengths(&alt.ll, 15) };
-    let d2 = if alt.d == h.d { d } else { distance_lengths(&alt.d) };
-    if ll2 != ll || d2 != d {
-        let (cost, other) = score(&ll2, &d2);
-        if cost < bits {
-            return Tree { bits: cost, ll: ll2, d: d2, short_zeros: other };
-        }
-    }
-    Tree { bits, ll, d, short_zeros }
+    let ll = if alt.ll == h.ll { tree.ll } else { lengths(&alt.ll, 15) };
+    let d = if alt.d == h.d { tree.d } else { distance_lengths(&alt.d) };
+    tree.consider(h, base, ll, d);
+    tree
 }
 
 // A full Huffman tree of depth D has 2^D slots. Assigning a symbol
@@ -279,18 +291,12 @@ fn refine(h: &Histogram, mut tree: Tree) -> Tree {
     // Try excluding them on the second pass.
     for min in [1, 4] {
         if min == 4 {
-            let (values, nl, nd) = combined(&tree.ll, &tree.d);
-            let counts = header_runs(&values[..nl + nd], tree.short_zeros, |_, _, _| {});
-            price = lengths(&counts, 7).map(|n| if n == 0 { 7 } else { n });
+            price = tree.header_prices();
         }
         let ll = refined_lengths(&h.ll, &price, min, 9);
         let d =
             if h.d.iter().filter(|&&n| n != 0).count() >= 2 { refined_lengths(&h.d, &price, min, 6) } else { tree.d };
-        let (header, short_zeros) = best_tree(&ll, &d);
-        let bits = base + header + payload(&h.ll, &ll) + payload(&h.d, &d);
-        if bits < tree.bits {
-            tree = Tree { ll, d, short_zeros, bits };
-        }
+        tree.consider(h, base, ll, d);
     }
     tree
 }
@@ -404,7 +410,7 @@ impl Decoder {
 
     pub fn fit(&mut self, prefix_len: usize) {
         if prefix_len <= lite::MAX_PREFIX {
-            self.tree = lite::shape(&Histogram::new(&self.tokens), self.tree.clone());
+            lite::shape(&Histogram::new(&self.tokens), &mut self.tree);
         }
     }
 }
@@ -464,9 +470,7 @@ impl Block {
             writer.put(2 + u32::from(last), 3);
             writer.tokens(self.fixed_tokens.as_deref().unwrap_or(&tokens), &FIXED_LL, &FIXED_D);
         } else {
-            writer.put(4 + u32::from(last), 3);
-            writer.header(&tree);
-            writer.tokens(&tokens, &tree.ll, &tree.d);
+            writer.dynamic_block(&tree, &tokens, last);
         }
         debug_assert_eq!(writer.bits(), bits);
         writer
@@ -611,15 +615,19 @@ pub fn payload_bits(page: &[u8]) -> Option<(usize, u64)> {
 }
 
 impl Writer {
+    fn dynamic_block(&mut self, tree: &Tree, tokens: &[Token], last: bool) {
+        self.put(4 + u32::from(last), 3);
+        self.header(tree);
+        self.tokens(tokens, &tree.ll, &tree.d);
+    }
+
     pub fn bits(&self) -> u64 {
         self.out.len() as u64 * 8 + u64::from(self.used)
     }
 
     pub fn finish(mut self, page: &[u8], payload: Option<&Payload>) -> Vec<u8> {
         if let Some(p) = payload {
-            self.put(4, 3);
-            self.header(&p.tree);
-            self.tokens(&p.tokens(page), &p.tree.ll, &p.tree.d);
+            self.dynamic_block(&p.tree, &p.tokens(page), false);
             self.put(3, 3);
             self.tokens(&p.tail, &FIXED_LL, &FIXED_D);
         }
@@ -691,9 +699,7 @@ fn six_bit_payload_cost_and_fallback() {
     let prefix = squeeze::optimal(&page[..end], crate::STEP);
     let decoder = Block::new(&page[..end], prefix, true).decoder;
     let mut writer = Writer::default();
-    writer.put(4, 3);
-    writer.header(&decoder.tree);
-    writer.tokens(&decoder.tokens, &decoder.tree.ll, &decoder.tree.d);
+    writer.dynamic_block(&decoder.tree, &decoder.tokens, false);
     assert_eq!(writer.bits(), decoder.bits());
     let stream = writer.finish(&page, Some(&plan));
     assert_eq!(stream.len() as u64, (decoder.bits() + bits).div_ceil(8));

@@ -50,14 +50,10 @@ export const entries: Entry[] = [
 // measuring Rustroller on an already packed payload or running downloaded scripts in Node.
 async function unpackRoadroller(browser: Browser, source: string) {
   assert(source.startsWith('eval(') && source.endsWith(')'))
-  const page = await browser.newPage({ offline: true })
-  try {
-    const decoded = await page.evaluate<string>(source.slice(4))
-    assert(typeof decoded === 'string' && decoded.length > source.length)
-    return decoded
-  } finally {
-    await page.close()
-  }
+  await using page = await browser.newPage({ offline: true })
+  const decoded = await page.evaluate<string>(source.slice(4))
+  assert(typeof decoded === 'string' && decoded.length > source.length)
+  return decoded
 }
 
 export async function competitionInput(browser: Browser, entry: Entry) {

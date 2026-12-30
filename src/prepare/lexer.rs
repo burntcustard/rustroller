@@ -205,8 +205,6 @@ pub(super) fn tokenize<'a>(input: &'a str, mut emit: impl FnMut(Kind, &'a str, u
     let mut ambiguous = false;
     let mut verbatim = false;
     let mut newline = false;
-    let mut line_start = true;
-    let mut postfix = false;
     let mut i = 0;
 
     while i < input.len() {
@@ -218,7 +216,7 @@ pub(super) fn tokenize<'a>(input: &'a str, mut emit: impl FnMut(Kind, &'a str, u
         // Classic scripts accept <!-- anywhere, but --> only before a line's first token.
         if s.starts_with("//")
             || s.starts_with("<!--")
-            || (line_start && s.starts_with("-->"))
+            || ((newline || previous.is_empty()) && s.starts_with("-->"))
             || (i == 0 && s.starts_with("#!"))
         {
             i += s.find(line_end).unwrap_or(s.len());
@@ -234,8 +232,6 @@ pub(super) fn tokenize<'a>(input: &'a str, mut emit: impl FnMut(Kind, &'a str, u
             // A line terminator inside a block comment also triggers semicolon insertion.
             if s[..n].contains(line_end) {
                 newline = true;
-                line_start = true;
-                postfix = false;
                 if context == Jump || matches!(previous, "return" | "yield") && context == Expression {
                     context = Statement;
                 } else if context == Value {
@@ -255,7 +251,6 @@ pub(super) fn tokenize<'a>(input: &'a str, mut emit: impl FnMut(Kind, &'a str, u
         if newline && !verbatim {
             emit(Kind::Other, "\n", stack.len());
         }
-        line_start = false;
 
         // Keep the ambiguous suffix verbatim, but use the enclosing grammar
         // to scan it for import.meta outside strings, comments and regexes.
@@ -412,8 +407,7 @@ pub(super) fn tokenize<'a>(input: &'a str, mut emit: impl FnMut(Kind, &'a str, u
                     return Err("bundle import.meta before packing: eval cannot access module metadata".into());
                 }
                 "." | "?." => Member,
-                "++" | "--" if !postfix => Expression,
-                "++" | "--" => Value,
+                "++" | "--" if !newline && matches!(context, Value | ControlWord | ForWord) => Value,
                 _ => Expression,
             };
             (n, Kind::Other, next)
@@ -472,7 +466,6 @@ pub(super) fn tokenize<'a>(input: &'a str, mut emit: impl FnMut(Kind, &'a str, u
         newline = false;
         previous_statement = statement;
         context = next;
-        postfix = matches!(context, Value | ControlWord | ForWord);
         binding = kind == Kind::Id && matches!(previous, "let" | "var" | ",") && declarations.last() == Some(&depth);
         modifiers = next_modifiers;
         previous = &s[..n];

@@ -125,7 +125,7 @@ fn dictionary(p: &Prepared, body: &mut String) -> String {
 // Low bits hold the count, upper bits hold the signed prediction.
 // A wider cell accommodates custom counts above the search limit.
 fn count_bits(params: &CompressionParams) -> u32 {
-    if params.model_max_count <= 63 { 6 } else { 15 }
+    if params.context_bytes_per_entry() == 2 { 6 } else { 15 }
 }
 
 fn update_count(params: &CompressionParams) -> String {
@@ -283,7 +283,7 @@ fn mixer(params: &CompressionParams, n: usize) -> (String, String, String) {
     write!(learn, ",ω[ν*{n}+Δ]+=α").unwrap();
 
     // Use the same hash + prefix expression as the prediction table.
-    if params.transition_model && params.history == 3 && params.class_models && !params.lag3_pairs {
+    if params.folded_transitions() {
         let rows = power(15, params.precision);
         let slots = match params.transition_selectors.as_slice() {
             [] => &[0][..],
@@ -489,8 +489,22 @@ fn decoder(params: &CompressionParams, columns: &[Column], len: usize, quotes: &
     (body, init)
 }
 
-/// The payload uses safe six-bit digits. Only the decoder needs name substitution.
+pub(crate) const PAYLOAD_END: &str = "`))";
+
 pub fn render(p: &Prepared, params: &CompressionParams, payload: &str, quotes: &[u8]) -> Result<String, String> {
+    let mut result = decoder_prefix(p, params, quotes, payload.len())?;
+    result.push_str(payload);
+    result.push_str(PAYLOAD_END);
+    Ok(result)
+}
+
+/// The payload uses safe six-bit digits. Only the decoder needs name substitution.
+pub(crate) fn decoder_prefix(
+    p: &Prepared,
+    params: &CompressionParams,
+    quotes: &[u8],
+    payload_len: usize,
+) -> Result<String, String> {
     params.validate()?;
     if p.abbrs.iter().any(|(_, c)| !c.is_ascii()) {
         return Err("invalid decoder abbreviation".to_owned());
@@ -533,12 +547,11 @@ pub fn render(p: &Prepared, params: &CompressionParams, payload: &str, quotes: &
     for (c, id) in order.chars().zip(names.chars()) {
         ids[c as usize & 127] = Some(id);
     }
-    let mut result = String::with_capacity(payload.len() + script.len() + 3);
+    let mut result = String::with_capacity(script.len() + payload_len + PAYLOAD_END.len());
     for c in script.chars() {
         let id = if c.is_ascii() { Some(c) } else { ids[c as usize & 127] };
         result.push(id.ok_or_else(|| format!("unbound decoder variable {c}"))?);
     }
-    write!(result, "{payload}`))").unwrap();
     Ok(result)
 }
 

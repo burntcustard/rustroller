@@ -5,7 +5,7 @@ import { availableParallelism, cpus, hostname } from 'node:os'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { buildCLI, root } from '../tools/cargo.ts'
-import { benchmarkArgs, benchmarkDecoder, freshBuild, type Input } from './build.ts'
+import { benchmarkArgs, benchmarkDecoder, decoderOptions, freshBuild, type Input } from './build.ts'
 import { benchmarkIds, readFixture, readScript } from './fixtures.ts'
 import { checkBrowser, loadSnapshot, mean, median, validate, type Results } from './validate.ts'
 
@@ -14,8 +14,8 @@ const { values, positionals } = parseArgs({
   args: benchmarkArgs().map(arg => arg.replace(/^-0([12])$/, '-O$1')),
   allowPositionals: true,
   options: {
-    runs: string, threads: string, memory: { ...string, short: 'm' }, optimization: { ...string, short: 'O', multiple: true },
-    save: string, compare: string, 'fast-decode': string,
+    ...decoderOptions, optimization: { ...string, short: 'O', multiple: true },
+    runs: string, threads: string, save: string, compare: string,
     browser: { type: 'boolean' }, help: { type: 'boolean', short: 'h' }
   }
 })

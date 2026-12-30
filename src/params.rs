@@ -138,6 +138,10 @@ impl CompressionParams {
         self.predictors().count()
     }
 
+    pub(crate) fn folded_transitions(&self) -> bool {
+        self.history == 3 && self.class_models && self.transition_model && !self.lag3_pairs
+    }
+
     // The default layout combines a 10-bit prediction with a six-bit count.
     // Larger custom counts still fit with the prediction in an Int32Array.
     pub(crate) fn context_bytes_per_entry(&self) -> u64 {
@@ -266,10 +270,7 @@ impl CompressionParams {
 
     fn validate_mixer(&self) -> Result<(), String> {
         if !self.transition_selectors.is_empty()
-            && (!self.class_models
-                || !self.transition_model
-                || self.history != 3
-                || self.lag3_pairs
+            && (!self.folded_transitions()
                 || self.transition_selectors.len() > 3
                 || self.transition_selectors.iter().any(|&i| i as usize >= self.columns()))
         {

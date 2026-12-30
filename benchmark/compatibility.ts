@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { parseArgs } from 'node:util'
 import { chromium, type Browser } from 'playwright-core'
 import { buildCLI } from '../tools/cargo.ts'
-import { benchmarkArgs, benchmarkDecoder, freshBuild } from './build.ts'
+import { benchmarkArgs, benchmarkDecoder, decoderOptions, freshBuild } from './build.ts'
 import { competitionInput, entries } from './competition.ts'
 import { readScript } from './fixtures.ts'
 import { checkInteraction, checkSource } from './validate.ts'
@@ -11,28 +11,24 @@ import { checkInteraction, checkSource } from './validate.ts'
 // Capture either decoder handoff in a separate blank page. Inline event
 // handlers make Rustroller install a classic script instead of using eval.
 async function decode(browser: Browser, packed: string) {
-  const page = await browser.newPage({ offline: true })
-  try {
-    await page.setContent(`<script>
-      function capture(source) { performance.mark("decoded", {detail: source}) }
-      document.currentScript.replaceWith = script => capture(script.text)
-      performance.mark("start");
-      ${packed.replace(/^eval\(/, 'capture(')}
-    </script>`)
-    return await page.evaluate(() => {
-      const marks = performance.getEntriesByName('decoded') as PerformanceMark[]
-      if (marks.length !== 1 || typeof marks[0].detail !== 'string') throw Error('Expected one decoded script')
-      const ms = marks[0].startTime - performance.getEntriesByName('start')[0].startTime
-      return { source: marks[0].detail as string, ms }
-    })
-  } finally {
-    await page.close()
-  }
+  await using page = await browser.newPage({ offline: true })
+  await page.setContent(`<script>
+    function capture(source) { performance.mark("decoded", {detail: source}) }
+    document.currentScript.replaceWith = script => capture(script.text)
+    performance.mark("start");
+    ${packed.replace(/^eval\(/, 'capture(')}
+  </script>`)
+  return await page.evaluate(() => {
+    const marks = performance.getEntriesByName('decoded') as PerformanceMark[]
+    if (marks.length !== 1 || typeof marks[0].detail !== 'string') throw Error('Expected one decoded script')
+    const ms = marks[0].startTime - performance.getEntriesByName('start')[0].startTime
+    return { source: marks[0].detail as string, ms }
+  })
 }
 
 const { positionals: selected, values } = parseArgs({
   args: benchmarkArgs(),
-  options: { 'fast-decode': { type: 'string' }, memory: { type: 'string', short: 'm' } },
+  options: decoderOptions,
   allowPositionals: true
 })
 const decoder = benchmarkDecoder(values)

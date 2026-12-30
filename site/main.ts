@@ -29,27 +29,31 @@ function reset() {
   memory.placeholder = fastDecode.checked ? 'Auto' : '1024'
   zipLimit.parentElement!.hidden = !fastDecode.checked
   zipLimit.placeholder = memory.value ? 'None' : '13312'
-  document.querySelector('#input-size')!.textContent = size(input.value)
-  example.disabled = !!input.value
-  reuse.disabled = !lastParams || params.value === lastParams
+  reuse.disabled = !!worker || !lastParams || params.value === lastParams
 }
 
-function stop() {
+function inputChanged() {
+  document.querySelector('#input-size')!.textContent = size(input.value)
+  example.disabled = !!input.value
+  reset()
+}
+
+function setWorker(next?: Worker) {
   worker?.terminate()
-  worker = undefined
   clearInterval(timer)
-  pack.textContent = 'Pack HTML'
-  pack.classList.add('primary')
-  input.readOnly = params.readOnly = memory.readOnly = zipLimit.readOnly = false
-  fastDecode.disabled = clear.disabled = false
+  worker = next
+  input.readOnly = params.readOnly = memory.readOnly = zipLimit.readOnly = !!worker
+  fastDecode.disabled = clear.disabled = !!worker
+  pack.textContent = worker ? 'Cancel' : 'Pack HTML'
+  pack.classList.toggle('primary', !worker)
   reset()
 }
 
 function start() {
-  reset()
   if (!input.reportValidity() || !memory.reportValidity() || (fastDecode.checked && !zipLimit.reportValidity())) return
 
-  worker = new Worker(workerURL)
+  const job = new Worker(workerURL)
+  setWorker(job)
   const started = performance.now()
 
   function elapsed() {
@@ -62,16 +66,12 @@ function start() {
   clock.ariaHidden = 'true'
   message.append(clock)
   timer = window.setInterval(() => { clock.textContent = ' ' + elapsed() }, 100)
-  input.readOnly = params.readOnly = memory.readOnly = zipLimit.readOnly = true
-  fastDecode.disabled = clear.disabled = reuse.disabled = true
-  pack.textContent = 'Cancel'
-  pack.classList.remove('primary')
-  worker.onerror = () => {
-    stop()
+  job.onerror = () => {
+    setWorker()
     error.textContent = 'Could not run Rustroller. Reload the page and try again.'
   }
-  worker.onmessage = ({ data }) => {
-    stop()
+  job.onmessage = ({ data }) => {
+    setWorker()
     if (data.error) {
       error.textContent = data.error
       return
@@ -91,7 +91,7 @@ function start() {
     }
     download.scrollIntoView({ block: 'nearest' })
   }
-  worker.postMessage({
+  job.postMessage({
     html: input.value,
     memoryMB: memory.valueAsNumber || undefined,
     fastDecode: fastDecode.checked,
@@ -100,7 +100,8 @@ function start() {
   })
 }
 
-for (const field of [input, memory, fastDecode, zipLimit, params]) field.oninput = reset
+input.oninput = inputChanged
+for (const field of [memory, fastDecode, zipLimit, params]) field.oninput = reset
 
 input.ondragover = event => {
   if (!event.dataTransfer?.types.includes('Files')) return
@@ -127,7 +128,7 @@ input.ondrop = async event => {
   input.readOnly = pack.disabled = example.disabled = true
   try {
     input.value = await file.text()
-    reset()
+    inputChanged()
     input.focus()
   } catch {
     error.textContent = 'Could not read ' + file.name + '.'
@@ -157,12 +158,12 @@ example.onclick = () => {
     title.textContent += '!'
   }
 </script>`
-  reset()
+  inputChanged()
   input.focus()
 }
 
-pack.onclick = () => worker ? stop() : start()
-reset()
+pack.onclick = () => worker ? setWorker() : start()
+inputChanged()
 
 function startLocal(source: string, version: string) {
   document.querySelector('#version')!.textContent = version

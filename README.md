@@ -2,7 +2,7 @@
 
 Rustroller packs HTML and JavaScript into a tiny ZIP file for competitions like [Js13kGames](https://Js13kGames.com/). It is a heavily modified port of [Roadroller+, a custom fork](https://github.com/burntcustard/roadroller/tree/85f46f296b122648d997a7c015306164153916d0) of the original [Roadroller](https://github.com/lifthrasiir/roadroller) by [Kang Seonghoon](https://github.com/lifthrasiir), plus a modified version of [zopfli-rs](https://github.com/zopfli-rs/zopfli) by [Carol Nichols](https://github.com/carols10cents) and other [contributors](https://github.com/zopfli-rs/zopfli/graphs/contributors).
 
-Rustroller integrates [Zopfli](vendor/zopfli/README.md#how-it-works) into its search so it can compare complete ZIP files. Across [six Js13kGames entries](#benchmarks), the default settings produced [15% smaller ZIP files](#zip-size), [206% faster build times](#build-time) and [21% shorter decode times](#decode-time) on average compared with Roadroller.
+Rustroller integrates [Zopfli](vendor/zopfli/README.md#how-it-works) into its search so it can compare complete ZIP files. Across [six Js13kGames entries](#benchmarks), the default settings produced [15% smaller ZIP files](#zip-size), [222% faster build times](#build-time) and [21% shorter decode times](#decode-time) on average compared with Roadroller.
 
 ## Usage
 
@@ -132,7 +132,7 @@ We compared Rustroller, Roadroller and Roadroller+ on an Intel Core Ultra X7 358
 
 Each point shows a Unicorn Mining Co build. Roadroller and Roadroller+ used [10 advzip iterations](benchmark/README.md#roadroller-comparisons) after each search and 8,000 for Optimized rebuilds.
 
-![ZIP size and build time for Unicorn Mining Co. The linear time axis skips 25–135 s and 145–295 s. Rustroller produced 11,847 bytes in 0.86 s at -O1, 11,826 bytes in 19.68 s at -O2 and 11,807 bytes in 300 s at -OO. With `--fast-decode` it produced 12,027 bytes in 0.83 s, 11,983 bytes in 19.68 s and 11,936 bytes in 300 s, respectively. Optimized rebuilds produced 11,805 bytes in 0.08 s by default and 11,935 bytes in 0.06 s with `--fast-decode`.](benchmark/unicorn-mining-co.svg)
+![ZIP size and build time for Unicorn Mining Co. The linear time axis skips 25–135 s and 145–295 s. Rustroller produced 11,847 bytes in 0.84 s at -O1, 11,824 bytes in 19.67 s at -O2 and 11,807 bytes in 300 s at -OO. With `--fast-decode` it produced 12,027 bytes in 0.97 s, 11,983 bytes in 19.68 s and 11,936 bytes in 300 s, respectively. Optimized rebuilds produced 11,805 bytes in 0.08 s by default and 11,935 bytes in 0.07 s with `--fast-decode`.](benchmark/unicorn-mining-co.svg)
 
 ### ZIP size
 
@@ -142,9 +142,9 @@ ZIP size includes the HTML, packed script, decoder and ZIP headers. With default
 
 ### Build time
 
-Build time includes a fresh search and ZIP creation. Rustroller achieved [210% faster build times](benchmark/README.md#build-time-by-packer) than Roadroller on average across runs with and without `--fast-decode`.
+Build time includes a fresh search and ZIP creation. Rustroller achieved [203% faster build times](benchmark/README.md#build-time-by-packer) than Roadroller on average across runs with and without `--fast-decode`.
 
-![Build times for six Js13kGames entries. Rustroller averaged 761–862 ms per game across the five-run medians with and without `--fast-decode`. The modes differed by 24 ms on average. Roadroller took 2,109–3,385 ms and Roadroller+ took 4,384–7,166 ms.](benchmark/build-time.svg)
+![Build times for six Js13kGames entries. Rustroller averaged 767–907 ms per game across the five-run medians with and without `--fast-decode`. The two timing sessions differed by 98 ms on average. Roadroller took 2,109–3,385 ms and Roadroller+ took 4,384–7,166 ms.](benchmark/build-time.svg)
 
 ### Decode time
 
