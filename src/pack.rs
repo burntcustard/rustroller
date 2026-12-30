@@ -10,7 +10,10 @@ use crate::{
     score::{Pass, Scored, parallel, score},
 };
 use serde::Serialize;
-use std::sync::{Arc, atomic::AtomicBool};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 
 /// Search effort for a fresh build. Saved compression parameters bypass the search.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -156,7 +159,7 @@ impl Page<'_> {
             }
             let result = self.rebuild(params, thread_limit)?;
             return match auto {
-                Some(limit) => self.choose_decoder(result, limit, thread_limit),
+                Some(limit) => self.choose_decoder(result, limit, thread_limit, || false),
                 None => Ok(result),
             };
         }
@@ -168,14 +171,15 @@ impl Page<'_> {
         #[cfg(not(target_arch = "wasm32"))]
         let start = std::time::Instant::now();
 
+        let stopped = || options.optimization != Optimization::Fast && options.stop.load(Ordering::Relaxed);
         let mut result = self.opening(max_memory_mb, fast_decode, thread_limit)?;
         if let Some(limit) = auto {
-            result = self.choose_decoder(result, limit, thread_limit)?;
+            result = self.choose_decoder(result, limit, thread_limit, stopped)?;
             // A model tuned for a tiny table can miss a target that the
             // ordinary search meets. Give that search a chance before warning.
-            if result.zip.len() > limit {
+            if result.zip.len() > limit && !stopped() {
                 let regular = self.opening(DEFAULT_MEMORY_MB, false, thread_limit)?;
-                let alternative = self.choose_decoder(regular, limit, thread_limit)?;
+                let alternative = self.choose_decoder(regular, limit, thread_limit, stopped)?;
                 if alternative.zip.len() < result.zip.len() {
                     result = alternative;
                 }
@@ -184,12 +188,26 @@ impl Page<'_> {
         #[cfg(not(target_arch = "wasm32"))]
         if options.optimization != Optimization::Fast {
             let opening_size = result.zip.len();
-            let refined = crate::refine::search(self, options, thread_limit.min(16), result, start)?;
+            // A stopped decoder sweep already has a verified ZIP. Avoid
+            // starting even the first rebuild of the extended search.
+            if auto.is_none() || !stopped() {
+                result = crate::refine::search(self, options, thread_limit.min(16), result, start)?;
+            }
             // Improved parameters may now fit a faster layout.
-            return match auto {
-                Some(limit) if refined.zip.len() < opening_size => self.choose_decoder(refined, limit, thread_limit),
-                _ => Ok(refined),
-            };
+            if let Some(limit) = auto
+                && result.zip.len() < opening_size
+                && !stopped()
+            {
+                result = self.choose_decoder(result, limit, thread_limit, stopped)?;
+            }
+            // Extended searches report one release candidate, even when the winner
+            // came from an offset sweep with multiple checkpoints.
+            let scores = &mut result.scores;
+            scores.screen = None;
+            scores.winner = 0;
+            scores.sizes = vec![Some(result.zip.len())];
+            scores.release.winner = 0;
+            scores.release.sizes = scores.sizes.clone();
         }
         Ok(result)
     }

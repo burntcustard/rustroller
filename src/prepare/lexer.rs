@@ -15,11 +15,11 @@ pub(super) enum Kind {
 
 #[derive(PartialEq)]
 enum Group {
-    Parens { method: Function, async_arrow: bool },
+    Parens { async_arrow: bool },
     Parameters(Function),
     Control,
     ForHeader,
-    Brackets(Function),
+    Brackets(Option<Function>),
     Block,
     Object,
     Function(Function),
@@ -55,6 +55,7 @@ enum Context {
     ControlWord,
     ForWord,
     Member,
+    Property,
     Import,
     Value,
 }
@@ -154,6 +155,20 @@ fn identifier(s: &str, flags: bool) -> usize {
         }
     }
     i
+}
+
+// After a complete value, calls, indexing, tagged templates and binary
+// operators can continue on a new line. Postfix ++ and -- cannot.
+fn starts_statement(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    match punct(bytes) {
+        Some(n) => match &s[..n] {
+            "{" | "++" | "--" | "!" | "~" => true,
+            "." => bytes.get(1).is_some_and(u8::is_ascii_digit),
+            _ => false,
+        },
+        None => !s.starts_with('`') && !matches!(&s[..identifier(s, false)], "in" | "instanceof"),
+    }
 }
 
 fn regex(s: &str) -> Option<usize> {
@@ -269,19 +284,19 @@ pub(super) fn tokenize<'a>(input: &'a str, mut emit: impl FnMut(Kind, &'a str, u
             None
         };
 
-        // Expression-bodied arrows end at their enclosing delimiter. Groups
-        // inside the expression, including ternary arms, shield their own delimiters.
+        // A delimiter or an inserted semicolon ends an expression-bodied
+        // arrow. Nested groups and ternary arms shield their own delimiters.
+        let statement = context == Statement || newline && context == Value && starts_statement(s);
         if previous == "=>" && c != '{' {
             stack.push(Group::Arrow(modifiers));
         }
-        if matches!(c, ',' | ';' | ')' | ']' | '}' | ':') {
+        if statement || matches!(c, ',' | ';' | ')' | ']' | '}' | ':') {
             while matches!(stack.last(), Some(Group::Arrow(_))) {
                 stack.pop();
             }
         }
 
         let depth = stack.len();
-        let statement = context == Statement || newline && context == Value;
         // A comma can introduce another bare binding only within a declaration
         // at the same depth. In a sequence expression the next slash can divide.
         if declarations.last() == Some(&depth)
@@ -289,8 +304,15 @@ pub(super) fn tokenize<'a>(input: &'a str, mut emit: impl FnMut(Kind, &'a str, u
         {
             declarations.pop();
         }
-        // Carry method modifiers across a name (including [expressions])
-        // and the parameter list. They only take effect at a body or arrow.
+        // Keywords can name methods. Only treat a name as a key at the
+        // start of a member or after a modifier, never in its initializer.
+        let property = context == Property
+            || match stack.last() {
+                Some(Group::Object) => matches!(previous, "{" | ","),
+                Some(Group::Class { .. }) => statement,
+                _ => false,
+            };
+        let name = if property { Property } else { Value };
         let mut next_modifiers = match previous {
             "async" if !newline => Function { asynchronous: true, ..Function::default() },
             "*" => Function { generator: true, ..modifiers },
@@ -299,7 +321,7 @@ pub(super) fn tokenize<'a>(input: &'a str, mut emit: impl FnMut(Kind, &'a str, u
         let (n, kind, next) = if let Some(n) = pattern {
             (n, Kind::Regex, Value)
         } else if c == '\'' || c == '"' {
-            (quoted(bytes, bytes[0]).ok_or_else(error)?, Kind::Quoted(c), Value)
+            (quoted(bytes, bytes[0]).ok_or_else(error)?, Kind::Quoted(c), name)
         } else if c == '`' || (c == '}' && stack.last() == Some(&Group::Interpolation)) {
             let n = quoted(bytes, b'`').ok_or_else(error)?;
             if c == '}' {
@@ -312,23 +334,23 @@ pub(super) fn tokenize<'a>(input: &'a str, mut emit: impl FnMut(Kind, &'a str, u
                 (n, Kind::Raw, Value)
             }
         } else if c.is_ascii_digit() || (c == '.' && bytes.get(1).is_some_and(u8::is_ascii_digit)) {
-            (number(bytes), Kind::Number, Value)
+            (number(bytes), Kind::Number, name)
         } else if let Some(n) = punct(bytes) {
             let next = match &s[..n] {
                 "(" => {
                     stack.push(match context {
                         FunctionHead(f) => Group::Parameters(f),
+                        Property => Group::Parameters(modifiers),
                         ForWord => Group::ForHeader,
                         ControlWord => Group::Control,
-                        _ => Group::Parens { method: modifiers, async_arrow: previous == "async" && !newline },
+                        _ => Group::Parens { async_arrow: previous == "async" && !newline },
                     });
                     Expression
                 }
                 ")" => match stack.pop() {
                     Some(Group::ForHeader | Group::Control) => Statement,
                     Some(Group::Parameters(f)) => FunctionBody(f),
-                    Some(Group::Parens { method, async_arrow: arrow }) => {
-                        next_modifiers = method;
+                    Some(Group::Parens { async_arrow: arrow }) => {
                         async_arrow = arrow;
                         Value
                     }
@@ -336,14 +358,15 @@ pub(super) fn tokenize<'a>(input: &'a str, mut emit: impl FnMut(Kind, &'a str, u
                 },
 
                 "[" => {
-                    stack.push(Group::Brackets(next_modifiers));
+                    stack.push(Group::Brackets(property.then_some(next_modifiers)));
                     Expression
                 }
                 "]" => match stack.pop() {
-                    Some(Group::Brackets(f)) => {
+                    Some(Group::Brackets(Some(f))) => {
                         next_modifiers = f;
-                        Value
+                        Property
                     }
+                    Some(Group::Brackets(None)) => Value,
                     _ => return Err(error()),
                 },
 
@@ -355,7 +378,7 @@ pub(super) fn tokenize<'a>(input: &'a str, mut emit: impl FnMut(Kind, &'a str, u
                             stack.pop();
                             Group::Class { expression }
                         }
-                        _ if previous == "=>" || previous == ")" && context == Value => Group::Function(modifiers),
+                        _ if previous == "=>" => Group::Function(modifiers),
                         Expression => Group::Object,
                         _ => Group::Block,
                     };
@@ -395,6 +418,7 @@ pub(super) fn tokenize<'a>(input: &'a str, mut emit: impl FnMut(Kind, &'a str, u
                 ":" if stack.last() != Some(&Group::Object) => Statement,
                 "*" => match context {
                     FunctionHead(f) => FunctionHead(Function { generator: true, ..f }),
+                    _ if property => Property,
                     _ => Expression,
                 },
                 ";" => {
@@ -419,6 +443,7 @@ pub(super) fn tokenize<'a>(input: &'a str, mut emit: impl FnMut(Kind, &'a str, u
             }
 
             let next = match &s[..n] {
+                _ if property => Property,
                 _ if context == Member => Value,
                 _ if context == Jump => Expression,
                 "extends" if let ClassHead { expression } = context => {
@@ -449,7 +474,7 @@ pub(super) fn tokenize<'a>(input: &'a str, mut emit: impl FnMut(Kind, &'a str, u
                 "break" | "continue" => Jump,
                 word @ ("await" | "yield") => {
                     let function = stack.iter().rev().find_map(|group| match group {
-                        Group::Function(f) | Group::Arrow(f) => Some(*f),
+                        Group::Parameters(f) | Group::Function(f) | Group::Arrow(f) => Some(*f),
                         _ => None,
                     });
                     if function.is_some_and(|f| f.keyword(word)) { Expression } else { Value }

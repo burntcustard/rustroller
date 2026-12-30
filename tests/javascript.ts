@@ -66,6 +66,12 @@ const cases = {
   newline: 'let x\n/a  b/.test(x)',
   division: 'var await=6;var n=await/(3/2);"import";n',
   regex: 'function f(){} /import.meta/.test("x");async function g(){await /import.meta/.test("x")}',
+  parameters: 'async function outer(){function inner(await,x=await/2){return x}return inner(6)}',
+  generatorParameters: 'function* outer(){function inner(yield,x=yield/2){return x}return inner(6)}',
+  arrowEnd: 'async function f(){let g=()=>0\nawait /import.meta/.test("x")}',
+  nestedArrows: 'function* f(){const g=()=>()=>0/*\n*/yield /import.meta/.test("x")}',
+  keywordMethod: 'const o={async catch(){await /import.meta/.test("x")}}',
+  methodParameters: 'async function f(){return {switch(await,x=await/2){return await/2+x}}}',
   context: 'for(let c of /a +b/.source)c;"0" in /a +b/.exec("a b");class A{#x=3;get(){return this.#x/2}}',
   literals: 'let café=1n,𝔘=café;[String.raw`☕${𝔘}\0abcd🚀\\``,/π\'/u.source,1e999]',
   overlaps: 'let asteroid="asteroid",asteroidCount=1;String.raw`asteroidCount }}} \u{1f680} asteroid`;/asteroid/.test(asteroid)',
@@ -88,6 +94,10 @@ try {
 
   writeParams({ numAbbreviations: 110, wordModel: true, mixerBias: true })
   for (const [name, input] of Object.entries(cases)) validate(name, input, pack(input))
+
+  // Acorn rejects a regex immediately after yield in a generator method.
+  const generator = 'const o={*switch(){yield /import.meta/}};o.switch().next().value.source'
+  assert.equal(runInNewContext(pack(generator)), 'import.meta')
 
   // Successors must remember the decoded byte even without the word or quote models.
   const numbers = 'let x=1;x+=x+1;x+=x+2;x+=x+1'

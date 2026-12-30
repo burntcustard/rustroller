@@ -419,6 +419,21 @@ fn finish_scores_every_offset_and_replays_the_winner() {
     let mut automatic = BuildOptions { zip_limit: Some(1), threads: 4, ..Default::default() };
     let smallest = pack_html(source, &automatic).unwrap();
     assert!(!smallest.scores.rounds.is_empty());
+
+    // The opening ZIP is ready even if cancellation precedes the first
+    // layout batch. A missed target must not start a fallback search.
+    let stopped = BuildOptions { optimization: Optimization::Infinite, zip_limit: Some(1), ..Default::default() };
+    stopped.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    let interrupted = pack_html(source, &stopped).unwrap();
+    let first = BuildOptions { max_memory_mb: Some(32), fast_decode: true, ..Default::default() };
+    let opening = pack_html(source, &first).unwrap();
+    assert_eq!(interrupted.zip, opening.zip);
+    assert_eq!(interrupted.params, opening.params);
+    assert_eq!(interrupted.scores.rounds.len(), opening.scores.rounds.len());
+    assert_eq!(interrupted.scores.sizes, [Some(opening.zip.len())]);
+    assert_eq!(interrupted.scores.release.sizes, interrupted.scores.sizes);
+    assert!(interrupted.scores.screen.is_none());
+
     automatic.params = Some(smallest.params.clone());
     automatic.threads = 1;
     let replay = pack_html(source, &automatic).unwrap();

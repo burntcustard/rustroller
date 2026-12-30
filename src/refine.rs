@@ -1005,16 +1005,8 @@ pub(crate) fn search(
         winner
     };
 
-    // Extended searches report one release candidate, even when the winner
-    // came from an offset sweep with multiple checkpoints.
     rounds.push(refinement);
-    let scores = &mut result.scores;
-    scores.rounds = rounds;
-    scores.screen = None;
-    scores.winner = 0;
-    scores.sizes = vec![Some(result.zip.len())];
-    scores.release.winner = 0;
-    scores.release.sizes = scores.sizes.clone();
+    result.scores.rounds = rounds;
     Ok(result)
 }
 
