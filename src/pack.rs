@@ -32,11 +32,24 @@ pub struct BuildOptions {
     pub stop: Arc<AtomicBool>,
     /// Reuse saved compression parameters or search for them when omitted.
     pub params: Option<CompressionParams>,
+    /// Choose a decoder and budget for faster decoding. An explicit memory
+    /// budget forces the fast decoder at that budget.
+    pub fast_decode: bool,
+    /// Target size of the complete ZIP in bytes. Setting a target enables
+    /// fast decoding. Automatic selection defaults to 13,312 bytes.
+    pub zip_limit: Option<usize>,
     /// Budget for prediction cells in decimal MB (default 1024).
     /// Successor storage and padding can make the decoder's array larger.
     pub max_memory_mb: Option<u32>,
     /// Maximum worker threads. Zero selects up to 16 based on available CPUs.
     pub threads: usize,
+}
+
+impl BuildOptions {
+    /// The effective ZIP target. Fixed budgets have no implicit size limit.
+    pub fn zip_target(&self) -> Option<usize> {
+        self.zip_limit.or_else(|| (self.fast_decode && self.max_memory_mb.is_none()).then_some(13_312))
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -125,14 +138,25 @@ impl Page<'_> {
             _ => return Err("expected 0-256 threads".into()),
         };
 
-        let max_memory_mb = options.max_memory_mb.unwrap_or(DEFAULT_MEMORY_MB);
+        let target = options.zip_target();
+        if target == Some(0) {
+            return Err("expected a positive ZIP limit".into());
+        }
+        let auto = target.filter(|_| options.max_memory_mb.is_none());
+        let max_memory_mb = options.max_memory_mb.unwrap_or(if auto.is_some() { 32 } else { DEFAULT_MEMORY_MB });
+        let fast_decode = options.fast_decode || target.is_some();
         if let Some(mut params) = options.params.clone() {
+            params.fast_decode = fast_decode;
             // Recalculate the context width when a rebuild changes the memory budget.
-            if max_memory_mb != params.max_memory_mb {
+            if auto.is_some() || max_memory_mb != params.max_memory_mb {
                 params.max_memory_mb = max_memory_mb;
                 params.context_bits = 0;
             }
-            return self.rebuild(params, thread_limit);
+            let result = self.rebuild(params, thread_limit)?;
+            return match auto {
+                Some(limit) => self.choose_decoder(result, limit, thread_limit),
+                None => Ok(result),
+            };
         }
 
         #[cfg(target_arch = "wasm32")]
@@ -142,13 +166,40 @@ impl Page<'_> {
         #[cfg(not(target_arch = "wasm32"))]
         let start = std::time::Instant::now();
 
-        let initial = CompressionParams::initial_search(max_memory_mb);
+        let mut result = self.opening(max_memory_mb, fast_decode, thread_limit)?;
+        if let Some(limit) = auto {
+            result = self.choose_decoder(result, limit, thread_limit)?;
+            // A model tuned for a tiny table can miss a target that the
+            // ordinary search meets. Give that search a chance before warning.
+            if result.zip.len() > limit {
+                let regular = self.opening(DEFAULT_MEMORY_MB, false, thread_limit)?;
+                let alternative = self.choose_decoder(regular, limit, thread_limit)?;
+                if alternative.zip.len() < result.zip.len() {
+                    result = alternative;
+                }
+            }
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if options.optimization != Optimization::Fast {
+            let opening_size = result.zip.len();
+            let refined = crate::refine::search(self, options, thread_limit.min(16), result, start)?;
+            // Improved parameters may now fit a faster layout.
+            return match auto {
+                Some(limit) if refined.zip.len() < opening_size => self.choose_decoder(refined, limit, thread_limit),
+                _ => Ok(refined),
+            };
+        }
+        Ok(result)
+    }
+
+    fn opening(&self, max_memory_mb: u32, fast_decode: bool, thread_limit: usize) -> Result<BuildResult, String> {
+        let initial = CompressionParams { fast_decode, ..CompressionParams::initial_search(max_memory_mb) };
         let mut search = discover(self, initial, thread_limit)?;
         // A separate payload block lets all offsets share the compressed
         // decoder. Otherwise every offset costs a whole-page ZIP search.
         let f = &search.finalists[0];
         let html = self.render(&f.input, &f.params, &f.masses, &f.quotes)?;
-        let result = if zopfli::payload(html.as_bytes()).is_some() {
+        if zopfli::payload(html.as_bytes()).is_some() {
             // Preserve the original order for ties. Every refinement has
             // to beat the complete ZIPs of all earlier candidates.
             let extra = refine_fast(self, f, thread_limit)?;
@@ -156,12 +207,7 @@ impl Page<'_> {
             self.finish::<257>(search, thread_limit)
         } else {
             self.finish::<33>(search, thread_limit)
-        }?;
-        #[cfg(not(target_arch = "wasm32"))]
-        if options.optimization != Optimization::Fast {
-            return crate::refine::search(self, options, thread_limit.min(16), result, start);
         }
-        Ok(result)
     }
 
     // Score contenders with the same parse search used for saved parameters.

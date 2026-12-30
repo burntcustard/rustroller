@@ -12,6 +12,9 @@ use std::{
 
 const HELP: &str = "rustroller index.html [options]
 
+  -f, --fast-decode [B] Set a ZIP target in bytes for faster decoding (default 13,312)
+                        With -m, force the fast decoder and omit the default limit
+                        Write the ZIP and warn if it exceeds the limit
   -h, --help            Show usage and options, then exit
   -m, --memory <MB>     Limit space for prediction cells (default 1024 decimal MB)
                         Successor storage and padding can make the array larger
@@ -37,13 +40,17 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 struct Arguments {
     input: String,
     flags: HashMap<&'static str, String>,
+    fast_decode: bool,
+    zip_limit: Option<usize>,
     optimization: Optimization,
 }
 
 fn arguments() -> Result<Option<Arguments>> {
-    let mut args = std::env::args().skip(1);
+    let mut args = std::env::args().skip(1).peekable();
     let mut flags = HashMap::new();
     let mut input = None;
+    let mut fast_decode = false;
+    let mut zip_limit = None;
     let mut optimization = None;
     let mut literal = false;
 
@@ -74,6 +81,24 @@ fn arguments() -> Result<Option<Arguments>> {
                 literal = true;
                 continue;
             }
+            "-f" | "--fast-decode" => {
+                if fast_decode {
+                    return Err("duplicate --fast-decode".into());
+                }
+                fast_decode = true;
+                // Leave filenames and flags for the main loop. Use -- before an all-digit filename.
+                let digits = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
+                if let Some(limit) = value.or_else(|| args.next_if(|arg| digits(arg))) {
+                    zip_limit = Some(
+                        limit
+                            .parse::<usize>()
+                            .ok()
+                            .filter(|&n| n > 0 && digits(&limit))
+                            .ok_or("--fast-decode expects a positive whole number of ZIP bytes")?,
+                    );
+                }
+                continue;
+            }
             "-h" | "--help" if value.is_none() => {
                 println!("{HELP}");
                 return Ok(None);
@@ -98,7 +123,13 @@ fn arguments() -> Result<Option<Arguments>> {
         }
     }
 
-    Ok(Some(Arguments { input: input.ok_or(HELP)?, flags, optimization: optimization.unwrap_or_default() }))
+    Ok(Some(Arguments {
+        input: input.ok_or(HELP)?,
+        flags,
+        fast_decode,
+        zip_limit,
+        optimization: optimization.unwrap_or_default(),
+    }))
 }
 
 fn read_params(path: &Path) -> Result<Option<CompressionParams>> {
@@ -228,7 +259,7 @@ fn distinct<'a>(files: impl Iterator<Item = &'a Path>) -> Result<()> {
 }
 
 fn run() -> Result<()> {
-    let Some(Arguments { input, flags, optimization }) = arguments()? else { return Ok(()) };
+    let Some(Arguments { input, flags, fast_decode, zip_limit, optimization }) = arguments()? else { return Ok(()) };
     let path = |k: &str| flags.get(k).map(String::as_str);
     let dir = Path::new(&input).parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     let params_path = dir.join("rustroller.json");
@@ -246,6 +277,8 @@ fn run() -> Result<()> {
     }
     let options = BuildOptions {
         params,
+        fast_decode,
+        zip_limit,
         max_memory_mb,
         threads: number("--threads")?.unwrap_or(0) as usize,
         optimization,
@@ -321,14 +354,21 @@ fn run() -> Result<()> {
         }
     }
 
-    let summary = json!({
+    let zip_limit = options.zip_target();
+    let over_limit = zip_limit.map_or(0, |limit| result.zip.len().saturating_sub(limit));
+    let mut summary = json!({
         "encoder":"rust","scorer":"rust","threads":result.threads,"candidates":scores.sizes.len(),
         "finalists":scores.sizes.iter().flatten().count(),"finishMicros":scores.finish_micros,
         "selectedIterations":result.selected_iterations,"memoryMB":params.max_memory_mb,"contextBytes":params.context_bytes(),
-        "probes":scores.rounds.iter().map(|r|r.sizes.len()).sum::<usize>(),
+        "fastDecode":params.fast_decode,"probes":scores.rounds.iter().map(|r|r.sizes.len()).sum::<usize>(),
+        "zipLimit":zip_limit,"overLimitBytes":over_limit,
         "scriptBytes":result.script_bytes,"zipBytes":result.zip.len(),
         "ansOffset":params.ans_offset,"keptFirst":scores.release.kept_first
     });
+    if over_limit > 0 {
+        let unit = if over_limit == 1 { "byte" } else { "bytes" };
+        summary["warning"] = json!(format!("ZIP exceeds the limit by {over_limit} {unit}."));
+    }
     eprintln!("{summary}");
     Ok(())
 }

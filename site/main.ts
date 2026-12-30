@@ -1,5 +1,7 @@
 const input = document.querySelector<HTMLTextAreaElement>('#input')!
 const memory = document.querySelector<HTMLInputElement>('#memory')!
+const fastDecode = document.querySelector<HTMLInputElement>('#fast-decode')!
+const zipLimit = document.querySelector<HTMLInputElement>('#zip-limit')!
 const params = document.querySelector<HTMLTextAreaElement>('#params')!
 const pack = document.querySelector<HTMLButtonElement>('#pack')!
 const example = document.querySelector<HTMLButtonElement>('#example')!
@@ -14,8 +16,8 @@ let worker: Worker | undefined
 let timer: number
 let lastParams = ''
 
-function size(value: string | Blob) {
-  const bytes = typeof value === 'string' ? new TextEncoder().encode(value).length : value.size
+function size(value: string | number) {
+  const bytes = typeof value === 'string' ? new TextEncoder().encode(value).length : value
   return bytes.toLocaleString('en-GB') + (bytes === 1 ? ' byte' : ' bytes')
 }
 
@@ -24,6 +26,9 @@ function reset() {
   download.removeAttribute('href')
   download.ariaDisabled = 'true'
   message.textContent = error.textContent = ''
+  memory.placeholder = fastDecode.checked ? 'Auto' : '1024'
+  zipLimit.parentElement!.hidden = !fastDecode.checked
+  zipLimit.placeholder = memory.value ? 'None' : '13312'
   document.querySelector('#input-size')!.textContent = size(input.value)
   example.disabled = !!input.value
   reuse.disabled = !lastParams || params.value === lastParams
@@ -35,14 +40,14 @@ function stop() {
   clearInterval(timer)
   pack.textContent = 'Pack HTML'
   pack.classList.add('primary')
-  input.readOnly = params.readOnly = memory.readOnly = false
-  clear.disabled = false
+  input.readOnly = params.readOnly = memory.readOnly = zipLimit.readOnly = false
+  fastDecode.disabled = clear.disabled = false
   reset()
 }
 
 function start() {
   reset()
-  if (!input.reportValidity() || !memory.reportValidity()) return
+  if (!input.reportValidity() || !memory.reportValidity() || (fastDecode.checked && !zipLimit.reportValidity())) return
 
   worker = new Worker(workerURL)
   const started = performance.now()
@@ -57,8 +62,8 @@ function start() {
   clock.ariaHidden = 'true'
   message.append(clock)
   timer = window.setInterval(() => { clock.textContent = ' ' + elapsed() }, 100)
-  input.readOnly = params.readOnly = memory.readOnly = true
-  clear.disabled = reuse.disabled = true
+  input.readOnly = params.readOnly = memory.readOnly = zipLimit.readOnly = true
+  fastDecode.disabled = clear.disabled = reuse.disabled = true
   pack.textContent = 'Cancel'
   pack.classList.remove('primary')
   worker.onerror = () => {
@@ -76,13 +81,26 @@ function start() {
     reuse.disabled = true
     download.href = URL.createObjectURL(data.zip)
     download.ariaDisabled = 'false'
-    message.textContent = 'ZIP: ' + size(data.zip) + '\nPacked in ' + elapsed()
+    const mode = data.fastDecode ? 'Fast' : 'Regular'
+    message.textContent = 'ZIP: ' + size(data.zip.size) + '\n' + mode + ' decoder, ' +
+      data.memoryMB.toLocaleString('en-GB') + ' MB budget\nPacked in ' + elapsed()
+    if (data.zipLimit !== null && data.zip.size > data.zipLimit) {
+      const warning = document.createElement('strong')
+      warning.textContent = '\n' + size(data.zip.size - data.zipLimit) + ' over the ZIP target'
+      message.append(warning)
+    }
     download.scrollIntoView({ block: 'nearest' })
   }
-  worker.postMessage({ html: input.value, memoryMB: memory.valueAsNumber || undefined, params: params.value })
+  worker.postMessage({
+    html: input.value,
+    memoryMB: memory.valueAsNumber || undefined,
+    fastDecode: fastDecode.checked,
+    zipLimit: fastDecode.checked && zipLimit.value ? zipLimit.valueAsNumber : undefined,
+    params: params.value
+  })
 }
 
-for (const field of [input, memory, params]) field.oninput = reset
+for (const field of [input, memory, fastDecode, zipLimit, params]) field.oninput = reset
 
 input.ondragover = event => {
   if (!event.dataTransfer?.types.includes('Files')) return

@@ -68,7 +68,7 @@ svg {
   stroke-width: 2;
 }
 
-nav, .actions, .memory {
+nav, .actions, .budget:not([hidden]), .fast-decode {
   display: flex;
   align-items: center;
   gap: .5rem;
@@ -147,14 +147,26 @@ h2 {
   font-size: 1rem;
 }
 
-.memory {
+.budget {
   justify-content: space-between;
   margin-bottom: 1rem;
 }
 
-#memory {
+#memory, #zip-limit {
   padding: .45em;
   width: 6em;
+}
+
+.fast-decode {
+  margin-bottom: 1rem;
+  cursor: pointer;
+}
+
+#fast-decode {
+  margin: 0;
+  width: 1.125em;
+  height: 1.125em;
+  accent-color: var(--yellow);
 }
 
 .toolbar, .links {
@@ -204,7 +216,7 @@ label[for=input], h2 {
   color: white;
 }
 
-textarea, input {
+textarea, input[type=number] {
   display: block;
   background: #181818;
   border: 1px solid #888;
@@ -216,7 +228,7 @@ textarea, input {
   caret-color: var(--yellow);
 }
 
-textarea:focus, input:focus {
+textarea:focus, input[type=number]:focus {
   outline: 2px solid var(--yellow);
   outline-offset: -1px;
 }
@@ -276,6 +288,10 @@ textarea {
   font-size: .95rem;
 }
 
+#status strong {
+  color: var(--yellow);
+}
+
 #error {
   color: #ffad96;
   overflow-wrap: anywhere;
@@ -303,7 +319,7 @@ textarea {
   font-weight: 600;
 }
 
-.usage small {
+small {
   color: #bbb;
   font-weight: 400;
 }
@@ -345,7 +361,7 @@ pre {
     height: 6rem;
   }
 
-  .memory {
+  .budget {
     justify-content: start;
     gap: 1rem;
   }

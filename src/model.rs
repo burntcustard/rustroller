@@ -839,6 +839,8 @@ fn shared_columns_match_independent_predictions() {
     }
 
     compact.transition_selectors = vec![1, 3, 0];
+    // At equal context width, fast decoding changes only the JS layout.
+    compact.fast_decode = true;
     assert!(compact.can_reuse(&base));
     assert_eq!(shared.mix(&compact), predictor.features(&compact, &data, 1).unwrap().mix(&compact));
 

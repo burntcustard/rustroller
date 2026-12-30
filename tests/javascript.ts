@@ -78,9 +78,9 @@ try {
   const html = '<body>' + scriptTag
   writeFileSync(join(cwd, 'index.html'), html)
 
-  const pack = (input: string, memory = 1) => {
+  const pack = (input: string, memory = 1, ...flags: string[]) => {
     writeFileSync(join(cwd, 'input.js'), input)
-    return readScript(html, execFileSync(exe, ['index.html', '--memory=' + memory], { cwd, stdio: 'pipe' }))
+    return readScript(html, execFileSync(exe, ['index.html', '--memory=' + memory, ...flags], { cwd, stdio: 'pipe' }))
   }
 
   writeParams({ numAbbreviations: 110, wordModel: true, mixerBias: true })
@@ -118,6 +118,7 @@ try {
   ] as const) {
     writeParams(params)
     validate(name, input, pack(input))
+    validate('fast ' + name, input, pack(input, 1, '--fast-decode'))
   }
 
   // Sixteen 23-bit columns of 32-bit cells fill exactly 512 MiB.
@@ -168,6 +169,7 @@ try {
       // bytes. Exercise both indexing layouts with the same parameters.
       const input = start === 27 ? custom + ';ab+="\x7f\x7f\x7f0\x7f\x7f\x7fA"'.repeat(64) : custom
       validate('custom ' + format + ' ' + start, input, pack(input))
+      validate('fast ' + format + ' ' + start, input, pack(input, 1024, '--fast-decode'))
       if (start === 27) {
         // The successor prefix fills one 22-bit column at 512 MB. Wider
         // layouts pad it to a full column, up to the signed shift limit.
@@ -176,9 +178,11 @@ try {
           [2013, '27e7'], [2014, '53e7'], [2048, '53e7'], [4026, '53e7'],
           [4027, '31<<26'], [4096, '31<<26']
         ] as const) {
-          const compact = pack(input, memory)
-          assert(compact.includes(`new Int16Array(${length})`))
-          validate('compact ' + memory + ' ' + format, input, compact)
+          for (const flags of [[], ['--fast-decode']]) {
+            const compact = pack(input, memory, ...flags)
+            assert(compact.includes(`new Int16Array(${length})`))
+            validate(['compact', memory, format, ...flags].join(' '), input, compact)
+          }
         }
 
         // Grow the source past the compact threshold without changing
@@ -213,9 +217,11 @@ try {
   // 33 columns exceed the direct layout even at 23 bits. Keep all 24
   // bits in the mapped layout, including when the source is short.
   writeParams({ pairSuccessor: true, surprise: true, sparseSelectors: Array.from({ length: 30 }, (_, i) => i) })
-  const mapped = pack(strings, 2048)
-  assert(mapped.includes('new Int16Array(56e7)'))
-  validate('33 mapped columns', strings, mapped)
+  for (const flags of [[], ['--fast-decode']]) {
+    const mapped = pack(strings, 2048, ...flags)
+    assert(mapped.includes('new Int16Array(56e7)'))
+    validate(['33 mapped columns', ...flags].join(' '), strings, mapped)
+  }
 
   // Exercise long lags, a named canvas, a lexical binding and a dynamic global lookup.
   writeParams({
@@ -246,6 +252,28 @@ try {
   const scores = JSON.parse(readFileSync(join(cwd, 'scores.json'), 'utf8'))
   assert.deepEqual(scores.sizes, [zip.length])
   assert.deepEqual(scores.release.sizes, scores.sizes)
+
+  const fast = execFileSync(exe, ['--fast-decode', '--memory=1024', 'index.html'], { cwd, stdio: 'pipe' })
+  assert(!fast.equals(packed))
+  assert.deepEqual(readPage(readFileSync(join(cwd, 'packed.zip'))), fast)
+  validate('fast ' + game.id, game.source, readScript(game.html, fast))
+
+  // The regular decoder is still available when the target leaves no room
+  // for the extra bytes in the fast decoder.
+  const tight = execFileSync(exe, ['index.html', '-f', String(zip.length)], { cwd, stdio: 'pipe' })
+  const tightZip = readFileSync(join(cwd, 'packed.zip'))
+  assert(tightZip.length <= zip.length)
+  assert.deepEqual(readPage(tightZip), tight)
+  validate('tight ' + game.id, game.source, readScript(game.html, tight))
+
+  // The Optimized point with --fast-decode uses its own 20-minute search.
+  copyFileSync(join(root, 'benchmark', game.id, 'optimized-fast.json'), join(cwd, 'rustroller.json'))
+  const optimizedFast = execFileSync(exe, ['index.html', '-f'], { cwd, stdio: 'pipe' })
+  const optimizedFastZip = readFileSync(join(cwd, 'packed.zip'))
+  assert.equal(optimizedFastZip.length, 11935)
+  assert.equal(sha256(optimizedFastZip), 'cd64b41642e5e4cf113820783967b5c8b184039eb91343d3c35c4631bfa52036')
+  assert.deepEqual(readPage(optimizedFastZip), optimizedFast)
+  validate('optimized fast ' + game.id, game.source, readScript(game.html, optimizedFast))
 } finally {
   rmSync(cwd, { recursive: true, force: true })
 }

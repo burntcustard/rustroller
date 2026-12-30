@@ -237,8 +237,8 @@ fn resolve_candidate(params: &mut CompressionParams, source_len: usize) -> Resul
 pub(crate) fn order(page: &Page<'_>, html: &str, p: &mut CompressionParams, deep: bool) -> Option<u64> {
     let script = &html[page.prefix.len()..html.len() - page.suffix.len()];
     // The zero terminating the final word stays outside the permutation.
-    let end = script.find("0`))")?;
-    let start = script[..end].rfind(",`")? + 2;
+    let end = script.find("0`")?;
+    let start = script[..end].rfind('`')? + 1;
     let range = page.prefix.len() + start..page.prefix.len() + end;
     // A final ( digit also sits next to a backtick. Include the end of the arrow function.
     let decoder = &html.as_bytes()[..page.prefix.len() + script.rfind("})(`")? + 4];

@@ -33,10 +33,18 @@
       </section>
       <section class="options">
         <h2>Build options</h2>
-        <div class="memory">
-          <label for="memory">Prediction cells (MB)</label>
+        <label class="budget">
+          Prediction cells (MB)
           <input id="memory" type="number" min="1" max="4294967295" placeholder="1024">
-        </div>
+        </label>
+        <label class="fast-decode">
+          <input id="fast-decode" type="checkbox">
+          <span>Fast decode <small>(ZIP may grow)</small></span>
+        </label>
+        <label class="budget" hidden>
+          ZIP target (bytes)
+          <input id="zip-limit" type="number" min="1" max="4294967295" placeholder="13312">
+        </label>
         <div class="toolbar">
           <label for="params">Compression parameters</label>
           <div class="links">
@@ -82,7 +90,10 @@ console.log(stats.zipBytes, 'bytes')</code></pre>
       <p>Pass these options as the second argument to <code>pack()</code>, or omit it to use the defaults.</p>
       <dl>
         <dt>memory <small>(CLI --memory)</small></dt>
-        <dd>Sets the budget for prediction cells in whole decimal MB (default 1024) on each build. Successor storage and padding can make the array larger. Lower budgets can speed up decoding at the cost of a larger ZIP.</dd>
+        <dd>Sets the budget for prediction cells in whole decimal MB. The regular decoder defaults to 1,024 MB. Successor storage and padding can make the array larger. Lower budgets can speed up decoding at the cost of a larger ZIP.</dd>
+        <dt>fastDecode <small>(CLI --fast-decode, -f)</small></dt>
+        <dd>Set to <code>true</code> to let Rustroller choose a decoder and memory budget for faster decoding with a 13,312-byte ZIP target. For a custom target, pass a positive whole number of bytes, as in <code>fastDecode: 12000</code> or <code>--fast-decode 12000</code>. The default is <code>false</code>.</dd>
+        <dd>Setting a memory budget with Fast decode forces the fast decoder at that budget. Only a custom ZIP target applies in this case. If the ZIP exceeds its target, you still get the ZIP and <code>stats.warning</code> reports the excess.</dd>
         <dt>optimization <small>(CLI -O1, -O2, -OO)</small></dt>
         <dd>For a fresh search, use <code>1</code> for the fast default, <code>2</code> to aim for a smaller ZIP in under 20 seconds or <code>'infinite'</code> to search until stopped. On the CLI, press Ctrl+C to save the best ZIP and parameters. All levels reuse saved parameters. The browser uses the fast search.</dd>
         <dt>threads <small>(CLI --threads)</small></dt>

@@ -9,8 +9,8 @@ pub(crate) const SUCCESSOR_BITS: u8 = 22;
 
 /// Compression parameters chosen by the search or loaded from `rustroller.json`.
 ///
-/// The predictor and decoder also need the current build's `max_memory_mb` and
-/// the `context_bits` derived from the budget, source length and model count.
+/// The predictor and decoder also need the current build's `max_memory_mb`,
+/// `fast_decode` and the context width derived from the options and input.
 /// Keeping them here lets both use the same values. `#[serde(skip)]` excludes
 /// these fields when reading and writing `rustroller.json`.
 // Keep fields and defaults alphabetical. The CLI writes rustroller.json in declaration order.
@@ -29,6 +29,8 @@ pub struct CompressionParams {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub dictionary_order: Vec<u8>,
     pub dynamic_models: u8,
+    #[serde(skip)]
+    pub fast_decode: bool,
     pub history: u8,
     pub lag3_pairs: bool,
     #[serde(skip)]
@@ -62,6 +64,7 @@ impl Default for CompressionParams {
             context_selectors: vec![],
             dictionary_order: vec![],
             dynamic_models: 1,
+            fast_decode: false,
             history: 0,
             lag3_pairs: false,
             max_memory_mb: DEFAULT_MEMORY_MB,

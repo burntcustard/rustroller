@@ -1,92 +1,168 @@
-<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1216" height="608" viewBox="0 0 1216 608" role="img" aria-labelledby="title desc">
-  <title id="title">Decoder memory budget</title>
-  <desc id="desc">Averages of six game medians. The budget covers prediction cells only. At the default 1,024 MB, decoding took 369 ms and peak renderer memory including the game was 447 MB. At 2,048 MB, ZIPs were 8 bytes smaller on average. At 4,096 MB, they were 10 bytes smaller. At 32 MB, they were 125 bytes larger. Savings appear to the left of zero.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1216" height="872" viewBox="0 0 1216 872" role="img" aria-labelledby="title desc">
+  <title id="title">ZIP size vs decode time by decoder memory budget</title>
+  <desc id="desc">Mean of six game medians at eight budgets. Moving left means faster decoding and moving down means smaller ZIPs. Filled circles show Rustroller and open circles show Rustroller --fast-decode. Each point gives the memory budget, mean peak renderer memory across both modes in parentheses, decode time and complete ZIP size. At the default 1,024 MB, Rustroller averaged 367 ms and 10,711 bytes. With --fast-decode, Rustroller selected 32 MB for all six games and averaged 167 ms and 10,890 bytes.</desc>
   <style>
     text { font: 18px Arial, Helvetica, sans-serif; fill: #1e2c40; font-variant-numeric: tabular-nums }
     .heading { font-size: 38px; font-weight: bold }
     .subtitle { font-size: 20px; fill: #526276 }
     .key { font-size: 24px }
     .flag { font-family: "DejaVu Sans Mono", Consolas, monospace }
-    .ticks text { fill: #526276; text-anchor: middle }
-    .headers text, .budget { font-size: 20px; font-weight: bold; text-anchor: start }
-    .default { font-size: 18px; font-weight: normal; fill: #526276 }
     .grid { fill: none; stroke: #dce3eb }
-    .stripe { fill: #f3f6fa }
-    .row { text-anchor: end }
-    .row path { stroke: #bac6d6; stroke-width: 3 }
-    #rust { fill: #D34516; stroke: white; stroke-width: 2 }
+    .axis { font-size: 20px; text-anchor: middle }
+    .ticks text, .peak { fill: #526276 }
+    .axes { fill: none; stroke: #8998aa; stroke-width: 1.5 }
+    .series { fill: none; stroke: #D34516; stroke-width: 3; stroke-linejoin: round }
+    .leaders { fill: none; stroke: #8192a7; stroke-width: 1.5 }
+    .labels { paint-order: stroke; stroke: white; stroke-width: 5; stroke-linejoin: round }
+    .budget { font-weight: bold }
   </style>
   <defs>
-    <circle id="rust" r="9"/>
+    <circle id="rust" r="9" fill="#D34516" stroke="white" stroke-width="2"/>
+    <g id="fast">
+      <circle r="10.75" fill="white"/>
+      <circle r="7" fill="none" stroke="#D34516" stroke-width="3.5"/>
+    </g>
   </defs>
-  <rect width="1216" height="608" fill="white"/>
-  <text class="heading" x="24" y="52">Decoder memory budget</text>
-  <text class="subtitle" x="24" y="84">Six-game averages. The budget covers prediction cells only. Peak memory includes the game.</text>
-  <use xlink:href="#rust" x="1066" y="56"/>
-  <text class="key" x="1087" y="64">Rustroller</text>
+  <rect width="1216" height="872" fill="white"/>
+  <text class="heading" x="24" y="52">ZIP size vs decode time</text>
+  <text class="subtitle" x="24" y="84">Six-game averages by memory budget. Peak renderer memory is in parentheses.</text>
+  <use xlink:href="#rust" x="859" y="56"/>
+  <text class="key" x="880" y="64">Rustroller</text>
+  <use xlink:href="#fast" x="1033" y="56"/>
+  <text class="key" x="1192" y="64" text-anchor="end">Rustroller <tspan class="flag">-f</tspan></text>
 
-  <g class="headers" transform="translate(0 132)">
-    <text x="36"><tspan class="flag">--memory</tspan> (MB)</text>
-    <text x="240">Decode time (ms)</text>
-    <text x="562">Peak renderer memory (MB)</text>
-    <text x="884">ZIP size vs default (bytes)</text>
+  <path class="grid" d="M120 124V784 M190 124V784 M260 124V784 M330 124V784 M400 124V784 M470 124V784 M540 124V784 M610 124V784 M680 124V784 M750 124V784 M820 124V784 M890 124V784 M960 124V784 M1030 124V784 M1100 124V784 M1170 124V784 M120 784H1170 M120 724H1170 M120 664H1170 M120 604H1170 M120 544H1170 M120 484H1170 M120 424H1170 M120 364H1170 M120 304H1170 M120 244H1170 M120 184H1170 M120 124H1170"/>
+  <path class="axes" d="M120 124V784H1170"/>
+  <g class="ticks" text-anchor="middle">
+    <text x="120" y="812">150</text>
+    <text x="190" y="812">175</text>
+    <text x="260" y="812">200</text>
+    <text x="330" y="812">225</text>
+    <text x="400" y="812">250</text>
+    <text x="470" y="812">275</text>
+    <text x="540" y="812">300</text>
+    <text x="610" y="812">325</text>
+    <text x="680" y="812">350</text>
+    <text x="750" y="812">375</text>
+    <text x="820" y="812">400</text>
+    <text x="890" y="812">425</text>
+    <text x="960" y="812">450</text>
+    <text x="1030" y="812">475</text>
+    <text x="1100" y="812">500</text>
+    <text x="1170" y="812">525</text>
+    <text x="107" y="790" text-anchor="end">10,680</text>
+    <text x="107" y="730" text-anchor="end">10,700</text>
+    <text x="107" y="670" text-anchor="end">10,720</text>
+    <text x="107" y="610" text-anchor="end">10,740</text>
+    <text x="107" y="550" text-anchor="end">10,760</text>
+    <text x="107" y="490" text-anchor="end">10,780</text>
+    <text x="107" y="430" text-anchor="end">10,800</text>
+    <text x="107" y="370" text-anchor="end">10,820</text>
+    <text x="107" y="310" text-anchor="end">10,840</text>
+    <text x="107" y="250" text-anchor="end">10,860</text>
+    <text x="107" y="190" text-anchor="end">10,880</text>
+    <text x="107" y="130" text-anchor="end">10,900</text>
   </g>
-  <g class="ticks" transform="translate(0 166)">
-    <text x="240">0</text><text x="278">100</text><text x="316">200</text><text x="354">300</text><text x="392">400</text><text x="430">500</text><text x="468">600</text><text x="562">0</text><text x="607.6">200</text><text x="653.2">400</text><text x="698.8">600</text><text x="744.4">800</text><text x="790">1,000</text><text x="884">−25</text><text x="922">0</text><text x="960">25</text><text x="998">50</text><text x="1036">75</text><text x="1074">100</text><text x="1112">125</text>
-  </g>
-  <rect class="stripe" x="24" y="184" width="1168" height="50"/>
-  <rect class="stripe" x="24" y="284" width="1168" height="50"/>
-  <rect class="stripe" x="24" y="384" width="1168" height="50"/>
-  <rect class="stripe" x="24" y="484" width="1168" height="50"/>
-  <path class="grid" d="M240 184V584 M278 184V584 M316 184V584 M354 184V584 M392 184V584 M430 184V584 M468 184V584 M562 184V584 M607.6 184V584 M653.2 184V584 M698.8 184V584 M744.4 184V584 M790 184V584 M884 184V584 M960 184V584 M998 184V584 M1036 184V584 M1074 184V584 M1112 184V584"/>
-  <path stroke="#9aadc4" stroke-width="1.5" d="M922 184V584"/>
+  <text class="axis" x="645" y="848">Decode time (ms)</text>
+  <text class="axis" transform="translate(39 454) rotate(-90)">ZIP size (bytes)</text>
 
-  <g class="row" transform="translate(0 209)">
-    <text class="budget" x="36" y="7">4,096</text>
-    <path d="M240 0H434.7"/><use xlink:href="#rust" x="434.7"/><text x="516" y="6">512</text>
-    <path d="M562 0H757"/><use xlink:href="#rust" x="757"/><text x="838" y="6">855</text>
-    <path d="M922 0H907.31"/><use xlink:href="#rust" x="907.31"/><text x="1178" y="6">−10</text>
+  <path class="series" d="M381.1 317.5L411.15 483L457.45 584.5L529.97 632.5L617.47 666L728.35 692L885.38 716L1130.43 721"/>
+  <path class="series" stroke-dasharray="9 6" d="M167.79 155L193.97 323.5L242.08 422L328.93 470.5L387.12 501.5L479.61 529.5L637.63 557L886.22 561.5"/>
+  <g class="leaders">
+    <path d="M411.15 483L450 376H465"/>
+    <path d="M457.45 584.5L438 633H428"/>
+    <path d="M529.97 632.5L509 690H497"/>
+    <path d="M617.47 666L590 722"/>
+    <path d="M728.35 692L740 652"/>
+    <path d="M242.08 422L223 449H206"/>
+    <path d="M328.93 470.5L315 501H298"/>
+    <path d="M387.12 501.5L353 560H334"/>
+    <path d="M479.61 529.5L520 447H533"/>
+    <path d="M637.63 557L714 478H736"/>
+    <path d="M886.22 561.5L933 478H946"/>
   </g>
-  <g class="row" transform="translate(0 259)">
-    <text class="budget" x="36" y="7">2,048</text>
-    <path d="M240 0H399.2"/><use xlink:href="#rust" x="399.2"/><text x="516" y="6">419</text>
-    <path d="M562 0H696.61"/><use xlink:href="#rust" x="696.61"/><text x="838" y="6">590</text>
-    <path d="M922 0H909.84"/><use xlink:href="#rust" x="909.84"/><text x="1178" y="6">−8</text>
+  <g>
+    <use xlink:href="#rust" x="381.1" y="317.5"><title>Rustroller at 32 MB. 243 ms, 10,836 bytes. Mean peak renderer memory 216 MB.</title></use>
+    <use xlink:href="#rust" x="411.15" y="483"><title>Rustroller at 64 MB. 254 ms, 10,780 bytes. Mean peak renderer memory 221 MB.</title></use>
+    <use xlink:href="#rust" x="457.45" y="584.5"><title>Rustroller at 128 MB. 271 ms, 10,747 bytes. Mean peak renderer memory 274 MB.</title></use>
+    <use xlink:href="#rust" x="529.97" y="632.5"><title>Rustroller at 256 MB. 296 ms, 10,731 bytes. Mean peak renderer memory 339 MB.</title></use>
+    <use xlink:href="#rust" x="617.47" y="666"><title>Rustroller at 512 MB. 328 ms, 10,719 bytes. Mean peak renderer memory 339 MB.</title></use>
+    <use xlink:href="#rust" x="728.35" y="692"><title>Rustroller at 1,024 MB (default). 367 ms, 10,711 bytes. Mean peak renderer memory 448 MB.</title></use>
+    <use xlink:href="#rust" x="885.38" y="716"><title>Rustroller at 2,048 MB. 423 ms, 10,703 bytes. Mean peak renderer memory 591 MB.</title></use>
+    <use xlink:href="#rust" x="1130.43" y="721"><title>Rustroller at 4,096 MB. 511 ms, 10,701 bytes. Mean peak renderer memory 853 MB.</title></use>
+    <use xlink:href="#fast" x="167.79" y="155"><title>Rustroller --fast-decode at 32 MB. 167 ms, 10,890 bytes. Mean peak renderer memory 216 MB.</title></use>
+    <use xlink:href="#fast" x="193.97" y="323.5"><title>Rustroller --fast-decode at 64 MB. 176 ms, 10,834 bytes. Mean peak renderer memory 221 MB.</title></use>
+    <use xlink:href="#fast" x="242.08" y="422"><title>Rustroller --fast-decode at 128 MB. 194 ms, 10,801 bytes. Mean peak renderer memory 274 MB.</title></use>
+    <use xlink:href="#fast" x="328.93" y="470.5"><title>Rustroller --fast-decode at 256 MB. 225 ms, 10,785 bytes. Mean peak renderer memory 339 MB.</title></use>
+    <use xlink:href="#fast" x="387.12" y="501.5"><title>Rustroller --fast-decode at 512 MB. 245 ms, 10,774 bytes. Mean peak renderer memory 339 MB.</title></use>
+    <use xlink:href="#fast" x="479.61" y="529.5"><title>Rustroller --fast-decode at 1,024 MB. 278 ms, 10,765 bytes. Mean peak renderer memory 448 MB.</title></use>
+    <use xlink:href="#fast" x="637.63" y="557"><title>Rustroller --fast-decode at 2,048 MB. 335 ms, 10,756 bytes. Mean peak renderer memory 591 MB.</title></use>
+    <use xlink:href="#fast" x="886.22" y="561.5"><title>Rustroller --fast-decode at 4,096 MB. 424 ms, 10,754 bytes. Mean peak renderer memory 853 MB.</title></use>
   </g>
-  <g class="row" transform="translate(0 309)">
-    <text class="budget" x="36" y="7">1,024<tspan class="default" dx="7">(default)</tspan></text>
-    <path d="M240 0H380.09"/><use xlink:href="#rust" x="380.09"/><text x="516" y="6">369</text>
-    <path d="M562 0H663.88"/><use xlink:href="#rust" x="663.88"/><text x="838" y="6">447</text>
-    <use xlink:href="#rust" x="922"/><text x="1178" y="6">0</text>
-  </g>
-  <g class="row" transform="translate(0 359)">
-    <text class="budget" x="36" y="7">512</text>
-    <path d="M240 0H362.94"/><use xlink:href="#rust" x="362.94"/><text x="516" y="6">324</text>
-    <path d="M562 0H639.41"/><use xlink:href="#rust" x="639.41"/><text x="838" y="6">340</text>
-    <path d="M922 0H935.17"/><use xlink:href="#rust" x="935.17"/><text x="1178" y="6">+9</text>
-  </g>
-  <g class="row" transform="translate(0 409)">
-    <text class="budget" x="36" y="7">256</text>
-    <path d="M240 0H353.08"/><use xlink:href="#rust" x="353.08"/><text x="516" y="6">298</text>
-    <path d="M562 0H639.48"/><use xlink:href="#rust" x="639.48"/><text x="838" y="6">340</text>
-    <path d="M922 0H952.15"/><use xlink:href="#rust" x="952.15"/><text x="1178" y="6">+20</text>
-  </g>
-  <g class="row" transform="translate(0 459)">
-    <text class="budget" x="36" y="7">128</text>
-    <path d="M240 0H344.49"/><use xlink:href="#rust" x="344.49"/><text x="516" y="6">275</text>
-    <path d="M562 0H624.5"/><use xlink:href="#rust" x="624.5"/><text x="838" y="6">274</text>
-    <path d="M922 0H976.47"/><use xlink:href="#rust" x="976.47"/><text x="1178" y="6">+36</text>
-  </g>
-  <g class="row" transform="translate(0 509)">
-    <text class="budget" x="36" y="7">64</text>
-    <path d="M240 0H336.9"/><use xlink:href="#rust" x="336.9"/><text x="516" y="6">255</text>
-    <path d="M562 0H612.5"/><use xlink:href="#rust" x="612.5"/><text x="838" y="6">222</text>
-    <path d="M922 0H1027.89"/><use xlink:href="#rust" x="1027.89"/><text x="1178" y="6">+70</text>
-  </g>
-  <g class="row" transform="translate(0 559)">
-    <text class="budget" x="36" y="7">32</text>
-    <path d="M240 0H332.66"/><use xlink:href="#rust" x="332.66"/><text x="516" y="6">244</text>
-    <path d="M562 0H611.51"/><use xlink:href="#rust" x="611.51"/><text x="838" y="6">217</text>
-    <path d="M922 0H1111.75"/><use xlink:href="#rust" x="1111.75"/><text x="1178" y="6">+125</text>
+  <g class="labels">
+    <g transform="translate(405 315)" text-anchor="start">
+      <text><tspan class="budget">32 MB</tspan><tspan class="peak" dx="6">(216 MB)</tspan></text>
+      <text y="23">243 ms<tspan dx="12">10,836 B</tspan></text>
+    </g>
+    <g transform="translate(472 382)" text-anchor="start">
+      <text><tspan class="budget">64 MB</tspan><tspan class="peak" dx="6">(221 MB)</tspan></text>
+      <text y="23">254 ms<tspan dx="12">10,780 B</tspan></text>
+    </g>
+    <g transform="translate(421 639)" text-anchor="end">
+      <text><tspan class="budget">128 MB</tspan><tspan class="peak" dx="6">(274 MB)</tspan></text>
+      <text y="23">271 ms<tspan dx="12">10,747 B</tspan></text>
+    </g>
+    <g transform="translate(490 696)" text-anchor="end">
+      <text><tspan class="budget">256 MB</tspan><tspan class="peak" dx="6">(339 MB)</tspan></text>
+      <text y="23">296 ms<tspan dx="12">10,731 B</tspan></text>
+    </g>
+    <g transform="translate(590 750)" text-anchor="middle">
+      <text><tspan class="budget">512 MB</tspan><tspan class="peak" dx="6">(339 MB)</tspan></text>
+      <text y="23">328 ms<tspan dx="12">10,719 B</tspan></text>
+    </g>
+    <g transform="translate(740 618)" text-anchor="middle">
+      <text><tspan class="budget">1,024 MB</tspan><tspan class="peak" dx="6">(448 MB)</tspan> (default)</text>
+      <text y="23">367 ms<tspan dx="12">10,711 B</tspan></text>
+    </g>
+    <g transform="translate(885 750)" text-anchor="middle">
+      <text><tspan class="budget">2,048 MB</tspan><tspan class="peak" dx="6">(591 MB)</tspan></text>
+      <text y="23">423 ms<tspan dx="12">10,703 B</tspan></text>
+    </g>
+    <g transform="translate(1155 750)" text-anchor="end">
+      <text><tspan class="budget">4,096 MB</tspan><tspan class="peak" dx="6">(853 MB)</tspan></text>
+      <text y="23">511 ms<tspan dx="12">10,701 B</tspan></text>
+    </g>
+    <g transform="translate(196 156)" text-anchor="start">
+      <text><tspan class="budget">32 MB</tspan><tspan class="peak" dx="6">(216 MB)</tspan></text>
+      <text y="23">167 ms<tspan dx="12">10,890 B</tspan></text>
+    </g>
+    <g transform="translate(216 319)" text-anchor="start">
+      <text><tspan class="budget">64 MB</tspan><tspan class="peak" dx="6">(221 MB)</tspan></text>
+      <text y="23">176 ms<tspan dx="12">10,834 B</tspan></text>
+    </g>
+    <g transform="translate(207 471)" text-anchor="middle">
+      <text><tspan class="budget">128 MB</tspan><tspan class="peak" dx="6">(274 MB)</tspan></text>
+      <text y="23">194 ms<tspan dx="12">10,801 B</tspan></text>
+    </g>
+    <g transform="translate(317 529)" text-anchor="end">
+      <text><tspan class="budget">256 MB</tspan><tspan class="peak" dx="6">(339 MB)</tspan></text>
+      <text y="23">225 ms<tspan dx="12">10,785 B</tspan></text>
+    </g>
+    <g transform="translate(360 587)" text-anchor="end">
+      <text><tspan class="budget">512 MB</tspan><tspan class="peak" dx="6">(339 MB)</tspan></text>
+      <text y="23">245 ms<tspan dx="12">10,774 B</tspan></text>
+    </g>
+    <g transform="translate(540 453)" text-anchor="start">
+      <text><tspan class="budget">1,024 MB</tspan><tspan class="peak" dx="6">(448 MB)</tspan></text>
+      <text y="23">278 ms<tspan dx="12">10,765 B</tspan></text>
+    </g>
+    <g transform="translate(743 484)" text-anchor="start">
+      <text><tspan class="budget">2,048 MB</tspan><tspan class="peak" dx="6">(591 MB)</tspan></text>
+      <text y="23">335 ms<tspan dx="12">10,756 B</tspan></text>
+    </g>
+    <g transform="translate(953 484)" text-anchor="start">
+      <text><tspan class="budget">4,096 MB</tspan><tspan class="peak" dx="6">(853 MB)</tspan></text>
+      <text y="23">424 ms<tspan dx="12">10,754 B</tspan></text>
+    </g>
   </g>
 </svg>

@@ -810,7 +810,10 @@ pub(crate) fn search(
     // mode fixed so dictionary edits use the same word ranks and markers.
     for round in &rounds {
         for (p, &size) in round.params.iter().zip(&round.sizes) {
-            if p.dynamic_models == anchor.dynamic_models {
+            if p.dynamic_models == anchor.dynamic_models
+                && p.max_memory_mb == anchor.max_memory_mb
+                && p.fast_decode == anchor.fast_decode
+            {
                 let mut p = p.clone();
                 p.init_contexts();
                 p.transition_selectors.clear();

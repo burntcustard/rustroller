@@ -25,8 +25,14 @@ export const executable = join(__dirname, 'native', target, process.platform ===
 export interface BuildOptions {
   /** Worker thread limit per call. The default of 0 selects up to 16 automatically. */
   threads?: number
-  /** Positive whole-number budget for prediction cells in decimal MB (default 1024). Successor storage and padding can use extra space. */
+  /** Prediction cell budget in whole decimal MB. Defaults to 1024, or automatic selection with fastDecode. */
   memory?: number
+  /**
+   * Use false for the regular decoder (default). Use true to target 13,312 ZIP bytes
+   * or pass a custom byte target. Setting memory forces the fast decoder when enabled.
+   * Only a numeric target applies with an explicit memory budget.
+   */
+  fastDecode?: boolean | number
   /** Fresh search level. 1 is fast (default), 2 is thorough and 'infinite' searches until stopped. */
   optimization?: 1 | 2 | 'infinite'
   /** Trigger this signal to finish an infinite search and resolve with the best build. */
@@ -49,7 +55,16 @@ export interface BuildResult {
     candidates: number
     /** Rounded size of prediction cells in bytes, excluding successor storage and layout padding. */
     contextBytes: number
+    /** Selected budget for prediction cells in decimal MB. Successor storage and padding can use extra space. */
     memoryMB: number
+    /** Whether the packed HTML uses the fast decoder. */
+    fastDecode: boolean
+    /** ZIP target in bytes, or null when no target applies. */
+    zipLimit: number | null
+    /** Bytes over the ZIP target, or zero when the ZIP fits or no target applies. */
+    overLimitBytes: number
+    /** Present when the ZIP exceeds the target. The result still contains the complete ZIP. */
+    warning?: string
     /** Microseconds spent scoring offsets and writing the ZIP in the winning pass. */
     finishMicros: number
     /** Winning Zopfli checkpoint, including cumulative work across seeded searches. */
@@ -112,9 +127,17 @@ export async function pack(html: string | Uint8Array, options: BuildOptions = {}
   // UTF-8 encoding silently replaces unpaired surrogates with U+FFFD.
   if (typeof html === 'string' && !html.isWellFormed()) throw new TypeError('Unpaired surrogate in HTML source')
 
-  const { threads, memory, optimization, signal, finish } = options
+  const { threads, memory, fastDecode = false, optimization, signal, finish } = options
   if (finish !== undefined && !(finish instanceof AbortSignal)) throw new TypeError('Expected an AbortSignal for finish')
   const args: string[] = []
+  if (fastDecode === true) {
+    args.push('--fast-decode')
+  } else if (fastDecode !== false) {
+    if (!Number.isSafeInteger(fastDecode) || fastDecode < 1) {
+      throw new TypeError('Expected a boolean or positive integer for fastDecode')
+    }
+    args.push('--fast-decode', String(fastDecode))
+  }
   if (optimization !== undefined) {
     if (optimization !== 1 && optimization !== 2 && optimization !== 'infinite') {
       throw new TypeError("Expected 1, 2 or 'infinite' for optimization")

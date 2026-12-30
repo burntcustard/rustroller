@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 mod archive;
+mod auto;
 mod html;
 mod model;
 mod optimize;

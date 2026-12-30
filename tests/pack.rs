@@ -90,14 +90,12 @@ fn cli_discovery_is_deterministic_and_replayable() {
     fs::write(dir.join("game/index.html"), "<body><script src=./input.js></script>").unwrap();
     let params_path = dir.join("game/rustroller.json");
 
-    let cli = |args: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_rustroller"))
-            .current_dir(&dir)
-            .arg("game/index.html")
-            .args(args)
-            .output()
-            .unwrap()
+    let command = || {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_rustroller"));
+        cmd.current_dir(&dir);
+        cmd
     };
+    let cli = |args: &[&str]| command().arg("game/index.html").args(args).output().unwrap();
 
     for flag in ["-h", "--help", "-V", "--version"] {
         let out = cli(&[flag]);
@@ -106,6 +104,7 @@ fn cli_discovery_is_deterministic_and_replayable() {
         let text = String::from_utf8(out.stdout).unwrap();
         if matches!(flag, "-h" | "--help") {
             assert!(text.starts_with("rustroller index.html [options]"));
+            assert!(text.contains("-f, --fast-decode [B]"));
         } else {
             assert_eq!(text.trim_end(), env!("CARGO_PKG_VERSION"));
         }
@@ -128,6 +127,14 @@ fn cli_discovery_is_deterministic_and_replayable() {
     reject(&["--scores", "-o"]);
     reject(&["--memory=1", "-o", "."]);
     reject(&["-t", "1", "--threads=2"]);
+    reject(&["--fast-decode", "--fast-decode"]);
+    reject(&["-f", "--fast-decode"]);
+    reject(&["--fast-decode", "-f"]);
+    reject(&["-f", "123", "--fast-decode=123"]);
+    for invalid in ["", "false", "0", "-1", "+2", "1.5", "13,312", "18446744073709551616"] {
+        reject(&[&format!("--fast-decode={invalid}")]);
+        reject(&["-f", invalid]);
+    }
     reject(&["-O1", "-01"]);
     reject(&["-O2", "-OO"]);
     for flag in ["-O0", "-00", "-O3", "-O1=2", "--memory=0", "--unknown", "--threads=257"] {
@@ -143,12 +150,18 @@ fn cli_discovery_is_deterministic_and_replayable() {
     let zip = read("packed.zip");
     assert_eq!(stats["zipBytes"], zip.len());
     assert_eq!(stats["threads"], 1);
+    assert_eq!(stats["fastDecode"], false);
+    assert_eq!(stats.get("zipLimit"), Some(&serde_json::Value::Null));
+    assert_eq!(stats["overLimitBytes"], 0);
+    assert!(stats.get("warning").is_none());
     assert!(stats["probes"].as_u64().unwrap() > 0);
     assert!(stats["contextBytes"].as_u64().unwrap() <= 1_000_000);
     let winner = fs::read(&params_path).unwrap();
     let params = json("game/rustroller.json");
     assert!(!params.as_object().unwrap().keys().any(|key| key.to_ascii_lowercase().contains("memory")));
     assert!(params.get("contextBits").is_none());
+    assert!(params.get("fastDecode").is_none());
+    assert!(params.get("zipLimit").is_none());
     assert!(params.get("optimization").is_none());
 
     fs::write(&archive, "old build").unwrap();
@@ -163,6 +176,72 @@ fn cli_discovery_is_deterministic_and_replayable() {
     assert_eq!(stats["memoryMB"], 1);
     assert_eq!(stats["probes"], 0);
     assert_eq!(stats["candidates"], 1);
+
+    let (fast, stats) = run(&["--fast-decode", "--memory=1"]);
+    assert_ne!(fast, original);
+    assert_eq!(stats["fastDecode"], true);
+    assert_eq!(stats["memoryMB"], 1);
+    assert_eq!(stats.get("zipLimit"), Some(&serde_json::Value::Null));
+    assert_eq!(stats["probes"], 0);
+    assert!(stats["contextBytes"].as_u64().unwrap() <= 1_000_000);
+    let fast_zip = read("packed.zip");
+    let (short, stats) = run(&["-f", "--memory=1"]);
+    assert_eq!(stats["fastDecode"], true);
+    assert_eq!(short, fast);
+    assert_eq!(read("packed.zip"), fast_zip);
+
+    // An explicit budget forces the fast decoder even if the ZIP exceeds the limit.
+    let limit = fast_zip.len() - 1;
+    let (forced, stats) = run(&["-m", "1", &format!("-f={limit}")]);
+    assert_eq!(forced, fast);
+    assert_eq!(read("packed.zip"), fast_zip);
+    assert_eq!(stats["fastDecode"], true);
+    assert_eq!(stats["memoryMB"], 1);
+    assert_eq!(stats["zipLimit"], limit);
+    assert_eq!(stats["overLimitBytes"], 1);
+    assert_eq!(stats["warning"], "ZIP exceeds the limit by 1 byte.");
+
+    let (auto, stats) = run(&["-f"]);
+    assert_eq!(stats["fastDecode"], true);
+    assert_eq!(stats["memoryMB"], 32);
+    assert_eq!(stats["zipLimit"], 13_312);
+    assert_eq!(stats["overLimitBytes"], 0);
+    assert_eq!(stats["probes"], 0);
+    let auto_zip = read("packed.zip");
+    let (exact, stats) = run(&["--fast-decode", &auto_zip.len().to_string()]);
+    assert_eq!(exact, auto);
+    assert_eq!(read("packed.zip"), auto_zip);
+    assert_eq!(stats["zipLimit"], auto_zip.len());
+    assert_eq!(stats["overLimitBytes"], 0);
+    assert!(stats.get("warning").is_none());
+
+    // A filename can follow the flag directly. Use -- for a numeric filename.
+    fs::copy(dir.join("game/index.html"), dir.join("game/123")).unwrap();
+    for args in [&["-f", "index.html"][..], &["-f", "--", "123"]] {
+        let out = command().current_dir(dir.join("game")).args(args).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(out.stdout, auto);
+    }
+
+    let (smallest, stats) = run(&["--fast-decode=1"]);
+    let smallest_zip = read("packed.zip");
+    let over = smallest_zip.len() - 1;
+    assert_eq!(stats["zipLimit"], 1);
+    assert_eq!(stats["overLimitBytes"], over);
+    assert_eq!(stats["warning"], format!("ZIP exceeds the limit by {over} bytes."));
+    let memory = format!("--memory={}", stats["memoryMB"]);
+    let mut selected = vec![memory.as_str()];
+    if stats["fastDecode"] == true {
+        selected.push("-f");
+    }
+    assert_eq!(run(&selected).0, smallest);
+    assert_eq!(read("packed.zip"), smallest_zip);
+    assert!(smallest_zip.len() < auto_zip.len());
+    let (fitting, stats) = run(&["-f", &smallest_zip.len().to_string(), "-t", "1"]);
+    assert_eq!(fitting, smallest);
+    assert_eq!(read("packed.zip"), smallest_zip);
+    assert_eq!(stats["overLimitBytes"], 0);
+    assert!(stats.get("warning").is_none());
 
     // Reuse the same parameters at the default budget without a new search.
     let (_, stats) = run(&[]);
@@ -311,6 +390,36 @@ fn finish_scores_every_offset_and_replays_the_winner() {
     assert!(resized.scores.rounds.is_empty());
     assert_eq!(resized.params.max_memory_mb, DEFAULT_MEMORY_MB);
     assert!(resized.params.context_bits > replay.params.context_bits);
+
+    // Switching decoders alone must preserve the resolved prediction table.
+    let width = resized.params.context_bits;
+    let bytes = resized.params.context_bytes();
+    options.params = Some(resized.params);
+    options.max_memory_mb = Some(DEFAULT_MEMORY_MB);
+    options.fast_decode = true;
+    let fast = pack_html(source, &options).unwrap();
+    assert!(fast.params.fast_decode);
+    assert_eq!(fast.params.context_bits, width);
+    assert_eq!(fast.params.context_bytes(), bytes);
+    assert_ne!(fast.html, resized.html);
+    let json = serde_json::to_value(&fast.params).unwrap();
+    assert!(json.get("fastDecode").is_none());
+    options.params = Some(fast.params);
+    assert_eq!(pack_html(source, &options).unwrap().zip, fast.zip);
+    options.fast_decode = false;
+    assert_eq!(pack_html(source, &options).unwrap().zip, resized.zip);
+
+    // A missed target can trigger a second search with the regular decoder.
+    // Saved parameters should reproduce the smallest ZIP even on a size tie.
+    let mut automatic = BuildOptions { zip_limit: Some(1), threads: 4, ..Default::default() };
+    let smallest = pack_html(source, &automatic).unwrap();
+    assert!(!smallest.scores.rounds.is_empty());
+    automatic.params = Some(smallest.params.clone());
+    automatic.threads = 1;
+    let replay = pack_html(source, &automatic).unwrap();
+    assert!(replay.scores.rounds.is_empty());
+    assert_eq!(replay.zip, smallest.zip);
+    assert_eq!(replay.params, smallest.params);
 
     // A strong dictionary saving lets the search skip unabridged proposals.
     let names = (0..32).map(|i| format!("object.property{i}++;")).collect::<String>();

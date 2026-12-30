@@ -5,34 +5,38 @@ import { availableParallelism, cpus, hostname } from 'node:os'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { buildCLI, root } from '../tools/cargo.ts'
-import { freshBuild, type Input } from './build.ts'
+import { benchmarkArgs, benchmarkDecoder, freshBuild, type Input } from './build.ts'
 import { benchmarkIds, readFixture, readScript } from './fixtures.ts'
 import { checkBrowser, loadSnapshot, mean, median, validate, type Results } from './validate.ts'
 
 const string = { type: 'string' } as const
 const { values, positionals } = parseArgs({
-  args: process.argv.slice(2).map(arg => arg.replace(/^-0([12])$/, '-O$1')),
+  args: benchmarkArgs().map(arg => arg.replace(/^-0([12])$/, '-O$1')),
   allowPositionals: true,
   options: {
-    runs: string, threads: string, memory: string, optimization: { ...string, short: 'O', multiple: true },
-    save: string, compare: string, browser: { type: 'boolean' }, help: { type: 'boolean', short: 'h' }
+    runs: string, threads: string, memory: { ...string, short: 'm' }, optimization: { ...string, short: 'O', multiple: true },
+    save: string, compare: string, 'fast-decode': string,
+    browser: { type: 'boolean' }, help: { type: 'boolean', short: 'h' }
   }
 })
 
 if (values.help) {
   console.log(`Usage: npm run benchmark -- [${benchmarkIds.join(' ')}] [-O1 | -O2 | -OO] [--runs N]
-  [--threads 8] [--memory 1024] [--browser]
+  [--threads 8] [-m MB | --memory MB] [-f [B] | --fast-decode [B]] [--browser]
   [--save NAME] [--compare NAME]
 
 The default is three runs for -O1 and one for -O2 or -OO.
 The benchmark stops each -OO search after five minutes.
 The aliases -01 and -02 also work.
+Use --fast-decode to choose the decoder and memory budget for a ZIP target in bytes (default 13,312).
+With -m, --fast-decode forces the fast decoder at that budget. Regular builds default to 1,024 MB.
 Repeated -O1 builds must match. Timed searches use the output nearest the median build time.
 Inputs are downloaded once to target/fixtures/. Snapshots stay in target/benchmark/.`)
   process.exit(0)
 }
 
 const directory = join(root, 'target/benchmark')
+const decoder = benchmarkDecoder(values)
 
 function snapshot(name: string) {
   assert.match(name, /^[a-zA-Z0-9][a-zA-Z0-9_-]*$/, 'Use a snapshot name, not a path')
@@ -57,7 +61,7 @@ for (const id of selected) fixtures.push(await readFixture(id))
 const cases = fixtures.map(test => ({ ...test, builds: [] as Trial[] }))
 
 function buildArgs(optimization: string) {
-  const args = ['index.html', '--threads', values.threads ?? '8', '--memory', values.memory ?? '1024']
+  const args = ['index.html', '--threads', values.threads ?? '8', ...decoder.flags]
   if (optimization !== '1') args.push('-O' + optimization)
   return args
 }
@@ -72,7 +76,8 @@ const exe = buildCLI()
 async function trial(test: Input, optimization: string) {
   const build = await freshBuild(exe, test, buildArgs(optimization))
   const { stats } = build
-  if (optimization === '1') {
+  // An automatic build can return a single ZIP rebuilt at another budget.
+  if (optimization === '1' && !(decoder.auto && stats.candidates === 1)) {
     // Every opening layout reaches ZIP scoring. For the chart inputs we
     // can also reuse the compressed decoder while varying terminal states.
     const split = 'id' in test
@@ -81,8 +86,8 @@ async function trial(test: Input, optimization: string) {
   } else {
     assert.equal(stats.candidates, 1, test.title + ' unexpected candidate count')
   }
-  assert.equal(stats.memoryMB, Number(values.memory ?? 1024))
-  return build
+  const output = decoder.auto ? { ...build.output, fastDecode: stats.fastDecode, memoryMB: stats.memoryMB } : build.output
+  return { ...build, output, choice: decoder.report(stats) }
 }
 
 for (let run = 0; run < runs; run++) {
@@ -93,7 +98,7 @@ for (let run = 0; run < runs; run++) {
     const { ms, output } = build
     if (level === '1' && run > 0) assert.deepEqual(output, builds[0].output, title + ' produced inconsistent output')
     builds.push(build)
-    console.log(`[${run + 1}/${runs}] ${title}  ${output.zipBytes} bytes  ${ms.toFixed(0)} ms`)
+    console.log(`[${run + 1}/${runs}] ${title}  ${output.zipBytes} bytes  ${ms.toFixed(0)} ms${build.choice}`)
   }
 }
 
