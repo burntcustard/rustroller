@@ -54,6 +54,8 @@ The search stores its cost table in 16 bits per cell. Every path to the same row
 
 The payload can also cost less without matches. The encoder tries each digit as the seven-bit literal, gives the end marker seven bits and describes a single zero-length distance code as allowed by [RFC 1951 §3.2.7](https://datatracker.ietf.org/doc/html/rfc1951#section-3.2.7). It keeps the original payload block unless this saves bits.
 
+ZIP readers must support literal-only blocks with no distance codes. Some older readers reject these blocks. For example, [zlib fixed this in 1.2.1.1](https://github.com/madler/zlib/blob/develop/ChangeLog#L934-L940). The general encoder pads sparse distance trees for compatibility. Rustroller omits that padding in the literal-only payload to keep its header small.
+
 The fixed tail shares the last partial byte of the payload. `Plan::encode` writes the same blocks that determined the winning size. Rustroller verifies the decompressed HTML and checks the finished ZIP length against the score.
 
 ## Verification

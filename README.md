@@ -36,6 +36,8 @@ Rustroller replaces the reference with the packed script. It skips data blocks s
 
 For best results, minify your JavaScript first with a tool such as [Terser](https://terser.org/) or [Closure Compiler](https://developers.google.com/closure/compiler). The bundle must run without static imports, exports, `import.meta` or top-level `await`.
 
+The packed page requires a browser that supports logical OR assignment (`||=`, ES2021). The decoder normally runs your code with `eval`, which a Content Security Policy can block.
+
 For scripts without `type="module"`, Rustroller uses a new `<script>` element when the HTML has inline event handlers or the local script uses `defer`. This keeps top-level declarations visible to handlers and preserves `document.currentScript.dataset` during execution.
 
 Inlining removes the original `src` and `defer` attributes and changes the script text. Deferred scripts still run after parsing. Rustroller rejects `async` on external scripts without `type="module"`.

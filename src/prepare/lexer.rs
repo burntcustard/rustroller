@@ -15,22 +15,42 @@ pub(super) enum Kind {
 
 #[derive(PartialEq)]
 enum Group {
-    Parens,
+    Parens { method: Function, async_arrow: bool },
+    Parameters(Function),
     Control,
     ForHeader,
-    Brackets,
-    Braces(Context),
+    Brackets(Function),
+    Block,
+    Object,
+    Function(Function),
+    Arrow(Function),
+    Conditional,
+    Heritage { expression: bool },
+    Class { expression: bool },
     Interpolation,
+}
+
+#[derive(Clone, Copy, Default, PartialEq)]
+struct Function {
+    expression: bool,
+    asynchronous: bool,
+    generator: bool,
+}
+
+impl Function {
+    fn keyword(self, word: &str) -> bool {
+        if word == "await" { self.asynchronous } else { self.generator }
+    }
 }
 
 // Track whether a slash can open a regular expression.
 #[derive(Clone, Copy, PartialEq)]
 enum Context {
-    Start,
-    // Both preserve ambiguous source verbatim. The preferred reading
-    // only affects validation of the remaining tokens.
-    MaybeRegex,
-    MaybeDivision,
+    Statement,
+    Expression,
+    FunctionHead(Function),
+    FunctionBody(Function),
+    ClassHead { expression: bool },
     Jump,
     ControlWord,
     ForWord,
@@ -175,9 +195,14 @@ pub(super) fn tokenize<'a>(input: &'a str, mut emit: impl FnMut(Kind, &'a str, u
     use Context::*;
 
     let mut stack = Vec::new();
-    let mut context = Start;
+    let mut context = Statement;
+    let mut modifiers = Function::default();
+    let mut async_arrow = false;
+    let mut declarations = Vec::new();
+    let mut previous_statement = false;
     let mut previous = "";
     let mut binding = false;
+    let mut ambiguous = false;
     let mut verbatim = false;
     let mut newline = false;
     let mut line_start = true;
@@ -211,12 +236,15 @@ pub(super) fn tokenize<'a>(input: &'a str, mut emit: impl FnMut(Kind, &'a str, u
                 newline = true;
                 line_start = true;
                 postfix = false;
-                if context == Jump {
-                    context = Start;
+                if context == Jump || matches!(previous, "return" | "yield") && context == Expression {
+                    context = Statement;
                 } else if context == Value {
                     // After a bare declaration a slash starts a new statement
                     // (let x\n/re/). After an expression it may still divide.
-                    context = if binding { MaybeRegex } else { MaybeDivision };
+                    ambiguous = true;
+                    if binding {
+                        context = Statement;
+                    }
                 }
             }
             i += n;
@@ -229,27 +257,50 @@ pub(super) fn tokenize<'a>(input: &'a str, mut emit: impl FnMut(Kind, &'a str, u
         }
         line_start = false;
 
-        // A closing brace may end a statement or an expression. Likewise
-        // await and yield may be identifiers. If both slash readings are
-        // possible, preserve the suffix once. Keep scanning for import.meta
-        // with the same rules for comments, strings and template expressions.
-        let pattern = match (c, context) {
-            ('/', Start) => Some(regex(s).ok_or_else(error)?),
-            ('/', MaybeRegex | MaybeDivision) => {
-                let n = regex(s);
-                if !verbatim && n.is_some() {
-                    emit(Kind::Raw, s, stack.len());
-                    if !s.contains("import") {
-                        return Ok(());
-                    }
-                    verbatim = true;
+        // Keep the ambiguous suffix verbatim, but use the enclosing grammar
+        // to scan it for import.meta outside strings, comments and regexes.
+        let can_start_regex = matches!(context, Statement | Expression);
+        let pattern = if c == '/' && (can_start_regex || ambiguous && !verbatim) {
+            let pattern = regex(s);
+            if ambiguous && !verbatim && pattern.is_some() {
+                emit(Kind::Raw, s, stack.len());
+                if !s.contains("import") {
+                    return Ok(());
                 }
-                n.filter(|_| context == MaybeRegex)
+                verbatim = true;
             }
-            _ => None,
+            if can_start_regex { Some(pattern.ok_or_else(error)?) } else { None }
+        } else {
+            None
         };
 
+        // Expression-bodied arrows end at their enclosing delimiter. Groups
+        // inside the expression, including ternary arms, shield their own delimiters.
+        if previous == "=>" && c != '{' {
+            stack.push(Group::Arrow(modifiers));
+        }
+        if matches!(c, ',' | ';' | ')' | ']' | '}' | ':') {
+            while matches!(stack.last(), Some(Group::Arrow(_))) {
+                stack.pop();
+            }
+        }
+
         let depth = stack.len();
+        let statement = context == Statement || newline && context == Value;
+        // A comma can introduce another bare binding only within a declaration
+        // at the same depth. In a sequence expression the next slash can divide.
+        if declarations.last() == Some(&depth)
+            && (matches!(c, ';' | '}') || statement && !matches!(previous, "let" | "var") && !matches!(c, ',' | '='))
+        {
+            declarations.pop();
+        }
+        // Carry method modifiers across a name (including [expressions])
+        // and the parameter list. They only take effect at a body or arrow.
+        let mut next_modifiers = match previous {
+            "async" if !newline => Function { asynchronous: true, ..Function::default() },
+            "*" => Function { generator: true, ..modifiers },
+            _ => Function::default(),
+        };
         let (n, kind, next) = if let Some(n) = pattern {
             (n, Kind::Regex, Value)
         } else if c == '\'' || c == '"' {
@@ -261,7 +312,7 @@ pub(super) fn tokenize<'a>(input: &'a str, mut emit: impl FnMut(Kind, &'a str, u
             }
             if bytes[n - 1] == b'{' {
                 stack.push(Group::Interpolation);
-                (n, Kind::Raw, Start)
+                (n, Kind::Raw, Expression)
             } else {
                 (n, Kind::Raw, Value)
             }
@@ -271,56 +322,99 @@ pub(super) fn tokenize<'a>(input: &'a str, mut emit: impl FnMut(Kind, &'a str, u
             let next = match &s[..n] {
                 "(" => {
                     stack.push(match context {
+                        FunctionHead(f) => Group::Parameters(f),
                         ForWord => Group::ForHeader,
                         ControlWord => Group::Control,
-                        _ => Group::Parens,
+                        _ => Group::Parens { method: modifiers, async_arrow: previous == "async" && !newline },
                     });
-                    Start
+                    Expression
                 }
                 ")" => match stack.pop() {
-                    Some(Group::ForHeader | Group::Control) => Start,
-                    Some(Group::Parens) => Value,
+                    Some(Group::ForHeader | Group::Control) => Statement,
+                    Some(Group::Parameters(f)) => FunctionBody(f),
+                    Some(Group::Parens { method, async_arrow: arrow }) => {
+                        next_modifiers = method;
+                        async_arrow = arrow;
+                        Value
+                    }
                     _ => return Err(error()),
                 },
 
                 "[" => {
-                    stack.push(Group::Brackets);
-                    Start
+                    stack.push(Group::Brackets(next_modifiers));
+                    Expression
                 }
                 "]" => match stack.pop() {
-                    Some(Group::Brackets) => Value,
+                    Some(Group::Brackets(f)) => {
+                        next_modifiers = f;
+                        Value
+                    }
                     _ => return Err(error()),
                 },
 
                 "{" => {
-                    // A slash after an object literal can divide by import.meta.
-                    // A newline after return starts a new statement instead.
-                    let after = match previous {
-                        "return" if !newline => MaybeDivision,
-                        "=" | "(" | "[" | "," | "?" | "throw" => MaybeDivision,
-                        _ => MaybeRegex,
+                    let group = match context {
+                        FunctionBody(f) => Group::Function(f),
+                        ClassHead { expression } => Group::Class { expression },
+                        _ if let Some(&Group::Heritage { expression }) = stack.last() => {
+                            stack.pop();
+                            Group::Class { expression }
+                        }
+                        _ if previous == "=>" || previous == ")" && context == Value => Group::Function(modifiers),
+                        Expression => Group::Object,
+                        _ => Group::Block,
                     };
-                    stack.push(Group::Braces(after));
-                    Start
+                    let next = if group == Group::Object { Expression } else { Statement };
+                    stack.push(group);
+                    next
                 }
                 "}" => match stack.pop() {
-                    Some(Group::Braces(after)) => after,
+                    Some(
+                        Group::Object
+                        | Group::Class { expression: true }
+                        | Group::Function(Function { expression: true, .. }),
+                    ) => Value,
+                    Some(Group::Block | Group::Class { .. } | Group::Function(_)) => Statement,
                     _ => return Err(error()),
                 },
 
+                "=>" => {
+                    // Distinguish an async arrow from a method named async.
+                    next_modifiers = if previous == ")" {
+                        Function { asynchronous: async_arrow, ..Function::default() }
+                    } else {
+                        modifiers
+                    };
+                    Expression
+                }
+                "?" => {
+                    stack.push(Group::Conditional);
+                    Expression
+                }
+                // Colons in labels and switch clauses introduce statements.
+                // A property or a ternary arm instead expects an expression.
+                ":" if stack.last() == Some(&Group::Conditional) => {
+                    stack.pop();
+                    Expression
+                }
+                ":" if stack.last() != Some(&Group::Object) => Statement,
+                "*" => match context {
+                    FunctionHead(f) => FunctionHead(Function { generator: true, ..f }),
+                    _ => Expression,
+                },
                 ";" => {
                     if let Some(group @ Group::ForHeader) = stack.last_mut() {
                         *group = Group::Control;
                     }
-                    Start
+                    if stack.last() == Some(&Group::Control) { Expression } else { Statement }
                 }
                 "." if context == Import => {
                     return Err("bundle import.meta before packing: eval cannot access module metadata".into());
                 }
                 "." | "?." => Member,
-                "++" | "--" if !postfix => Start,
+                "++" | "--" if !postfix => Expression,
                 "++" | "--" => Value,
-                _ => Start,
+                _ => Expression,
             };
             (n, Kind::Other, next)
         } else {
@@ -332,32 +426,55 @@ pub(super) fn tokenize<'a>(input: &'a str, mut emit: impl FnMut(Kind, &'a str, u
 
             let next = match &s[..n] {
                 _ if context == Member => Value,
-                _ if context == Jump => Start,
+                _ if context == Jump => Expression,
+                "extends" if let ClassHead { expression } = context => {
+                    stack.push(Group::Heritage { expression });
+                    Expression
+                }
+                // Keep the declaration/expression distinction across a name.
+                _ if matches!(context, FunctionHead(_) | ClassHead { .. }) => context,
+                "function" => {
+                    let asynchronous = previous == "async" && !newline;
+                    let declaration = if asynchronous { previous_statement } else { statement };
+                    FunctionHead(Function { expression: !declaration, asynchronous, generator: false })
+                }
+                "class" => ClassHead { expression: !statement },
                 "import" => Import,
                 "for" => ForWord,
                 "await" if context == ForWord => ForWord,
-                "if" | "while" | "with" => ControlWord,
-                "var" | "let" | "const" if stack.last() == Some(&Group::ForHeader) => Start,
-                "of" | "in"
-                    if matches!(context, Value | MaybeRegex | MaybeDivision)
-                        && stack.last() == Some(&Group::ForHeader) =>
-                {
+                "if" | "while" | "with" | "switch" | "catch" => ControlWord,
+                "var" | "let" | "const" if stack.last() == Some(&Group::ForHeader) => Expression,
+                "var" | "let" if statement => {
+                    declarations.push(depth);
+                    Value
+                }
+                "of" | "in" if context == Value && stack.last() == Some(&Group::ForHeader) => {
                     *stack.last_mut().unwrap() = Group::Control;
-                    Start
+                    Expression
                 }
                 "break" | "continue" => Jump,
-                "await" | "yield" => MaybeRegex,
-                "return" | "throw" | "else" | "debugger" | "extends" | "case" | "default" | "delete" | "do" | "in"
-                | "instanceof" | "new" | "typeof" | "void" => Start,
+                word @ ("await" | "yield") => {
+                    let function = stack.iter().rev().find_map(|group| match group {
+                        Group::Function(f) | Group::Arrow(f) => Some(*f),
+                        _ => None,
+                    });
+                    if function.is_some_and(|f| f.keyword(word)) { Expression } else { Value }
+                }
+                "else" | "do" | "try" | "finally" | "debugger" => Statement,
+                "return" | "throw" | "extends" | "case" | "default" | "delete" | "in" | "instanceof" | "new"
+                | "typeof" | "void" => Expression,
                 _ => Value,
             };
             (n, Kind::Id, next)
         };
 
+        ambiguous = &s[..n] == "}" || context != Member && matches!(&s[..n], "await" | "yield");
         newline = false;
+        previous_statement = statement;
         context = next;
-        postfix = matches!(context, Value | MaybeRegex | MaybeDivision | ControlWord | ForWord);
-        binding = kind == Kind::Id && matches!(previous, "let" | "var" | ",");
+        postfix = matches!(context, Value | ControlWord | ForWord);
+        binding = kind == Kind::Id && matches!(previous, "let" | "var" | ",") && declarations.last() == Some(&depth);
+        modifiers = next_modifiers;
         previous = &s[..n];
         if !verbatim {
             emit(kind, previous, depth);
@@ -365,7 +482,7 @@ pub(super) fn tokenize<'a>(input: &'a str, mut emit: impl FnMut(Kind, &'a str, u
         i += n;
     }
 
-    if !stack.is_empty() {
+    if stack.iter().any(|group| !matches!(group, Group::Arrow(_))) {
         return Err("unterminated JavaScript group or template".into());
     }
     Ok(())

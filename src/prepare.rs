@@ -232,6 +232,8 @@ mod tests {
             ("x=12\n/(3/2); import('x')", "x=12\n/(3/2); import('x')"),
             ("let x\n/import.meta/.test(x); obj?.import.meta", "let x\n/import.meta/.test(x); obj?.import.meta"),
             ("function f(){return\n{}/import.meta/}", "function f(){return\n{}/import.meta/}"),
+            (r#"var await=6;var n=await/(3/2);"import";n"#, r#"var await=6;var n=await/(3/2);"import";n"#),
+            (r#"var yield=6;yield/(3/2);"import""#, r#"var yield=6;yield/(3/2);"import""#),
             ("for (const of of /a +b/.source) f(of)", "for(const of of/a +b/.source)f(of)"),
             (r"x?.default / 2; \u{61} / 2", r"x?.default/2;\u{61}/2"),
             ("class A { #x=4; y(){return this.#x / 2} }", "class A{#x=4;y(){return(this.#x/2)}}"),
@@ -287,8 +289,24 @@ mod tests {
         let source = "String.raw`α${1}\0abcd${2}🚀\\``+/π'/u.source+\"\\π\"";
         for quotes in [false, true] {
             // An ambiguous slash preserves the entire suffix, including whitespace and comments.
-            let raw = "if(x){}/import.meta/.test('import.meta');  /* import.meta */\n`import.meta`; obj.import.meta";
-            assert_eq!(prepare(raw, quotes, 0).unwrap().code, raw);
+            for raw in [
+                "if(x){}/import.meta/.test('import.meta');  /* import.meta */\n`import.meta`; obj.import.meta",
+                "function f(){}/import.meta/.test('x')",
+                "label:{}/import.meta/.test('x')",
+                "switch(x){case 1:{}/import.meta/.test('x')}",
+                "async function f(){await/import.meta/.test('x')}",
+                "function*f(){yield/import.meta/.test('x')}",
+                "var await\n/import.meta/.test('x')",
+                "var x,y\n/import.meta/.test('x')",
+                "const o={async(){var await=6;await/(3/2);'import.meta'}}",
+                "const f=async()=>await/import.meta/.test('x')",
+                "const f=async x=>{await/import.meta/.test(x)}",
+                "const o={async f(){await/import.meta/.test('x')},*g(){yield/import.meta/}}",
+                "class C{async*[f](){await/import.meta/.test('x');yield/import.meta/}}",
+                "class C extends mixin(B){}/import.meta/.test('x')",
+            ] {
+                assert_eq!(prepare(raw, quotes, 0).unwrap().code, raw);
+            }
             let p = prepare(source, quotes, 0).unwrap();
             assert!(p.restore_unicode);
             assert_eq!(
@@ -312,6 +330,20 @@ mod tests {
             "x=12\n/import.meta.url.length/2",
             "const n={}/import.meta.url.length/2",
             "function f(){return {} / import.meta.url.length / 2}",
+            "const result = false ? 1 : {} / import.meta.url.length / 2;",
+            "const n=function(){} / import.meta.url.length / 2",
+            "const n=async function* f(x=foo()){} / import.meta.url.length / 2",
+            "const n=class {} / import.meta.url.length / 2",
+            "const n=class A extends mixin(B){} / import.meta.url.length / 2",
+            "class A extends import.meta.Base {}",
+            "const n={x:{} / import.meta.url.length / 2}",
+            "const n=1 + {} / import.meta.url.length / 2",
+            "const n=(x,y\n/import.meta.url.length/2)",
+            "function f(){return x,y\n/import.meta.url.length/2}",
+            "for(;{} / import.meta.url.length / 2;)break",
+            "async function f(){return await {} / import.meta.url.length / 2}",
+            "function* f(){yield {} / import.meta.url.length / 2}",
+            "if(x){} /x/.test(x); const n=function(){} / import /* comment */ .meta.url.length / 2",
         ] {
             assert!(prepare(input, true, 0).unwrap_err().contains("bundle import.meta"), "{input}");
         }

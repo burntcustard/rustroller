@@ -63,6 +63,8 @@ const cases = {
   legacy: '<!--\nlet x=4;<!-- ignored\n --> ignored\nx-->1',
   digit: '`' + String.fromCharCode(...Array.from({ length: 47 }, (_, i) => i + 1)) + '`;let abc=true,def=true,ghi=true;abc+def+ghi',
   newline: 'let x\n/a  b/.test(x)',
+  division: 'var await=6;var n=await/(3/2);"import";n',
+  regex: 'function f(){} /import.meta/.test("x");async function g(){await /import.meta/.test("x")}',
   context: 'for(let c of /a +b/.source)c;"0" in /a +b/.exec("a b");class A{#x=3;get(){return this.#x/2}}',
   literals: 'let café=1n,𝔘=café;[String.raw`☕${𝔘}\0abcd🚀\\``,/π\'/u.source,1e999]',
   overlaps: 'let asteroid="asteroid",asteroidCount=1;String.raw`asteroidCount }}} \u{1f680} asteroid`;/asteroid/.test(asteroid)',

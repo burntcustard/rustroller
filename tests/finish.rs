@@ -69,6 +69,14 @@ fn split_pages_write_the_cheapest_decoder() {
         assert_eq!(stream.len(), size);
         assert_eq!(miniz_oxide::inflate::decompress_to_vec(&stream).unwrap(), page);
     }
+
+    // With no repeated digits the payload uses a literal-only block.
+    // The inflater must still read the following fixed block.
+    let mut page = b"<script>eval(fn(`".to_vec();
+    page.extend(14..78);
+    page.extend_from_slice(b"`))</script>");
+    let stream = cache.plan(&page).encode(&page);
+    assert_eq!(miniz_oxide::inflate::decompress_to_vec(&stream).unwrap(), page);
 }
 
 #[test]

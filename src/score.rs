@@ -148,14 +148,20 @@ fn ties_prefer_first_page_then_latest_checkpoint() {
         page.push_str("`))</script>");
         Ok(page)
     };
-    let scored = score(2, 1, 2, render).unwrap();
-    let screen = scored.screen.unwrap();
-    assert_eq!(screen.sizes[0], screen.sizes[1]);
-    assert_eq!(screen.winner, 0);
-    assert_eq!(scored.release.winner, 1);
-    for (i, &size) in scored.release.sizes.iter().enumerate() {
+    let archives = [0, 1].map(|i| {
         let page = render(i).unwrap();
         let stream = PrefixCache::default().plan(page.as_bytes()).encode(page.as_bytes());
-        assert_eq!(size, Some(stream.len() + OVERHEAD));
+        crate::archive::archive(page.as_bytes(), &stream).unwrap()
+    });
+    assert!(archives[1].len() < archives[0].len());
+    for threads in [1, 2] {
+        let scored = score(2, 1, threads, render).unwrap();
+        let screen = scored.screen.unwrap();
+        assert_eq!(screen.sizes[0], screen.sizes[1]);
+        assert_eq!(screen.winner, 0);
+        assert_eq!(scored.release.sizes, archives.each_ref().map(|zip| Some(zip.len())));
+        assert_eq!(scored.release.winner, 1);
+        let page = scored.html.as_bytes();
+        assert_eq!(crate::archive::archive(page, &scored.plan.encode(page)).unwrap(), archives[1]);
     }
 }
