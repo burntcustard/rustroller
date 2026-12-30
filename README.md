@@ -154,7 +154,9 @@ Average decode time across [six example games](benchmark/README.md#fast-decoding
 
 ## Fast decoding and memory budget
 
-**`--fast-decode`** chooses a decoder and memory budget for the fastest estimated decode time within **13,312 bytes**. Use `--fast-decode 11000` for a different target. If no ZIP fits, Rustroller writes the smallest one it found and reports the excess.
+With **`--fast-decode`**, Rustroller chooses the decoder and memory budget it expects will decode your game fastest while keeping the ZIP within your size target.
+
+The optional number after `--fast-decode` sets the target in bytes. For example, `--fast-decode 11000` aims for a complete ZIP of **11,000 bytes or fewer**. Without a number, the target is **13,312 bytes**. If no ZIP fits, Rustroller writes the smallest one it found and reports the excess in bytes.
 
 **`-m 64 --fast-decode`** forces the fast decoder at 64 MB. Only an explicit ZIP target can trigger a warning in this case. Pass these options on each build, even when reusing `rustroller.json`.
 
