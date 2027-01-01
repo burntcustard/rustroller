@@ -168,6 +168,7 @@ impl Page<'_> {
         let auto = target.filter(|_| options.max_memory_mb.is_none());
         let max_memory_mb = options.max_memory_mb.unwrap_or(if auto.is_some() { 32 } else { DEFAULT_MEMORY_MB });
         let fast_decode = options.fast_decode || target.is_some();
+        let stopped = || options.optimization != Optimization::Quick && options.stop.load(Ordering::Relaxed);
         if let Some(mut params) = options.params.clone() {
             params.fast_decode = fast_decode;
             // Recalculate the context width when a rebuild changes the memory budget.
@@ -177,7 +178,7 @@ impl Page<'_> {
             }
             let result = self.rebuild(params, thread_limit)?;
             return match auto {
-                Some(limit) => self.choose_decoder(result, limit, thread_limit, || false),
+                Some(limit) => self.choose_decoder(result, limit, thread_limit, stopped),
                 None => Ok(result),
             };
         }
@@ -189,7 +190,6 @@ impl Page<'_> {
         #[cfg(not(target_arch = "wasm32"))]
         let start = std::time::Instant::now();
 
-        let stopped = || options.optimization != Optimization::Quick && options.stop.load(Ordering::Relaxed);
         let opening = |memory, fast| {
             let initial = CompressionParams { fast_decode: fast, ..CompressionParams::initial_search(memory) };
             let search = discover(self, initial, thread_limit)?;

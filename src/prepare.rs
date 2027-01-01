@@ -474,6 +474,8 @@ mod tests {
                 "if(x){}/import.meta/.test('import.meta');  /* import.meta */\n`import.meta`; obj.import.meta",
                 "function f(){}/import.meta/.test('x')",
                 "label:{}/import.meta/.test('x')",
+                "L:while(true){break L\nfunction f(){}/import.meta/.test('x')}",
+                "L:while(true){continue L\nfunction f(){}/import.meta/.test('x')}",
                 "switch(x){case 1:{}/import.meta/.test('x')}",
                 "async function f(){await/import.meta/.test('x')}",
                 "function*f(){yield/import.meta/.test('x')}",
@@ -499,6 +501,8 @@ mod tests {
             ] {
                 assert_eq!(prepare(raw, quotes, 0).unwrap().code, raw);
             }
+            let commented = "L:while(true){break L/*\n*/function f(){}/import.meta/.test('x')}";
+            assert_eq!(prepare(commented, quotes, 0).unwrap().code, commented.replace("/*\n*/", "\n"));
             let p = prepare(source, quotes, 0).unwrap();
             assert!(p.restore_unicode);
             assert_eq!(

@@ -434,6 +434,13 @@ fn finish_scores_every_offset_and_replays_the_winner() {
     assert_eq!(interrupted.scores.release.sizes, interrupted.scores.sizes);
     assert!(interrupted.scores.screen.is_none());
 
+    // Reusing parameters must honor the same stop before the layout sweep.
+    let saved = BuildOptions { params: Some(opening.params.clone()), ..stopped };
+    let interrupted = pack_html(source, &saved).unwrap();
+    assert_eq!(interrupted.zip, opening.zip);
+    assert_eq!(interrupted.params, opening.params);
+    assert!(interrupted.scores.rounds.is_empty());
+
     automatic.params = Some(smallest.params.clone());
     automatic.threads = 1;
     let replay = pack_html(source, &automatic).unwrap();

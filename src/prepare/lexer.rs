@@ -445,7 +445,9 @@ pub(super) fn tokenize<'a>(input: &'a str, mut emit: impl FnMut(Kind, &'a str, u
             let next = match &s[..n] {
                 _ if property => Property,
                 _ if context == Member => Value,
-                _ if context == Jump => Expression,
+                // Keep the jump context through its label so a following
+                // line terminator still inserts the semicolon.
+                _ if context == Jump => Jump,
                 "extends" if let ClassHead { expression } = context => {
                     stack.push(Group::Heritage { expression });
                     Expression

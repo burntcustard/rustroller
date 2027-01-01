@@ -307,7 +307,9 @@ fn run() -> Result<()> {
     )?;
 
     #[cfg(not(target_arch = "wasm32"))]
-    if options.params.is_none() && optimization == Optimization::Infinite {
+    if optimization == Optimization::Infinite
+        && (options.params.is_none() || options.max_memory_mb.is_none() && options.zip_target().is_some())
+    {
         use std::sync::atomic::Ordering;
 
         signal_hook::flag::register(signal_hook::consts::SIGINT, options.stop.clone())?;
