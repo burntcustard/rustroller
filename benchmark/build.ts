@@ -50,7 +50,7 @@ export function benchmarkDecoder({ memory, 'fast-decode': target }: { memory?: s
   function report(stats: BuildResult['stats']) {
     if (auto) {
       assert.equal(typeof stats.fastDecode, 'boolean')
-      assert(Number.isInteger(stats.memoryMB) && stats.memoryMB >= 32 && stats.memoryMB <= 4096)
+      assert(Number.isInteger(stats.memoryMB) && stats.memoryMB >= 32 && stats.memoryMB <= 2048)
     } else {
       assert.equal(stats.memoryMB, Number(memory ?? 1024))
       assert.equal(stats.fastDecode, enabled)

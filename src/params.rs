@@ -25,7 +25,9 @@ pub struct CompressionParams {
     /// Alternative predictors for the first 17 columns of the full model.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub context_selectors: Vec<u16>,
-    /// Word ranks to try in marker order. An empty list uses the normal ranking.
+    /// Marker order. Ranks 0–127 are words, 128–131 punctuation pairs and
+    /// 132–255 words or pairs extended by their most frequent following byte.
+    /// An empty list uses the normal word ranking.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub dictionary_order: Vec<u8>,
     pub dynamic_models: u8,

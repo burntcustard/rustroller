@@ -14,18 +14,16 @@ const HELP: &str = "rustroller index.html [options]
 
   -f, --fast-decode [B] Set a ZIP target in bytes for faster decoding (default 13,312)
                         With -m, force the fast decoder and omit the default limit
-                        Write the ZIP and warn if it exceeds the limit
   -h, --help            Show usage and options, then exit
-  -m, --memory <MB>     Limit space for prediction cells (default 1024 decimal MB)
-                        Successor storage and padding can make the array larger
+  -m, --memory <MB>     Set the decoder memory budget (default 1,024 MB)
   -o, --output <file>   Set the archive path if the filename ends in .zip
                         Otherwise, save a copy of the finished HTML to this file
-  -O1, -01              Fast parameter search (default, targets under 1 second)
-  -O2, -02              Thorough parameter search (targets under 20 seconds)
+  -O1, -01              Quick parameter search (~1s, default)
+  -O2, -02              Thorough parameter search (~20s)
   -OO                   Infinite search (Ctrl+C saves the best ZIP and parameters)
   -s, --scores <file>   Write search parameters, ZIP sizes and winners as JSON
   -t, --threads <n>     Limit worker threads used for compression (1–256)
-                        Default: 0 (use up to 16 based on available CPUs)
+                        Default: 0 (one thread per logical CPU)
   -V, --version         Print the Rustroller version and exit
 
 Pass HTML with one inline script or a local script src relative to the page.
@@ -63,7 +61,7 @@ fn arguments() -> Result<Option<Arguments>> {
         }
 
         let level = match arg.as_str() {
-            "-O1" | "-01" => Some(Optimization::Fast),
+            "-O1" | "-01" => Some(Optimization::Quick),
             "-O2" | "-02" => Some(Optimization::Thorough),
             "-OO" => Some(Optimization::Infinite),
             _ => None,

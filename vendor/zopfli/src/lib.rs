@@ -99,6 +99,20 @@ pub struct Plan {
 }
 
 impl PrefixCache {
+    /// A rebuild already knows its decoder before the payload is ready.
+    /// Plan still checks the split and the fitting limit on the complete page.
+    pub fn prepare(&self, prefix: &[u8]) {
+        if !prefix.is_empty() && prefix.len() <= 131_072 {
+            let checkpoints = self.entry(prefix, true);
+            checkpoints.get_or_init(|| Checkpoints::new(prefix, true));
+        }
+    }
+
+    fn entry(&self, prefix: &[u8], fit: bool) -> Prefixes {
+        let key = (prefix.to_owned(), fit);
+        Arc::clone(self.0.lock().unwrap().entry(key).or_default())
+    }
+
     pub fn plan(&self, page: &[u8]) -> Plan {
         assert!(u32::try_from(page.len()).is_ok(), "page too large for ZIP32");
         let Some(payload) = Payload::new(page) else {
@@ -123,8 +137,7 @@ impl PrefixCache {
         };
         let prefix = &page[..payload.start];
         let fit = page.len() <= 131_072;
-        let key = (prefix.to_owned(), fit);
-        let cache = Arc::clone(self.0.lock().unwrap().entry(key).or_default());
+        let cache = self.entry(prefix, fit);
         let checkpoints = cache.get_or_init(|| Checkpoints::new(prefix, fit));
         let tail = payload.bits();
         let size = |bits: u64| (bits + tail).div_ceil(8) as usize;

@@ -2,14 +2,20 @@
 
 use crate::{BuildResult, CompressionParams, Page, render::table_layout, score::parallel};
 
-// Six-game Chromium averages (ms) at 32, 64, ... 4,096 MB, from the memory
-// benchmark. Interpolate only to rank intermediate layouts. Each input can
-// have a different size ordering, so keep both decoders at every layout.
+// Mean Chrome decode times in ms across six games on a Ryzen 7 5800X3D.
+// Each step doubles the budget from 32 MB. Both decoders failed to allocate
+// their tables at 4,096 MB, so only search the measured range automatically.
+const REGULAR_MS: [f64; 7] = [400.88, 416.43, 452.25, 501.52, 494.8, 572.37, 656.82];
+const FAST_MS: [f64; REGULAR_MS.len()] = [266.98, 285.78, 317.57, 359.67, 366.02, 431.18, 523.53];
+const MAX_AUTO_MB: u32 = 32 << (REGULAR_MS.len() - 1);
+
+// Interpolate only to rank intermediate layouts. Each input can have a
+// different size ordering, so keep both decoders at every layout.
 fn estimated_ms(mb: u32, fast: bool) -> f64 {
-    let times = if fast { [167, 176, 194, 225, 245, 278, 335, 424] } else { [243, 254, 271, 296, 328, 367, 423, 511] };
-    let i = (mb.ilog2() - 5).min(6) as usize;
+    let times = if fast { &FAST_MS } else { &REGULAR_MS };
+    let i = (mb.ilog2() as usize - 5).min(times.len() - 2);
     let lower = 32 << i;
-    f64::from(times[i]) + f64::from(times[i + 1] - times[i]) * f64::from(mb - lower) / f64::from(lower)
+    times[i] + (times[i + 1] - times[i]) * f64::from(mb - lower) / f64::from(lower)
 }
 
 fn choices(mut params: CompressionParams, source_len: usize) -> Result<Vec<(u32, bool)>, String> {
@@ -18,7 +24,7 @@ fn choices(mut params: CompressionParams, source_len: usize) -> Result<Vec<(u32,
     let mut budgets = Vec::new();
     // Resolving widths costs very little compared with building a ZIP. Keep
     // one representative per layout, preferring measured budgets when possible.
-    for mb in 32u32..=4096 {
+    for mb in 32..=MAX_AUTO_MB {
         params.max_memory_mb = mb;
         params.context_bits = 0;
         params.resolve_for_input(source_len)?;
@@ -125,12 +131,21 @@ mod tests {
     #[test]
     fn rank_distinct_layouts_including_intermediate_budgets() {
         let mut params = CompressionParams::initial_search(32);
+        assert_eq!(MAX_AUTO_MB, 2048);
+        assert!(estimated_ms(512, true) < estimated_ms(32, false));
+        assert!(estimated_ms(1024, true) < estimated_ms(128, false));
+        for (fast, times) in [(false, REGULAR_MS), (true, FAST_MS)] {
+            for (i, time) in times.into_iter().enumerate() {
+                assert!((estimated_ms(32 << i, fast) - time).abs() < 1e-9);
+            }
+        }
         let trials = choices(params.clone(), 32_000).unwrap();
         assert_eq!(trials[0], (32, true));
         assert!(trials.iter().any(|(mb, _)| !mb.is_power_of_two()));
         let mut seen = Vec::new();
         let mut last = 0.0;
         for (mb, fast) in trials {
+            assert!((32..=MAX_AUTO_MB).contains(&mb));
             assert!(estimated_ms(mb, fast) >= last);
             last = estimated_ms(mb, fast);
             params.max_memory_mb = mb;

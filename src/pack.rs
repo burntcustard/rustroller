@@ -2,8 +2,8 @@ use crate::{
     CompressionParams, DEFAULT_MEMORY_MB,
     archive::archive,
     html::{Execution, Page},
-    model::Predictor,
-    optimize::{Finalist, Round, Search, discover, refine_fast},
+    model::{MixerTables, Predictor},
+    optimize::{Finalist, Round, Search, dictionary::context_dictionaries, discover, loss, overlap, refine_fast},
     prepare::{Prepared, Program},
     rans::encode_many,
     render::{PAYLOAD_END, decoder_prefix},
@@ -14,13 +14,14 @@ use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
+use zopfli::PrefixCache;
 
 /// Search effort for a fresh build. Saved compression parameters bypass the search.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Optimization {
     /// Compare a fixed set of candidates and their rANS offsets (-O1).
     #[default]
-    Fast,
+    Quick,
     /// Explore multiple models and dictionaries, targeting under 20 seconds (-O2).
     Thorough,
     /// Continue until the caller sets BuildOptions::stop (-OO).
@@ -44,7 +45,7 @@ pub struct BuildOptions {
     /// Budget for prediction cells in decimal MB (default 1024).
     /// Successor storage and padding can make the decoder's array larger.
     pub max_memory_mb: Option<u32>,
-    /// Maximum worker threads. Zero selects up to 16 based on available CPUs.
+    /// Maximum worker threads. Zero selects based on available CPUs.
     pub threads: usize,
 }
 
@@ -64,6 +65,7 @@ pub struct Scores {
     pub screen: Option<Pass>,
     pub release: Pass,
     pub rounds: Vec<Round>,
+    /// Wall time in the final scoring pass. Rebuilds may prepare the decoder earlier.
     pub finish_micros: u64,
 }
 
@@ -91,6 +93,16 @@ impl<'a> Page<'a> {
         params: &CompressionParams,
         quotes: &[u8],
     ) -> Result<impl Fn(&str) -> String + use<'a>, String> {
+        let (prefix, suffix) = self.decoder(prepared, params, quotes)?;
+        Ok(move |payload: &str| [self.prefix.as_ref(), &prefix, payload, PAYLOAD_END, &suffix, self.suffix].concat())
+    }
+
+    fn decoder(
+        &self,
+        prepared: &Prepared,
+        params: &CompressionParams,
+        quotes: &[u8],
+    ) -> Result<(String, String), String> {
         let script = decoder_prefix(prepared, params, quotes, 0)?;
         if script.as_bytes().windows(9).any(|s| {
             s[..8].eq_ignore_ascii_case(b"</script")
@@ -116,7 +128,7 @@ impl<'a> Page<'a> {
             Execution::Classic => classic("", ""),
             Execution::Deferred => classic("document.addEventListener('readystatechange',()=>", ",{once:true})"),
         };
-        Ok(move |payload: &str| [self.prefix.as_ref(), &prefix, payload, PAYLOAD_END, &suffix, self.suffix].concat())
+        Ok((prefix, suffix))
     }
 }
 
@@ -124,6 +136,15 @@ impl<'a> Page<'a> {
 pub(crate) fn offsets<const N: usize>(initial: u32) -> [u32; N] {
     let mut rest = (1u32..).map(|i| i.wrapping_mul(2_654_435_761) & ((1 << 22) - 1)).filter(|&x| x != initial);
     std::array::from_fn(|i| if i == 0 { initial } else { rest.next().unwrap() })
+}
+
+// The 1–256 range applies only to explicit worker counts.
+fn resolve_threads(requested: usize, available: impl FnOnce() -> usize) -> Result<usize, String> {
+    match requested {
+        0 => Ok(available()),
+        1..=256 => Ok(requested),
+        _ => Err("expected 0-256 threads".into()),
+    }
 }
 
 /// Pack one HTML page, resolving local scripts from the working directory.
@@ -137,11 +158,8 @@ impl Page<'_> {
             return Err("no JavaScript to pack".into());
         }
 
-        let thread_limit = match options.threads {
-            0 => std::thread::available_parallelism().map_or(1, |n| n.get().min(16)),
-            1..=256 => options.threads,
-            _ => return Err("expected 0-256 threads".into()),
-        };
+        let thread_limit =
+            resolve_threads(options.threads, || std::thread::available_parallelism().map_or(1, usize::from))?;
 
         let target = options.zip_target();
         if target == Some(0) {
@@ -165,20 +183,25 @@ impl Page<'_> {
         }
 
         #[cfg(target_arch = "wasm32")]
-        if options.optimization != Optimization::Fast {
+        if options.optimization != Optimization::Quick {
             return Err("extended searches require a native build".into());
         }
         #[cfg(not(target_arch = "wasm32"))]
         let start = std::time::Instant::now();
 
-        let stopped = || options.optimization != Optimization::Fast && options.stop.load(Ordering::Relaxed);
-        let mut result = self.opening(max_memory_mb, fast_decode, thread_limit)?;
+        let stopped = || options.optimization != Optimization::Quick && options.stop.load(Ordering::Relaxed);
+        let opening = |memory, fast| {
+            let initial = CompressionParams { fast_decode: fast, ..CompressionParams::initial_search(memory) };
+            let search = discover(self, initial, thread_limit)?;
+            self.opening(search, thread_limit)
+        };
+        let mut result = opening(max_memory_mb, fast_decode)?;
         if let Some(limit) = auto {
             result = self.choose_decoder(result, limit, thread_limit, stopped)?;
             // A model tuned for a tiny table can miss a target that the
             // ordinary search meets. Give that search a chance before warning.
             if result.zip.len() > limit && !stopped() {
-                let regular = self.opening(DEFAULT_MEMORY_MB, false, thread_limit)?;
+                let regular = opening(DEFAULT_MEMORY_MB, false)?;
                 let alternative = self.choose_decoder(regular, limit, thread_limit, stopped)?;
                 if alternative.zip.len() < result.zip.len() {
                     result = alternative;
@@ -186,12 +209,12 @@ impl Page<'_> {
             }
         }
         #[cfg(not(target_arch = "wasm32"))]
-        if options.optimization != Optimization::Fast {
+        if options.optimization != Optimization::Quick {
             let opening_size = result.zip.len();
             // A stopped decoder sweep already has a verified ZIP. Avoid
             // starting even the first rebuild of the extended search.
             if auto.is_none() || !stopped() {
-                result = crate::refine::search(self, options, thread_limit.min(16), result, start)?;
+                result = crate::refine::search(self, options, thread_limit, result, start)?;
             }
             // Improved parameters may now fit a faster layout.
             if let Some(limit) = auto
@@ -212,16 +235,23 @@ impl Page<'_> {
         Ok(result)
     }
 
-    fn opening(&self, max_memory_mb: u32, fast_decode: bool, thread_limit: usize) -> Result<BuildResult, String> {
-        let initial = CompressionParams { fast_decode, ..CompressionParams::initial_search(max_memory_mb) };
-        let (mut search, separate_payload) = discover(self, initial, thread_limit)?;
+    fn opening(
+        &self,
+        (mut search, separate_payload): (Search, bool),
+        thread_limit: usize,
+    ) -> Result<BuildResult, String> {
         // A separate payload block lets all offsets share the compressed
         // decoder. Otherwise every offset costs a whole-page ZIP search.
         if separate_payload {
             // Preserve the original order for ties. Every refinement has
             // to beat the complete ZIPs of all earlier candidates.
-            let extra = refine_fast(self, &search.finalists[0], thread_limit)?;
+            let extra = refine_fast(self, &search.finalists, thread_limit)?;
             search.finalists.extend(extra);
+            // Give the extended search a verified dictionary from the opening.
+            let lead = search.finalists.iter().min_by_key(|f| loss(&f.masses)).unwrap();
+            let program = Program::new(&self.source, lead.params.dynamic_models != 0)?;
+            let trials = context_dictionaries(&program, lead, thread_limit)?;
+            search.finalists.extend(trials);
             self.finish::<257>(search, thread_limit)
         } else {
             self.finish::<33>(search, thread_limit)
@@ -233,13 +263,47 @@ impl Page<'_> {
         params.resolve_for_input(self.source.len())?;
         let input = Program::new(&self.source, params.dynamic_models != 0)?
             .abbreviate(params.num_abbreviations, &params.dictionary_order);
-        let f = Predictor::default().features(&params, input.code.as_bytes(), threads)?;
-        let masses = f.mix(&params);
+        // While the workers fill predictor columns, use a spare thread to
+        // fault in the large mixer tables before their first random access.
+        let predict = |n| Predictor::default().features(&params, input.code.as_bytes(), n);
+        let parallel = threads > 1 && input.code.len() >= 4096;
+        let (tables, f) = if parallel && threads > 8 && params.folded_transitions() {
+            overlap(threads, 1, |_| MixerTables::prepare(&params).map(Some), predict)?
+        } else {
+            (None, predict(threads)?)
+        };
+        // On a game-sized input the decoder block can usually be compressed
+        // independently. The cache key checks that the final split agrees.
+        let prefixes = PrefixCache::default();
+        let masses = if parallel {
+            let (_, masses) = overlap(
+                threads,
+                1,
+                |_| {
+                    let (decoder, _) = self.decoder(&input, &params, &f.quotes)?;
+                    prefixes.prepare([self.prefix.as_ref(), &decoder].concat().as_bytes());
+                    Ok(())
+                },
+                |_| Ok(f.mix_prepared(&params, tables)),
+            )?;
+            masses
+        } else {
+            f.mix(&params)
+        };
         let saved = Finalist { params, masses, quotes: f.quotes, input };
-        self.finish::<1>(Search { finalists: vec![saved], rounds: vec![] }, threads)
+        self.finish_cached::<1>(Search { finalists: vec![saved], rounds: vec![] }, threads, &prefixes)
     }
 
     pub(crate) fn finish<const N: usize>(&self, search: Search, thread_limit: usize) -> Result<BuildResult, String> {
+        self.finish_cached::<N>(search, thread_limit, &PrefixCache::default())
+    }
+
+    fn finish_cached<const N: usize>(
+        &self,
+        search: Search,
+        thread_limit: usize,
+        prefixes: &PrefixCache,
+    ) -> Result<BuildResult, String> {
         let Search { mut finalists, rounds } = search;
         // Each finalist's terminal states share its prediction stream.
         let initial = finalists[0].params.ans_offset;
@@ -256,7 +320,7 @@ impl Page<'_> {
         // Bare Wasm has no clock. The web worker times the whole build.
         #[cfg(not(target_arch = "wasm32"))]
         let start = std::time::Instant::now();
-        let Scored { screen, release, plan, html } = score(finalists.len(), N, thread_limit, render)?;
+        let Scored { screen, release, plan, html } = score(prefixes, finalists.len(), N, thread_limit, render)?;
         let page = html.as_bytes();
         let zip = archive(page, &plan.encode(page))?;
         let Pass { winner, threads, selected_iterations, .. } = release;
@@ -273,5 +337,19 @@ impl Page<'_> {
         let script_bytes = html.len() - self.prefix.len() - self.suffix.len();
         let scores = Scores { winner, sizes, screen, release, rounds, finish_micros };
         Ok(BuildResult { script_bytes, html, zip, params, scores, threads, selected_iterations })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resolve_threads;
+
+    #[test]
+    fn automatic_threads_use_available_cpus() {
+        assert_eq!(resolve_threads(0, || 32).unwrap(), 32);
+        assert_eq!(resolve_threads(0, || 64).unwrap(), 64);
+        assert_eq!(resolve_threads(0, || 512).unwrap(), 512);
+        assert_eq!(resolve_threads(32, || 1).unwrap(), 32);
+        assert!(resolve_threads(257, || 32).is_err());
     }
 }

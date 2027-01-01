@@ -70,13 +70,13 @@ pub struct Scored {
 }
 
 pub fn score(
+    prefixes: &PrefixCache,
     pages: usize,
     offsets: usize,
     thread_limit: usize,
     render: impl Fn(usize) -> String + Sync,
 ) -> Result<Scored, String> {
     let total = pages * offsets;
-    let prefixes = PrefixCache::default();
     let best = Mutex::new(None);
     // Interleave pages so each distinct decoder can start on its own worker.
     let lengths = parallel(total, thread_limit, |task| {
@@ -130,7 +130,10 @@ fn joins_all_failed_workers() {
 #[test]
 fn ties_prefer_first_page_then_latest_checkpoint() {
     // No matches, so every search produces the same stream.
-    let scored = score(2, 3, 4, |_| "abcdef".into()).unwrap();
+    let prefixes = PrefixCache::default();
+    // A speculative prefix must not affect whole-page compression.
+    prefixes.prepare(b"abc");
+    let scored = score(&prefixes, 2, 3, 4, |_| "abcdef".into()).unwrap();
     assert_eq!(scored.release.winner, 0);
     assert_eq!(scored.release.selected_iterations, zopfli::ITERATIONS);
     let stream = scored.plan.encode(scored.html.as_bytes());
@@ -155,7 +158,13 @@ fn ties_prefer_first_page_then_latest_checkpoint() {
     });
     assert!(archives[1].len() < archives[0].len());
     for threads in [1, 2] {
-        let scored = score(2, 1, threads, render).unwrap();
+        let prefixes = PrefixCache::default();
+        if threads > 1 {
+            let page = render(1);
+            let (start, _) = zopfli::payload(page.as_bytes()).unwrap();
+            prefixes.prepare(&page.as_bytes()[..start]);
+        }
+        let scored = score(&prefixes, 2, 1, threads, render).unwrap();
         let screen = scored.screen.unwrap();
         assert_eq!(screen.sizes[0], screen.sizes[1]);
         assert_eq!(screen.winner, 0);

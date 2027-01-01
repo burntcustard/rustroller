@@ -445,8 +445,20 @@ fn finish_scores_every_offset_and_replays_the_winner() {
     let names = (0..32).map(|i| format!("object.property{i}++;")).collect::<String>();
     let repeated = format!("<script>{}</script>", names.repeat(4));
     let mut options = BuildOptions { max_memory_mb: Some(1), threads: 1, ..Default::default() };
-    let built = pack_html(&repeated, &options).unwrap();
-    assert!(built.scores.rounds[0].params.iter().all(|p| p.num_abbreviations > 0));
+    for fast_decode in [false, true] {
+        let options = BuildOptions { fast_decode, ..options.clone() };
+        let built = pack_html(&repeated, &options).unwrap();
+        assert!(built.scores.rounds[0].params.iter().all(|p| p.num_abbreviations > 0));
+        // Even with no calls, sixteen repeated names can fill the marker
+        // groups. Keep the four estimates and both original layouts as well.
+        assert_eq!(built.scores.sizes.len(), (4 + 2 + 4) * 33);
+        let parallel = pack_html(&repeated, &BuildOptions { threads: 4, ..options.clone() }).unwrap();
+        assert_eq!(parallel.scores.sizes, built.scores.sizes);
+        assert_eq!(parallel.zip, built.zip);
+        let saved = BuildOptions { params: Some(built.params), ..options.clone() };
+        assert_eq!(pack_html(&repeated, &saved).unwrap().zip, built.zip);
+        assert_eq!(parallel.params, saved.params.unwrap());
+    }
 
     // With no repeated words and a separate payload block, the four best
     // estimates compete with two opening layouts and twelve refinements.
@@ -485,11 +497,21 @@ fn finish_scores_every_offset_and_replays_the_winner() {
     assert_eq!(pack_html(&source, &anchor).unwrap().zip.len(), last.sizes[0]);
     let replay = BuildOptions { params: Some(longer.params), ..options.clone() };
     assert_eq!(pack_html(&source, &replay).unwrap().zip, longer.zip);
-    options.threads = 3;
-    let parallel = pack_html(&source, &options).unwrap();
-    assert_eq!(serial.scores.sizes, parallel.scores.sizes);
-    assert_eq!(serial.params, parallel.params);
-    assert_eq!(serial.zip, parallel.zip);
+    // A small limit runs consecutive stages. With spare workers the
+    // opening and mixer work overlaps other trials.
+    for threads in [3, 16, 32] {
+        options.threads = threads;
+        let parallel = pack_html(&source, &options).unwrap();
+        assert_eq!(serial.scores.rounds.len(), parallel.scores.rounds.len());
+        for (a, b) in serial.scores.rounds.iter().zip(&parallel.scores.rounds) {
+            assert_eq!(a.params, b.params);
+            assert_eq!(a.sizes, b.sizes);
+            assert_eq!(a.winner, b.winner);
+        }
+        assert_eq!(serial.scores.sizes, parallel.scores.sizes);
+        assert_eq!(serial.params, parallel.params);
+        assert_eq!(serial.zip, parallel.zip);
+    }
     options.params = Some(serial.params);
     assert_eq!(pack_html(&source, &options).unwrap().zip, serial.zip);
 }

@@ -1,6 +1,6 @@
 // Exercise real emitted decoders against syntax that the benchmark inputs may not use.
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -98,6 +98,20 @@ try {
   // Acorn rejects a regex immediately after yield in a generator method.
   const generator = 'const o={*switch(){yield /import.meta/}};o.switch().next().value.source'
   assert.equal(runInNewContext(pack(generator)), 'import.meta')
+
+  // Pair ranks must expand before JavaScript sees the operators, even
+  // when the same sequences also occur in strings or templates.
+  const operators = 'let item={key:3},total=0;' + 'total+=item?.key??0;'.repeat(8) + 'total+"??"+`?.`'
+  writeParams({ dictionaryOrder: [0, 128, 129, 1, 130, 131] })
+  const mixed = pack(operators)
+  validate('word and operator dictionary', operators, mixed)
+  assert.equal(runInNewContext(mixed), '24???.')
+
+  const extended = 'let n=0;' + 'n+=Math.PI===3?1:2;'.repeat(8) + 'n'
+  writeParams({ dictionaryOrder: [132, 133, 134, 135] })
+  const expanded = pack(extended)
+  validate('extended word and operator markers', extended, expanded)
+  assert.equal(runInNewContext(expanded), 16)
 
   // Successors must remember the decoded byte even without the word or quote models.
   const numbers = 'let x=1;x+=x+1;x+=x+2;x+=x+1'
@@ -251,17 +265,21 @@ try {
   }
 
   // Rebuilding with the best saved parameters must reproduce the exact
-  // page, ZIP and score from the 20-minute search.
+  // page, ZIP and score from the Optimized benchmark.
   const game = await readFixture('unicorn-mining-co')
   writeFileSync(join(cwd, 'index.html'), game.html)
   writeFileSync(join(cwd, 'input.js'), game.source)
   copyFileSync(join(root, 'benchmark', game.id, 'optimized.json'), join(cwd, 'rustroller.json'))
-  const packed = execFileSync(exe, ['index.html', '--memory=1024', '--scores=scores.json'], { cwd, stdio: 'pipe' })
+  const rebuild = spawnSync(exe, ['index.html', '--memory=1024', '--scores=scores.json'], { cwd })
+  assert.equal(rebuild.status, 0, rebuild.stderr.toString())
+  const stats = JSON.parse(rebuild.stderr.toString())
+  assert.equal(stats.probes, 0)
+  const packed = rebuild.stdout
   const zip = readFileSync(join(cwd, 'packed.zip'))
   assert.deepEqual(readPage(zip), packed)
-  assert.equal(sha256(packed), '6e660d5048e78b5c1672253c9ad7adb3e76fa66825b9da9b9203982e6328b881')
-  assert.equal(zip.length, 11805)
-  assert.equal(sha256(zip), 'ce64fbe02dfe6acedd1b071bd6e80f11b186e3be018947d8e3d28690a3123160')
+  assert.equal(sha256(packed), '6dc1a4f9eb0399c3f56c0f85c5c0bb334bb08522efdd65d0da7359982a02ff54')
+  assert.equal(zip.length, 11760)
+  assert.equal(sha256(zip), '653d63f8d2f4e2621ee7317d38ddbd1bdba8b95917f965c079de3def8aec9f59')
   const scores = JSON.parse(readFileSync(join(cwd, 'scores.json'), 'utf8'))
   assert.deepEqual(scores.sizes, [zip.length])
   assert.deepEqual(scores.release.sizes, scores.sizes)
@@ -279,12 +297,12 @@ try {
   assert.deepEqual(readPage(tightZip), tight)
   validate('tight ' + game.id, game.source, readScript(game.html, tight))
 
-  // The Optimized point with --fast-decode uses its own 20-minute search.
   copyFileSync(join(root, 'benchmark', game.id, 'optimized-fast.json'), join(cwd, 'rustroller.json'))
   const optimizedFast = execFileSync(exe, ['index.html', '-f'], { cwd, stdio: 'pipe' })
   const optimizedFastZip = readFileSync(join(cwd, 'packed.zip'))
-  assert.equal(optimizedFastZip.length, 11935)
-  assert.equal(sha256(optimizedFastZip), 'cd64b41642e5e4cf113820783967b5c8b184039eb91343d3c35c4631bfa52036')
+  assert.equal(sha256(optimizedFast), 'c94e420263c6cd43c0805baecdc06a8152546f531d2487b62723f0232e65f0c6')
+  assert.equal(optimizedFastZip.length, 11904)
+  assert.equal(sha256(optimizedFastZip), '709d77b60ef63a6d6cdfdbdeb23adfa7e736012efef4eac3027ef3f5fe387809')
   assert.deepEqual(readPage(optimizedFastZip), optimizedFast)
   validate('optimized fast ' + game.id, game.source, readScript(game.html, optimizedFast))
 } finally {

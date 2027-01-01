@@ -138,7 +138,7 @@ try {
 
   // Ship the README’s linked files at their original relative paths.
   for (const file of [
-    'benchmark/README.md', 'benchmark/unicorn-mining-co.svg',
+    'benchmark/README.md', 'benchmark/dictionaries.md', 'benchmark/unicorn-mining-co.svg',
     'benchmark/unicorn-mining-co/optimized.json', 'benchmark/unicorn-mining-co/optimized-fast.json',
     'benchmark/zip-size.svg', 'benchmark/build-time.svg', 'benchmark/decode-time.svg',
     'benchmark/memory.svg',

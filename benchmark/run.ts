@@ -16,7 +16,7 @@ const { values, positionals } = parseArgs({
   options: {
     ...decoderOptions, optimization: { ...string, short: 'O', multiple: true },
     runs: string, threads: string, save: string, compare: string,
-    browser: { type: 'boolean' }, help: { type: 'boolean', short: 'h' }
+    'update-charts': { type: 'boolean' }, browser: { type: 'boolean' }, help: { type: 'boolean', short: 'h' }
   }
 })
 
@@ -24,6 +24,7 @@ if (values.help) {
   console.log(`Usage: npm run benchmark -- [${benchmarkIds.join(' ')}] [-O1 | -O2 | -OO] [--runs N]
   [--threads 8] [-m MB | --memory MB] [-f [B] | --fast-decode [B]] [--browser]
   [--save NAME] [--compare NAME]
+Or: npm run benchmark -- [inputs...] --update-charts (five runs per mode in Chromium)
 
 The default is three runs for -O1 and one for -O2 or -OO.
 The benchmark stops each -OO search after five minutes.
@@ -32,6 +33,13 @@ Use --fast-decode to choose the decoder and memory budget for a ZIP target in by
 With -m, --fast-decode forces the fast decoder at that budget. Regular builds default to 1,024 MB.
 Repeated -O1 builds must match. Timed searches use the output nearest the median build time.
 Inputs are downloaded once to target/fixtures/. Snapshots stay in target/benchmark/.`)
+  process.exit(0)
+}
+
+if (values['update-charts']) {
+  assert.equal(Object.keys(values).length, 1, 'Use --update-charts with input names only')
+  const { updateCharts } = await import('./charts.ts')
+  await updateCharts(positionals)
   process.exit(0)
 }
 
@@ -81,8 +89,11 @@ async function trial(test: Input, optimization: string) {
     // Every opening layout reaches ZIP scoring. For the chart inputs we
     // can also reuse the compressed decoder while varying terminal states.
     const split = 'id' in test
-    const layouts = stats.candidates / (split ? 257 : 33) - (split ? 16 : 4)
-    assert(layouts === 2 || layouts === 3, test.title + ' unexpected candidate count')
+    // The games have four grouped orders and twelve mixer refinements.
+    // Up to four local orders and eight marker permutations can also qualify.
+    const layouts = stats.candidates / (split ? 257 : 33) - (split ? 20 : 4)
+    assert(Number.isInteger(layouts) && layouts >= 2 && layouts <= (split ? 15 : 3),
+      test.title + ' unexpected candidate count')
   } else {
     assert.equal(stats.candidates, 1, test.title + ' unexpected candidate count')
   }
@@ -117,6 +128,7 @@ for (const { id, title, source, html, builds } of cases) {
 }
 
 console.log('Verified ZIPs and decoded scripts')
+let browser: Awaited<ReturnType<typeof checkBrowser>> | undefined
 if (values.browser) {
   // This fixture checks the handler only. Don't spend a second search budget on it.
   const { page } = await trial({
@@ -124,7 +136,7 @@ if (values.browser) {
     html: '<script defer data-value="ready" src="input.js"></script><button onclick="launch()">Go</button>',
     source: 'const value=document.currentScript.dataset.value,button=document.querySelector("button"),launch=()=>button.textContent=value'
   }, '1')
-  await checkBrowser(pages, page, runs)
+  browser = await checkBrowser(pages, page, runs)
   console.log('Verified offline Chromium startup and deferred button handler')
 }
 
@@ -166,6 +178,6 @@ console.table(rows)
 
 if (save) {
   mkdirSync(directory, { recursive: true })
-  writeFileSync(save, JSON.stringify({ config, results }, null, 2) + '\n', { flag: 'wx' })
+  writeFileSync(save, JSON.stringify({ config, results, browser }, null, 2) + '\n', { flag: 'wx' })
   console.log('Saved ' + save)
 }

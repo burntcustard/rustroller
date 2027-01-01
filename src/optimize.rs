@@ -1,5 +1,8 @@
 // Screen candidate models before choosing how to spend the final ZIP searches.
 
+pub(crate) mod combinations;
+pub(crate) mod dictionary;
+
 use crate::{
     CompressionParams,
     archive::OVERHEAD,
@@ -12,7 +15,16 @@ use crate::{
 use serde::Serialize;
 use std::sync::{Mutex, OnceLock};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct Random(pub(crate) u64);
+
+impl Random {
+    pub(crate) fn next(&mut self, n: usize) -> usize {
+        self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1);
+        (self.0 >> 32) as usize % n
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Phase {
     Proposals,
@@ -297,19 +309,40 @@ pub(crate) fn loss(masses: &[i32]) -> u64 {
     masses.iter().map(|m| u64::from(costs[m.unsigned_abs() as usize])).sum()
 }
 
+// Run two independent stages concurrently, dividing the same worker
+// limit between them. A small thread budget keeps the stages serial.
+pub(crate) fn overlap<A: Send, B>(
+    threads: usize,
+    left_threads: usize,
+    left: impl FnOnce(usize) -> Result<A, String> + Send,
+    right: impl FnOnce(usize) -> Result<B, String>,
+) -> Result<(A, B), String> {
+    if left_threads == 0 || left_threads >= threads {
+        return Ok((left(threads)?, right(threads)?));
+    }
+    std::thread::scope(|scope| {
+        let job =
+            std::thread::Builder::new().spawn_scoped(scope, move || left(left_threads)).map_err(|e| e.to_string())?;
+        let other = right(threads - left_threads);
+        let first = job.join().unwrap_or_else(|_| Err("search thread failed".into()))?;
+        Ok((first, other?))
+    })
+}
+
 // A good predictor can also tell the mixer when to trust the others.
 // Try its hash as a second transition key, then combine the best keys.
 // Each extra key learns at half the original key's rate and shares its
 // table. It needs no new predictions or additional decoder allocation.
-pub(crate) fn mixer_trials(
+fn mixer_trials_with<T>(
     base: &CompressionParams,
     input: &Prepared,
     f: &Features<'_>,
     threads: usize,
     slots: std::ops::Range<u8>,
     keep: usize,
-) -> Result<Vec<Finalist>, String> {
-    let rank = |keys: Vec<Vec<u8>>| {
+    other: impl FnOnce(usize) -> Result<T, String>,
+) -> Result<(Vec<Finalist>, T), String> {
+    let rank = |keys: Vec<Vec<u8>>, threads| {
         let mut ranked = parallel(keys.len(), threads, |i| {
             let mut params = base.clone();
             params.set_transitions(keys[i].clone());
@@ -326,7 +359,7 @@ pub(crate) fn mixer_trials(
                 .collect::<Vec<_>>(),
         )
     };
-    let mut finalists = rank(slots.map(|i| vec![i, 0]).collect())?;
+    let mut finalists = rank(slots.map(|i| vec![i, 0]).collect(), threads)?;
     let mut pairs = Vec::new();
     for (i, a) in finalists.iter().enumerate() {
         for b in &finalists[..i] {
@@ -335,8 +368,23 @@ pub(crate) fn mixer_trials(
             pairs.push(vec![slots[0], slots[1], 0]);
         }
     }
-    finalists.extend(rank(pairs)?);
-    Ok(finalists)
+    // Only three pairs survive the fast search. The history estimates
+    // depend on the original mixer, so start them with the spare workers.
+    let workers = if threads >= 2 * pairs.len() { pairs.len() } else { 0 };
+    let (pairs, result) = overlap(threads, workers, |n| rank(pairs, n), other)?;
+    finalists.extend(pairs);
+    Ok((finalists, result))
+}
+
+pub(crate) fn mixer_trials(
+    base: &CompressionParams,
+    input: &Prepared,
+    f: &Features<'_>,
+    threads: usize,
+    slots: std::ops::Range<u8>,
+    keep: usize,
+) -> Result<Vec<Finalist>, String> {
+    mixer_trials_with(base, input, f, threads, slots, keep, |_| Ok(())).map(|(trials, ())| trials)
 }
 
 // Measure how much ten words save on the normalized source. Start every
@@ -394,11 +442,44 @@ pub(crate) fn reorder(
     Ok(())
 }
 
-// The leading model uses one transition key. Use its prediction errors to
-// rank sparse history changes, then try the best changes with a tuned mixer.
+// A cheap ZIP estimate accounts for the decoder as well as the payload.
+// Use it only to choose which models enter the full offset search.
+fn page_cost(
+    page: &Page<'_>,
+    input: &Prepared,
+    quotes: &[u8],
+    params: &CompressionParams,
+    masses: &[i32],
+) -> Result<usize, String> {
+    let render = page.renderer(input, params, quotes)?;
+    let html = render(&encode(masses, params.precision, params.ans_offset));
+    Ok(zopfli::estimate(html.as_bytes()))
+}
+
+// Rank sparse history changes with one transition key, then try the best
+// changes with a tuned mixer.
 // Keep slots 0..16 intact until the final reorder so all mixer keys survive.
-pub(crate) fn refine_fast(page: &Page<'_>, lead: &Finalist, threads: usize) -> Result<Vec<Finalist>, String> {
-    let base = &lead.params;
+pub(crate) fn refine_fast(page: &Page<'_>, choices: &[Finalist], threads: usize) -> Result<Vec<Finalist>, String> {
+    let mut lead = &choices[0];
+    // Include grouped dictionaries when pricing the seed for selector edits.
+    // Every opening layout still competes in the complete ZIP comparison.
+    let mut best = usize::MAX;
+    for trial in choices {
+        let p = &trial.params;
+        let cost = page_cost(page, &trial.input, &trial.quotes, p, &trial.masses)?;
+        if cost < best {
+            best = cost;
+            lead = trial;
+        }
+    }
+    let mut single;
+    let base = if lead.params.transition_selectors.len() > 1 {
+        single = lead.params.clone();
+        single.set_transitions(vec![0]);
+        &single
+    } else {
+        &lead.params
+    };
     // Limit the extra matrix to about 24 MiB on the chart inputs. The
     // minimum pool still offers more than 14 distinct substitutions.
     let width = lead.input.code.len() * 7 * size_of::<u16>();
@@ -408,36 +489,33 @@ pub(crate) fn refine_fast(page: &Page<'_>, lead: &Finalist, threads: usize) -> R
         HISTORIES.iter().copied().map(u32::from).filter(|v| !base.sparse_selectors.contains(v)).take(count).collect();
     union.sparse_selectors.extend_from_slice(&pool);
     let f = Predictor::default().features(&union, lead.input.code.as_bytes(), threads)?;
-    let mut extra = mixer_trials(base, &lead.input, &f, threads, 1..17, 3)?;
     // The selector order is already optimized, so the four shortest
     // histories may be anywhere in the list.
-    let slots: Vec<_> = (0..base.sparse_selectors.len()).filter(|&i| base.sparse_selectors[i] > 3).collect();
+    let mut slots: Vec<_> = (0..base.sparse_selectors.len()).filter(|&i| base.sparse_selectors[i] > 3).collect();
+    // Keep the short histories in the single edits. The CPU can also
+    // trade masks 2 and 3 for better combinations with other changes.
+    let original = slots.len();
+    slots.extend((0..base.sparse_selectors.len()).filter(|&i| matches!(base.sparse_selectors[i], 2 | 3)));
+
     let old: Vec<_> = slots.iter().map(|&i| Column::context(base.sparse_selectors[i] as u16)).collect();
     let new: Vec<_> = pool.iter().map(|&v| Column::context(v as u16)).collect();
-    let swaps = f.substitutions(base, &lead.masses, &old, &new, threads)?;
+    let mut combined = Vec::new();
+    let (mut extra, swaps) = mixer_trials_with(base, &lead.input, &f, threads, 1..17, 3, |n| {
+        let ranked = f.substitutions(base, &lead.masses, &old, &new, n)?;
+        combined = combinations::shortlist(&ranked, 4);
+        Ok(ranked.into_iter().filter_map(|(_, change)| (change.0 < original).then_some(change)).collect::<Vec<_>>())
+    })?;
     let mixer = &extra.iter().min_by_key(|x| loss(&x.masses)).unwrap().params;
-    // On shorter inputs, also combine independent replacements. Their
-    // gains may overlap, so mix them together before sending any to ZIP.
-    let mut pairs = Vec::new();
-    if width <= 512 << 10 {
-        for (i, &(a, b)) in swaps.iter().take(8).enumerate() {
-            for &(c, d) in &swaps[..i] {
-                if a != c && b != d {
-                    pairs.push([(a, b), (c, d)]);
-                }
-            }
-        }
-        pairs.truncate(16);
-    }
-    let mut trials = parallel(16 + pairs.len(), threads, |i| {
+    let multiple = 14 - combined.len()..14;
+    let mut trials = parallel(16, threads, |i| {
         let mut params = mixer.clone();
-        if i < 14 {
-            let (slot, replacement) = swaps[i];
-            params.sparse_selectors[slots[slot]] = pool[replacement];
-        } else if i >= 16 {
-            for (slot, replacement) in pairs[i - 16] {
+        if multiple.contains(&i) {
+            for &(slot, replacement) in &combined[i - multiple.start] {
                 params.sparse_selectors[slots[slot]] = pool[replacement];
             }
+        } else if i < 14 {
+            let (slot, replacement) = swaps[i];
+            params.sparse_selectors[slots[slot]] = pool[replacement];
         } else {
             // Start two ordering searches from different permutations of
             // the original columns. Neither changes the predictor set.
@@ -470,10 +548,10 @@ pub struct Search {
 // Pool by input and update rule, independently of the three mixer
 // history slots. In the predictor round this turns 45 full matrices
 // into five unions, each reused by nine different layouts.
-fn prediction_groups(candidates: &[CompressionParams]) -> Vec<(CompressionParams, Vec<usize>)> {
+pub(crate) fn prediction_groups(candidates: &[CompressionParams]) -> Vec<(CompressionParams, Vec<usize>)> {
     let mut groups: Vec<(CompressionParams, Vec<usize>)> = Vec::new();
     for (i, params) in candidates.iter().enumerate() {
-        // Discovery always uses the full model. The histories draw on all
+        // Fresh searches always use the full model. The histories draw on all
         // three successor tables and the word predictor stays last.
         debug_assert!(params.class_models && params.word_model && params.byte_successor && params.pair_successor);
         let Some((group, members)) = groups.iter_mut().find(|(g, _)| params.same_prediction_rules(g)) else {
@@ -482,7 +560,8 @@ fn prediction_groups(candidates: &[CompressionParams]) -> Vec<(CompressionParams
             groups.push((group, vec![i]));
             continue;
         };
-        for &code in &params.context_selectors {
+        // A later member can still use the implicit default layout.
+        for code in params.predictors().take(17).map(Column::code) {
             if !group.context_selectors.contains(&code) {
                 group.context_selectors.push(code);
             }
@@ -504,10 +583,12 @@ pub fn discover(html: &Page<'_>, mut best: CompressionParams, threads: usize) ->
     // Keep prepared inputs stable so predictions can span search rounds.
     let programs = [const { OnceLock::new() }; 2];
     let prepared = [const { [const { OnceLock::new() }; 129] }; 2];
+    let program = |mode: usize| {
+        programs[mode].get_or_init(|| Program::new(&html.source, mode != 0)).as_ref().map_err(Clone::clone)
+    };
     let prepare = |params: &CompressionParams| {
         let mode = params.dynamic_models as usize;
-        let program =
-            programs[mode].get_or_init(|| Program::new(&html.source, mode != 0)).as_ref().map_err(Clone::clone)?;
+        let program = program(mode)?;
         let n = params.num_abbreviations.min(128);
         let orders = prepared[mode][n].get_or_init(|| {
             let mut orders = vec![(Vec::new(), OnceLock::new())];
@@ -520,60 +601,35 @@ pub fn discover(html: &Page<'_>, mut best: CompressionParams, threads: usize) ->
             orders.iter().find(|(order, _)| *order == params.dictionary_order).ok_or("unknown dictionary order")?;
         Ok::<_, String>(input.get_or_init(|| program.abbreviate(n, order)))
     };
-    let mut rounds = Vec::new();
     let predictors = Mutex::new(Vec::<Predictor>::new());
-    let mut ranked = Mutex::new(Vec::with_capacity(4));
+    let ranked = Mutex::new(Vec::with_capacity(4));
 
-    let compute = |params: &CompressionParams, workers| {
-        let input = prepare(params)?;
+    fn compute<'a>(
+        predictors: &Mutex<Vec<Predictor>>,
+        params: &CompressionParams,
+        input: &'a Prepared,
+        workers: usize,
+    ) -> Result<Features<'a>, String> {
         let mut predictor = predictors.lock().unwrap().pop().unwrap_or_default();
         let features = predictor.features(params, input.code.as_bytes(), workers);
         predictors.lock().unwrap().push(predictor);
         features
-    };
+    }
 
     let layouts =
         opening(&best, html.source.len(), prepare(&proposal(&best, 0, 1))?, prepare(&proposal(&best, 10, 1))?)?;
-    let workers = (threads / layouts.len()).max(1);
-    let first = parallel(layouts.len(), threads, |i| {
-        let mut params = layouts[i].clone();
-        let input = prepare(&params)?;
-        let f = compute(&params, workers)?;
-        reorder(html, input, &f.quotes, &mut params, &layouts[i], false)?;
+    let exact = |base: &CompressionParams, input: &Prepared, workers| {
+        let f = compute(&predictors, base, input, workers)?;
+        let mut params = base.clone();
+        reorder(html, input, &f.quotes, &mut params, base, !base.dictionary_order.is_empty())?;
         let masses = f.mix(&params);
         Ok(Finalist { params, masses, quotes: f.quotes, input: input.clone() })
-    })?;
-
-    // The opening gives a cheap first ranking of the history families.
-    // Cross the leader with every context layout. On long inputs, test
-    // the other families only with the plain pair successor.
-    let seed = first.iter().min_by_key(|f| loss(&f.masses)).unwrap();
-    let large = seed.input.code.len() > 40_000;
-    use Phase::*;
-    for phase in [Proposals, Contexts, Predictors] {
-        let mut candidates = variations(phase, &best);
-        if phase == Proposals && first.iter().all(|f| f.params.num_abbreviations >= 30) {
-            // A strong dictionary saving makes the unabridged program both
-            // expensive and unlikely to win. Still compare a shorter one.
-            candidates.retain(|p| p.num_abbreviations > 0);
-        }
-        if phase != Predictors {
-            for params in &mut candidates {
-                resolve_candidate(params, html.source.len())?;
-            }
-        }
-        if phase == Predictors && large {
-            // Keep all nine layouts, but defer dictionary permutations to
-            // the extended search on long programs.
-            candidates.retain(|p| p.dictionary_order.is_empty());
-        }
-        if phase == Contexts && large {
-            let pair = Column::new(&[Property::Pair], 0).code();
-            let mut histories = seed.params.sparse_selectors.clone();
-            histories.sort_unstable();
-            candidates.retain(|p| p.sparse_selectors == histories || p.context_selectors[13] == pair);
-        }
-
+    };
+    let open = |threads: usize| {
+        let workers = (threads / layouts.len()).max(1);
+        parallel(layouts.len(), threads, |i| exact(&layouts[i], prepare(&layouts[i])?, workers))
+    };
+    let probe = |phase: Phase, candidates: Vec<CompressionParams>, threads: usize| {
         let workers = (threads / candidates.len()).max(1);
         let measure = |i: usize, shared: Option<&Features<'_>>| -> Result<_, String> {
             let params = &candidates[i];
@@ -582,7 +638,7 @@ pub fn discover(html: &Page<'_>, mut best: CompressionParams, threads: usize) ->
             let f = match shared {
                 Some(features) => features,
                 None => {
-                    own = compute(params, workers)?;
+                    own = compute(&predictors, params, input, workers)?;
                     &own
                 }
             };
@@ -590,7 +646,7 @@ pub fn discover(html: &Page<'_>, mut best: CompressionParams, threads: usize) ->
             let (size, masses, page) = estimate(html, input, f, &mut params, phase == Predictors)?;
             // Different dictionary limits or unused quote models can produce
             // identical pages. Keep the earliest probe for each distinct page.
-            let rank = (size, rounds.len(), i);
+            let rank = (size, phase, i);
             let mut ranked = ranked.lock().unwrap();
             let at = ranked.partition_point(|(key, _, _)| *key < rank);
             if at < 4 {
@@ -619,7 +675,7 @@ pub fn discover(html: &Page<'_>, mut best: CompressionParams, threads: usize) ->
                 let (group, members) = &batch[index];
                 let limit = (48 << 20) / (7 * group.columns() * size_of::<u16>());
                 if members.len() > 1 && prepare(group)?.code.len() <= limit {
-                    Ok(Some(compute(group, workers)?))
+                    Ok(Some(compute(&predictors, group, prepare(group)?, workers)?))
                 } else {
                     Ok(None)
                 }
@@ -641,14 +697,90 @@ pub fn discover(html: &Page<'_>, mut best: CompressionParams, threads: usize) ->
 
         let (candidates, sizes): (Vec<_>, Vec<_>) = measured.into_iter().map(|(_, result)| result).unzip();
         let winner = (0..candidates.len()).min_by_key(|&i| sizes[i]).unwrap();
-        best = ranked.get_mut().unwrap()[0].1.params.clone();
-        rounds.push(Round { phase, params: candidates, sizes, winner });
+        Ok::<_, String>(Round { phase, params: candidates, sizes, winner })
+    };
+
+    use Phase::*;
+    let mut candidates = variations(Proposals, &best);
+    if layouts.iter().all(|p| p.num_abbreviations >= 30) {
+        // A strong dictionary saving makes the unabridged program both
+        // expensive and unlikely to win. Still compare a shorter one.
+        candidates.retain(|p| p.num_abbreviations > 0);
+    }
+    for params in &mut candidates {
+        resolve_candidate(params, html.source.len())?;
+    }
+    // Opening layouts and proposals depend only on the input. Divide workers
+    // evenly among proposals and use the remainder for the opening layouts.
+    // If the two sets cannot fit in a single batch, run them in sequence.
+    let jobs = layouts.len() + candidates.len();
+    let workers = threads - candidates.len() * (threads / jobs);
+    let (first, proposals) = overlap(threads, workers, open, |n| probe(Proposals, candidates, n))?;
+    let mut rounds = vec![proposals];
+    let seed = first.iter().min_by_key(|f| loss(&f.masses)).unwrap();
+    let large = seed.input.code.len() > 40_000;
+    // The later selector search covers combinations of histories. Keep
+    // representatives of each family here, independent of worker count.
+    let shortlist =
+        seed.input.code.len() <= 60_000 && zopfli::payload(ranked.lock().unwrap()[0].2.as_bytes()).is_some();
+    for phase in [Contexts, Predictors] {
+        let mut candidates = variations(phase, &ranked.lock().unwrap()[0].1.params);
+        if phase == Contexts {
+            for params in &mut candidates {
+                resolve_candidate(params, html.source.len())?;
+            }
+        }
+        if phase == Predictors && large {
+            // Keep all nine layouts, but defer dictionary permutations to
+            // the extended search on long programs.
+            candidates.retain(|p| p.dictionary_order.is_empty());
+        }
+        if shortlist {
+            // Contexts are grouped by successor pair, then by the six
+            // history families. Probe all six and both forms of the pair.
+            // Predictor groups contain five tunings per layout. Longer
+            // inputs already skip dictionary permutations.
+            let indices: &[usize] = match phase {
+                Contexts => &[0, 1, 2, 6, 9, 10, 11, 12, 15, 22, 24, 25, 26, 33, 36, 46],
+                Predictors if large && candidates.len() == 18 => {
+                    &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 13, 14, 15, 16, 17]
+                }
+                Predictors if !large => &[0, 1, 2, 3, 4, 13, 15, 16, 17, 20, 25, 28, 37, 40, 43, 44],
+                _ => &[],
+            };
+            if !indices.is_empty() {
+                candidates = indices.iter().map(|&i| candidates[i].clone()).collect();
+            }
+        } else if phase == Contexts && large {
+            // Cross the opening leader with every context layout. Test the
+            // other families only with the plain pair successor.
+            let pair = Column::new(&[Property::Pair], 0).code();
+            let mut histories = seed.params.sparse_selectors.clone();
+            histories.sort_unstable();
+            candidates.retain(|p| p.sparse_selectors == histories || p.context_selectors[13] == pair);
+        }
+        rounds.push(probe(phase, candidates, threads)?);
     }
 
     // Keep the opening layouts alongside the best estimates for complete ZIP scoring.
     let ranked = ranked.into_inner().unwrap();
     let separate_payload = zopfli::payload(ranked[0].2.as_bytes()).is_some();
-    let finalists = ranked.into_iter().map(|(_, finalist, _)| finalist).chain(first).collect();
+    // Keep the original shortlist intact. Each additional dictionary gets
+    // the same complete ZIP comparison as the other opening candidates.
+    let mut finalists: Vec<_> = ranked.into_iter().map(|(_, finalist, _)| finalist).chain(first).collect();
+    let program = program(1)?;
+    // This mode reserves all quote bytes. Dictionary substitutions
+    // cannot change the sequence of quotes seen by the decoder.
+    let quotes = &finalists.iter().find(|f| f.params.dynamic_models != 0).unwrap().quotes;
+    let trials = dictionary::grouped(html, program, &best, quotes)?;
+    if !trials.is_empty() {
+        let workers = (threads / trials.len()).max(1);
+        finalists.extend(parallel(trials.len(), threads, |i| {
+            let p = &trials[i];
+            let input = program.abbreviate(p.num_abbreviations, &p.dictionary_order);
+            exact(p, &input, workers)
+        })?);
+    }
     Ok((Search { finalists, rounds }, separate_payload))
 }
 
@@ -743,7 +875,7 @@ fn predictor_unions_preserve_every_mix() {
     let input = program.abbreviate(10, &[]);
     let features = predictor.features(&params, input.code.as_bytes(), 1).unwrap();
     let lead = Finalist { masses: features.mix(&params), quotes: features.quotes, params, input };
-    let trials = refine_fast(&page, &lead, 2).unwrap();
+    let trials = refine_fast(&page, &[lead], 2).unwrap();
     assert_eq!(trials.len(), 12);
     for trial in trials {
         let own = predictor.features(&trial.params, trial.input.code.as_bytes(), 1).unwrap();

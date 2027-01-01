@@ -1,12 +1,12 @@
 # Rustroller
 
-Rustroller packs HTML and JavaScript into a tiny ZIP file for competitions like [Js13kGames](https://Js13kGames.com/). It is a heavily modified port of [Roadroller+, a custom fork](https://github.com/burntcustard/roadroller/tree/85f46f296b122648d997a7c015306164153916d0) of the original [Roadroller](https://github.com/lifthrasiir/roadroller) by [Kang Seonghoon](https://github.com/lifthrasiir), plus a modified version of [zopfli-rs](https://github.com/zopfli-rs/zopfli) by [Carol Nichols](https://github.com/carols10cents) and other [contributors](https://github.com/zopfli-rs/zopfli/graphs/contributors).
+Rustroller packs HTML and JavaScript into a tiny ZIP file for competitions like [Js13kGames](https://Js13kGames.com/). It is a heavily modified port of [Roadroller+, a fork](https://github.com/burntcustard/roadroller/tree/85f46f296b122648d997a7c015306164153916d0) of the original [Roadroller](https://github.com/lifthrasiir/roadroller) by [Kang Seonghoon](https://github.com/lifthrasiir), plus a modified version of [zopfli-rs](https://github.com/zopfli-rs/zopfli).
 
-Rustroller integrates [Zopfli](vendor/zopfli/README.md#how-it-works) into its search so it can compare complete ZIP files. Across [six Js13kGames entries](#benchmarks), the default settings produced [15% smaller ZIP files](#zip-size), [214% faster build times](#build-time) and [21% shorter decode times](#decode-time) on average compared with Roadroller.
+Rustroller searches parameter combinations [11.3× as fast](benchmark/README.md#parameter-search-speed) as Roadroller, and builds [up to 11.5× faster with saved parameters](benchmark/README.md#build-times-with-saved-parameters). Compared to Roadroller followed by 10 advzip iterations, Rustroller can produce [16% smaller ZIP files](#zip-size) and cut [decode times by up to 61%](#decode-time).
 
 ## Usage
 
-The simplest way to use Rustroller is to use the CLI to pack an HTML file with one inline or local script.
+The simplest way to use Rustroller is to use the CLI to pack an HTML file that contains an inline or local script.
 
 ```sh
 npx rustroller index.html
@@ -14,7 +14,7 @@ npx rustroller index.html
 
 Rustroller writes **`packed.zip`** in the working directory. It contains a single `index.html` with the packed JavaScript inline. Use `-o release.zip` to change the archive name or `-o preview.html` to save a browser preview alongside `packed.zip`.
 
-For build scripts, use the [JavaScript API](#javascript-api) or [Rust API](#rust-api). You can also use the [web client](https://burnt.io/rustroller/) if your HTML has a single inline script.
+The [web client](https://burnt.io/rustroller/) accepts HTML with a single inline script. For build scripts, use the [JavaScript API](#javascript-api) or [Rust API](#rust-api).
 
 ### HTML and JavaScript requirements
 
@@ -32,15 +32,18 @@ The CLI and both APIs also accept a reference to a local script.
 
 The CLI resolves `game.min.js` relative to the HTML file’s directory. Both APIs and the CLI when reading from stdin use the working directory instead. In either case, the script must be in that directory or a subdirectory.
 
-Rustroller replaces the reference with the packed script. It skips data blocks such as JSON and never downloads scripts. If you have several scripts, bundle them into one first.
+Rustroller replaces the reference with the packed script. It skips data blocks such as JSON and never downloads scripts. Multiple scripts must be bundled into one before packing.
 
-For best results, minify your JavaScript first with a tool such as [Terser](https://terser.org/) or [Closure Compiler](https://developers.google.com/closure/compiler). The bundle must run without static imports, exports, `import.meta` or top-level `await`.
+For best results, minify the JavaScript first with a tool such as [Terser](https://terser.org/) or [Closure Compiler](https://developers.google.com/closure/compiler). The bundle must run without static imports, exports, `import.meta` or top-level `await`.
 
-The packed page requires a browser that supports logical OR assignment (`||=`, ES2021). The decoder normally runs your code with `eval`, which a Content Security Policy can block.
+<details>
+<summary>How Rustroller handles <code>defer</code>, <code>async</code> and inline event handlers</summary>
 
 For scripts without `type="module"`, Rustroller uses a new `<script>` element when the HTML has inline event handlers or the local script uses `defer`. This keeps top-level declarations visible to handlers and preserves `document.currentScript.dataset` during execution.
 
 Inlining removes the original `src` and `defer` attributes and changes the script text. Deferred scripts still run after parsing. Rustroller rejects `async` on external scripts without `type="module"`.
+
+</details>
 
 ### CLI options
 
@@ -49,26 +52,43 @@ rustroller index.html [options]
 
   -f, --fast-decode [B] Set a ZIP target in bytes for faster decoding (default 13,312)
                         With -m, force the fast decoder and omit the default limit
-                        Write the ZIP and warn if it exceeds the limit
   -h, --help            Show usage and options, then exit
-  -m, --memory <MB>     Limit space for prediction cells (default 1024 decimal MB)
-                        Successor storage and padding can make the array larger
+  -m, --memory <MB>     Set the decoder memory budget (default 1,024 MB)
   -o, --output <file>   Set the archive path if the filename ends in .zip
                         Otherwise, save a copy of the finished HTML to this file
-  -O1, -01              Fast parameter search (default, targets under 1 second)
-  -O2, -02              Thorough parameter search (targets under 20 seconds)
+  -O1, -01              Quick parameter search (~1s, default)
+  -O2, -02              Thorough parameter search (~20s)
   -OO                   Infinite search (Ctrl+C saves the best ZIP and parameters)
   -s, --scores <file>   Write search parameters, ZIP sizes and winners as JSON
   -t, --threads <n>     Limit worker threads used for compression (1–256)
-                        Default: 0 (use up to 16 based on available CPUs)
+                        Default: 0 (one thread per logical CPU)
   -V, --version         Print the Rustroller version and exit
 ```
 
-For a longer search, use `-O2` or let `-OO` run until you press **Ctrl+C**. For [faster decoding](#fast-decoding-and-memory-budget), try `npx rustroller index.html --fast-decode`.
+The first build saves compression parameters in `rustroller.json` beside the HTML file or in the working directory when reading from stdin. **All search levels reuse saved parameters.** To search again, delete the file, empty it, or replace its contents with `{}`.
 
-The first build saves compression parameters in `rustroller.json` beside the HTML file or in the working directory when reading from stdin. **All search levels reuse saved parameters.** To search again, delete the file, empty it or replace its contents with `{}`.
+Use `-` to read HTML from stdin or `--` before a filename starting with a dash. The CLI writes a JSON build summary to stderr and the packed HTML to stdout unless the HTML is saved separately.
 
-Use `-` to read HTML from stdin or `--` before a filename starting with a dash. The CLI writes a JSON build summary to stderr and the packed HTML to stdout unless you save it separately.
+#### Faster decoding with `--fast-decode`
+
+With `--fast-decode`, Rustroller automatically uses spare bytes in the ZIP budget for faster decoding.
+
+```sh
+npx rustroller index.html --fast-decode
+```
+
+When the input HTML and JavaScript compress well below the ZIP limit, Rustroller prioritises decode speed. As the code grows and the ZIP approaches the limit (default 13,312 B), `--fast-decode` automatically trades speed for better compression.
+
+The [benchmarks](benchmark/README.md#automatic-selection) vary the ZIP limit and average the results across six inputs. Without `--fast-decode`, the ZIPs are below the limit by the amounts shown in the first column and decode in 566 ms on average.
+
+| Bytes below ZIP limit | Extra bytes used by `-f` | Decode time with `-f` |
+| ---: | ---: | ---: |
+| 2,627 B | 178 B | 270 ms (296 ms saved) |
+| 100 B | 90 B | 329 ms (238 ms saved) |
+| 65 B | 61 B | 421 ms (146 ms saved) |
+| 15 B | 9 B | 528 ms (39 ms saved) |
+
+To set a different [ZIP limit](#fast-decoding-and-memory-budget), pass the total number of bytes, for example `--fast-decode 11000`.
 
 ### JavaScript API
 
@@ -89,16 +109,18 @@ await writeFile('packed.zip', zip)
 console.log(stats.zipBytes, stats.contextBytes)
 ```
 
-`pack(page, options?)` accepts HTML as a well-formed string or a UTF-8 `Uint8Array`. It resolves local scripts from the working directory and automatically saves and reuses `rustroller.json` there. Calls in the same directory share parameters. The promise resolves to the packed HTML, ZIP and build statistics. Your script chooses where to save the HTML and ZIP.
+`pack(page, options?)` accepts HTML as a well-formed string or a UTF-8 `Uint8Array`. It resolves local scripts from the working directory and automatically saves and reuses `rustroller.json` there. Calls in the same directory share parameters. The promise resolves to the packed HTML, ZIP and build statistics. The calling script controls where the HTML and ZIP are saved.
 
-| Option | Default | Effect |
-| --- | --- | --- |
-| `memory` | `1024` or automatic with `fastDecode` | Set the [prediction cell budget](#fast-decoding-and-memory-budget) in whole decimal MB. An explicit value fixes the budget. |
-| `fastDecode` | `false` | Use `true` to target 13,312 ZIP bytes or a positive whole number for a custom target. With `memory` set, this forces the fast decoder and only a numeric target applies. |
-| `optimization` | `1` | Choose `1` for `-O1`, `2` for `-O2` or `'infinite'` for `-OO`. |
-| `threads` | `0` | Limit compression threads to 1–256. The default selects up to 16 automatically. |
-| `finish` | None | Pass an `AbortSignal` to finish an infinite search and return the best build. For example, `finish: AbortSignal.timeout(60_000)` requests a stop after one minute. |
-| `signal` | None | Pass an `AbortSignal` to cancel the call. |
+| JavaScript option | [CLI equivalent](#cli-options) |
+| --- | --- |
+| `memory` | `--memory` |
+| `fastDecode: true` or `fastDecode: 11000` | `--fast-decode` or `--fast-decode 11000` |
+| `optimization: 1`, `2` or `'infinite'` | `-O1`, `-O2` or `-OO` |
+| `threads` | `--threads` |
+
+Pass an `AbortSignal` to `finish` to end an infinite search and return the best build. For example, `finish: AbortSignal.timeout(60_000)` requests the best build after one minute.
+
+Pass an `AbortSignal` to `signal` to cancel the call and reject the promise.
 
 `stats.fastDecode` and `stats.memoryMB` report the selected decoder and budget. `stats.contextBytes` gives the rounded size of the prediction cells. If the ZIP exceeds `stats.zipLimit`, the result includes `stats.warning` and `stats.overLimitBytes`.
 
@@ -120,51 +142,59 @@ fn main() -> Result<(), String> {
 }
 ```
 
-Set `options.fast_decode = true` to target 13,312 bytes or set `options.zip_limit = Some(11000)` for a custom target. To fix the memory budget, set `options.max_memory_mb` as well. These options work with any search level and with saved compression parameters.
+| Rust option (`BuildOptions`) | [CLI equivalent](#cli-options) |
+| --- | --- |
+| `max_memory_mb: Some(64)` | `--memory 64` |
+| `fast_decode: true` | `--fast-decode` |
+| `zip_limit: Some(11000)` | `--fast-decode 11000` |
+| `optimization: Optimization::Quick`, `Thorough` or `Infinite` | `-O1`, `-O2` or `-OO` |
+| `threads` | `--threads` |
 
-Set `BuildOptions.optimization` to `Optimization::Fast` (default), `Optimization::Thorough` or `Optimization::Infinite`. The two longer searches require a native build. To finish an infinite search, clone `options.stop` before packing and call `stop.store(true, std::sync::atomic::Ordering::Relaxed)` from another thread. The web client uses the fast search.
+Setting `zip_limit` enables fast decoding on its own. With `max_memory_mb` set, only an explicit `zip_limit` applies.
+
+The two longer searches require a native build. To finish either early and return the best build, clone `options.stop` before packing and call `stop.store(true, std::sync::atomic::Ordering::Relaxed)` from another thread.
 
 ## Benchmarks
 
-We compared Rustroller, Roadroller and Roadroller+ on an Intel Core Ultra X7 358H laptop in performance mode. For the [six Js13kGames entries](benchmark/README.md#examples), we took the median of five runs per game with each tool’s defaults. Open circles labeled `-f` show Rustroller with `--fast-decode`.
+The benchmarks compare Rustroller, Roadroller and Roadroller+ on Linux with an AMD Ryzen 7 5800X3D and 32 GB of RAM. Results for each of the [six Js13kGames entries](benchmark/README.md#examples) use the median of five fresh builds per tool with default settings. Open circles show Rustroller with `--fast-decode`.
 
 ### ZIP size versus build time
 
-Each point shows a Unicorn Mining Co build. Roadroller and Roadroller+ used [10 advzip iterations](benchmark/README.md#roadroller-comparisons) after each search and 8,000 for Optimized rebuilds.
+Each point shows a Unicorn Mining Co build. Roadroller and Roadroller+ use [10 advzip iterations](benchmark/README.md#roadroller-comparisons) after each search and 8,000 for Optimized rebuilds.
 
-![ZIP size and build time for Unicorn Mining Co. The linear time axis skips 25–135 s and 145–295 s. Rustroller produced 11,847 bytes in 0.85 s at -O1, 11,824 bytes in 19.74 s at -O2 and 11,807 bytes in 300 s at -OO. With `--fast-decode` it produced 12,027 bytes in 0.83 s, 11,981 bytes in 19.67 s and 11,936 bytes in 300 s, respectively. Optimized rebuilds produced 11,805 bytes in 0.08 s by default and 11,935 bytes in 0.07 s with `--fast-decode`.](benchmark/unicorn-mining-co.svg)
+![ZIP size and build time for Unicorn Mining Co on a Ryzen 7 5800X3D. The linear time axis skips 35–180 s and 190–295 s. Rustroller produces 11,767 bytes in 0.83 s at -O1, 11,761 bytes in 19.73 s at -O2 and 11,760 bytes in 300 s at -OO. With `--fast-decode` it produces 11,942 bytes in 0.74 s, 11,919 bytes in 19.73 s and 11,904 bytes in 300 s, respectively. Optimized rebuilds produce 11,760 bytes in 0.06 s by default and 11,904 bytes in 0.04 s with `--fast-decode`.](benchmark/unicorn-mining-co.svg)
 
 ### ZIP size
 
-ZIP size includes the HTML, packed script, decoder and ZIP headers. With default settings, Rustroller’s ZIPs were [13.4–18.8% smaller than Roadroller’s](benchmark/README.md#zip-size-by-packer) across the six games. Enabling `--fast-decode` (`-f`) added **179 bytes** per ZIP on average in exchange for faster decode time.
+ZIP size includes the HTML, packed script, decoder and ZIP headers. With default settings, Rustroller’s ZIPs are [13.4–19% smaller than Roadroller’s](benchmark/README.md#zip-size-by-packer) across the six games. Enabling `--fast-decode` adds **178 bytes** per ZIP on average for faster decoding.
 
-![Median ZIP sizes in bytes for six Js13kGames entries. Rustroller’s ZIPs ranged from 9,260 to 11,847 bytes. With `--fast-decode` they ranged from 9,421 to 12,027 bytes. Both settings produced smaller ZIPs than Roadroller+ and Roadroller on all six games.](benchmark/zip-size.svg)
+![Median ZIP sizes for six Js13kGames entries. Rustroller produces 9,215–11,767 bytes by default and 9,377–11,942 bytes with `--fast-decode`. Both settings produce smaller ZIPs than Roadroller+ and Roadroller on all six games.](benchmark/zip-size.svg)
 
 ### Build time
 
-Build time includes a fresh search and ZIP creation. Rustroller achieved [212% faster build times](benchmark/README.md#build-time-by-packer) than Roadroller on average across runs with and without `--fast-decode`.
+Build time includes a fresh search and ZIP creation. Rustroller’s default and `--fast-decode` builds average [378% faster build times](benchmark/README.md#build-time-by-packer) than Roadroller.
 
-![Build times for six Js13kGames entries. Rustroller averaged 731–853 ms per game across the five-run medians with and without `--fast-decode`. The two timing sessions differed by 22 ms on average. Roadroller took 2,109–3,385 ms and Roadroller+ took 4,384–7,166 ms.](benchmark/build-time.svg)
+![Build times on the Ryzen 7 5800X3D for six Js13kGames entries. The mean of Rustroller’s five-run medians with and without `--fast-decode` ranges from 569 to 964 ms. The two modes differ by 71 ms on average. Roadroller takes 3,048–4,890 ms and Roadroller+ takes 6,215–10,052 ms.](benchmark/build-time.svg)
 
 ### Decode time
 
 Decode time measures how long the browser takes to reconstruct the JavaScript before the game starts running.
 
-Average decode time across [six example games](benchmark/README.md#fast-decoding) was **367 ms** by default and **167 ms** with **`--fast-decode`** (`-f`) enabled.
+Average decode time across [six example games](benchmark/README.md#fast-decoding) is **567 ms** by default and **270 ms** with **`--fast-decode`** enabled.
 
-![Median decode times in milliseconds for six Js13kGames entries in Chromium. Rustroller took 320–457 ms by default and 133–225 ms with `--fast-decode`. Both settings beat Roadroller and Roadroller+ on every game.](benchmark/decode-time.svg)
+![Median decode times for six Js13kGames entries in Chrome. Rustroller takes 504–716 ms by default and 233–342 ms with `--fast-decode`. Roadroller takes 574–950 ms and Roadroller+ takes 723–1,071 ms.](benchmark/decode-time.svg)
 
 ## Fast decoding and memory budget
 
-With **`--fast-decode`**, Rustroller chooses the decoder and memory budget it expects will decode your game fastest while keeping the ZIP within your size target.
+With **`--fast-decode`**, Rustroller tries both the fast and regular decoders at memory budgets from 32 to 2,048 MB, starting with the [fastest estimated combinations](benchmark/README.md#automatic-selection). It keeps the first ZIP that fits the target. If none fits, it writes the smallest ZIP it found and reports the excess in bytes.
 
-The optional number after `--fast-decode` sets the target in bytes. For example, `--fast-decode 11000` aims for a complete ZIP of **11,000 bytes or fewer**. Without a number, the target is **13,312 bytes**. If no ZIP fits, Rustroller writes the smallest one it found and reports the excess in bytes.
+The shaded line shows six-game averages as the ZIP target gets tighter. All six games use the fast decoder at 13,312 B. At the tightest target, all six use the regular decoder.
 
-**`-m 64 --fast-decode`** forces the fast decoder at 64 MB. Only an explicit ZIP target can trigger a warning in this case. Pass these options on each build, even when reusing `rustroller.json`.
+![ZIP size versus decode time for six games on the Ryzen 7 5800X3D. The default averages 10,685 B and 566 ms. Automatic --fast-decode ranges from 10,681 B and 614 ms at the tightest target to 10,863 B and 270 ms at the 13,312 B target. Positions are rounded to the nearest 10 ms and 10 B.](benchmark/memory.svg)
 
-The default memory budget is 1,024 MB. With `--fast-decode`, Rustroller selected 32 MB for [all six games](benchmark/README.md#choosing-a-memory-budget). It can also choose budgets between the points shown.
+To [set a specific memory budget for the decoder](benchmark/README.md#choosing-a-memory-budget), use `-m`. For example, `-m 64` gives the regular decoder a 64 MB budget for prediction cells. Use `--fast-decode -m 64` for the fast decoder with the same budget. With `-m`, only an explicit ZIP target can trigger a size warning.
 
-![Average ZIP size versus decode time at eight memory budgets. The regular decoder averaged 10,711 bytes and 367 ms at 1,024 MB. At 32 MB the fast decoder averaged 10,890 bytes and 167 ms. Labels include mean peak renderer memory in parentheses.](benchmark/memory.svg)
+Pass these options on each build, even when reusing `rustroller.json`. Check `fastDecode` and `memoryMB` in the CLI JSON summary or the JavaScript API’s `stats` to see which settings Rustroller used.
 
 ## How Rustroller differs from Roadroller
 
@@ -214,7 +244,7 @@ npm run package
 npm run test:package
 ```
 
-The build creates a tarball for your platform in `dist/`. The tests install and run it offline with npx, npm and pnpm.
+The build creates a tarball for the current platform in `dist/`. The tests install and run it offline with npx, npm and pnpm.
 
 The npm package supports x64 and ARM64 on macOS, Linux (glibc 2.28+) and Windows. The x64 binaries require a CPU that supports `x86-64-v3`.
 

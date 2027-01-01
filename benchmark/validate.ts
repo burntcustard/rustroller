@@ -194,6 +194,7 @@ export async function checkBrowser(pages: Map<string, { html: string, page: Buff
       'second frame after load ms': Math.round(frame),
       ...(peak !== undefined && { 'peak renderer MB': Math.round(peak) })
     })))
+    return rows.slice(0, pages.size)
   } finally {
     await browser.close()
   }

@@ -23,7 +23,7 @@ export const executable = join(__dirname, 'native', target, process.platform ===
 
 /** Controls for one build. Compression parameters are saved in rustroller.json. */
 export interface BuildOptions {
-  /** Worker thread limit per call. The default of 0 selects up to 16 automatically. */
+  /** Worker thread limit per call. The default of 0 allows one thread per logical CPU. */
   threads?: number
   /** Prediction cell budget in whole decimal MB. Defaults to 1024, or automatic selection with fastDecode. */
   memory?: number
@@ -33,7 +33,7 @@ export interface BuildOptions {
    * Only a numeric target applies with an explicit memory budget.
    */
   fastDecode?: boolean | number
-  /** Fresh search level. 1 is fast (default), 2 is thorough and 'infinite' searches until stopped. */
+  /** Fresh search level. 1 is quick (default), 2 is thorough and 'infinite' searches until stopped. */
   optimization?: 1 | 2 | 'infinite'
   /** Trigger this signal to finish an infinite search and resolve with the best build. */
   finish?: AbortSignal

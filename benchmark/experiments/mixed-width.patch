@@ -1,0 +1,244 @@
+--- a/src/model.rs
++++ b/src/model.rs
+@@ -248,7 +248,8 @@
+         let mut columns: Vec<_> = params.predictors().collect();
+         columns.dedup();
+         let len = input.len().checked_mul(7 * columns.len()).ok_or("input too long")?;
+-        let size = 1usize << params.context_bits;
++        // Wide columns need one more bit than the narrow base width.
++        let size = 1usize << (usize::from(params.context_bits) + usize::from(params.wide_columns > 0));
+ 
+         // All seven prefixes lie in 1..=127 and touch at most two pages,
+         // even when the context wraps around the end of the table.
+@@ -270,8 +271,13 @@
+         // Let the OS fault in zero pages on the workers that write them.
+         // Keep fallible allocation beyond the search's 48 MiB matrix limit.
+         let mut values = if len <= (48 << 20) / size_of::<u16>() { vec![0; len] } else { zeros(len)? };
+-        let mut jobs = columns.iter().copied().zip(values.chunks_mut((input.len() * 7).max(1)));
+-        let fill = |predictor: &mut Self, group: &mut dyn Iterator<Item = (Column, &mut [u16])>| {
++        let mut jobs = columns
++            .iter()
++            .copied()
++            .enumerate()
++            .zip(values.chunks_mut((input.len() * 7).max(1)))
++            .map(|((index, column), values)| (column, index < params.wide_columns, values));
++        let fill = |predictor: &mut Self, group: &mut dyn Iterator<Item = (Column, bool, &mut [u16])>| {
+             if updates.is_empty() {
+                 let table = &mut predictor.wide;
+                 table.prepare(cells, pages, columns.len())?;
+@@ -478,6 +484,9 @@
+     // requested column. Dropping columns can change the resolved context width.
+     pub(crate) fn same_prediction_rules(&self, base: &Self) -> bool {
+         self.context_bits == base.context_bits
++            && self.wide_columns == base.wide_columns
++            && (self.wide_columns == 0
++                || self.predictors().take(self.wide_columns).eq(base.predictors().take(base.wide_columns)))
+             && self.dynamic_models == base.dynamic_models
+             && self.dictionary_order == base.dictionary_order
+             && self.model_max_count == base.model_max_count
+@@ -526,15 +535,15 @@
+     fn predict<'a, T: Copy + Into<u32>>(
+         &self,
+         contexts: &Contexts<'_>,
+-        columns: impl Iterator<Item = (Column, &'a mut [u16])>,
++        columns: impl Iterator<Item = (Column, bool, &'a mut [u16])>,
+         table: &mut Table<T>,
+         initial: T,
+         update: impl Fn(u32, u32) -> T,
+     ) {
+-        let mask = (1usize << self.context_bits) - 1;
+         let Table { cells, pages, tag } = table;
+         let mut hashes = vec![0; contexts.data.len()];
+-        for (column, out) in columns {
++        for (column, wide, out) in columns {
++            let mask = (1usize << (u32::from(self.context_bits) + u32::from(wide))) - 1;
+             contexts.fill_hashes(column, &mut hashes);
+             cells.clear();
+             *tag += 1;
+@@ -839,7 +848,12 @@
+         let base = 1. / f64::from(params.model_recip_base_count);
+         params.predict(
+             &contexts,
+-            columns.iter().copied().zip(expected.chunks_exact_mut(input.len() * 7)),
++            columns
++                .iter()
++                .copied()
++                .enumerate()
++                .zip(expected.chunks_exact_mut(input.len() * 7))
++                .map(|((index, column), values)| (column, index < params.wide_columns, values)),
+             &mut table,
+             SCALE / 2,
+             |state, bit| params.update(state, bit, base),
+--- a/src/params.rs
++++ b/src/params.rs
+@@ -53,6 +53,9 @@
+     /// Predictor slots for a tuned transition mixer. The last learns at double rate.
+     #[serde(skip_serializing_if = "Vec::is_empty")]
+     pub transition_selectors: Vec<u8>,
++    /// First columns given one extra context bit in a mixed-width layout.
++    #[serde(skip)]
++    pub wide_columns: usize,
+     pub word_model: bool,
+ }
+ 
+@@ -82,6 +85,7 @@
+             surprise: false,
+             transition_model: false,
+             transition_selectors: vec![],
++            wide_columns: 0,
+             word_model: false,
+         }
+     }
+@@ -170,7 +174,8 @@
+     /// and layout padding. Invalid or unrepresentable layouts return `u64::MAX`.
+     pub fn context_bytes(&self) -> u64 {
+         let Ok(bits) = self.context_width() else { return u64::MAX };
+-        let cells = (self.columns() as u64) << bits;
++        // Wide columns occupy twice as many cells as narrow ones.
++        let cells = (self.columns() as u64 + self.wide_columns as u64) << bits;
+         self.allocation(cells).2 * self.context_bytes_per_entry()
+     }
+ 
+@@ -198,10 +203,26 @@
+         if self.context_bits > memory_bits {
+             return Err("chosen context width exceeds the memory limit".into());
+         }
++        if self.wide_columns > 0 {
++            if self.context_bits != SUCCESSOR_BITS
++                || self.wide_columns > self.columns()
++                || !self.pair_successor
++                || !self.surprise
++                || self.context_bytes_per_entry() != 2
++            {
++                return Err("invalid mixed-width layout".into());
++            }
++            // Wide columns plus one successor column at the narrow width.
++            let required = ((columns + self.wide_columns as u64) << self.context_bits) + (1u64 << self.context_bits);
++            if required > self.context_capacity() {
++                return Err("mixed-width layout exceeds the memory limit".into());
++            }
++        }
+         Ok(self.context_bits)
+     }
+ 
+     pub fn resolve(&mut self) -> Result<(), String> {
++        self.wide_columns = 0;
+         self.context_bits = self.context_width()?;
+         self.validate_mixer()
+     }
+@@ -245,15 +266,44 @@
+ 
+     pub(crate) fn resolve_for_input(&mut self, source_len: usize) -> Result<(), String> {
+         self.resolve()?;
+-        let Some(bits) = self.compact_width() else { return Ok(()) };
++        let bits = self.compact_width();
+         // Leave at least 32 slots per source byte when limiting the width.
+         if source_len <= (1 << SUCCESSOR_BITS) / 32 {
+             // A resolved 25-bit table is the mapped limit for the models
+             // that can use 26 direct bits. Preserve narrower custom widths.
+-            if self.context_bits >= bits || (bits == 26 && self.context_bits == 25) {
++            if let Some(bits) = bits
++                && (self.context_bits >= bits || (bits == 26 && self.context_bits == 25))
++            {
+                 self.context_bits = bits;
+             }
+-        } else if self.context_bits == bits {
++            // Between the 22- and 23-bit uniform thresholds, give the first
++            // columns one extra bit while keeping the rest at 22 bits and
++            // retaining every predictor. Duplicate columns would need the
++            // same width in both places, so leave those layouts uniform.
++            if self.context_bits == SUCCESSOR_BITS
++                && self.pair_successor
++                && self.surprise
++                && self.context_bytes_per_entry() == 2
++            {
++                let columns = self.columns();
++                let mut seen: Vec<_> = self.predictors().collect();
++                let unique = seen.len();
++                seen.dedup();
++                if unique == seen.len() {
++                    let per_column = self.context_capacity() / columns as u64;
++                    if (1 << SUCCESSOR_BITS..1 << (SUCCESSOR_BITS + 1)).contains(&per_column) {
++                        let room = self.context_capacity() >> SUCCESSOR_BITS;
++                        let wide = room.saturating_sub(columns as u64 + 1).min(columns as u64) as usize;
++                        // Mixed layouts use direct indexing only.
++                        if wide > 0 && self.small_table(((columns + wide) as u64) << SUCCESSOR_BITS) {
++                            self.wide_columns = wide;
++                        }
++                    }
++                }
++            }
++        } else if let Some(bits) = bits
++            && self.context_bits == bits
++        {
+             // Rust callers can pass a previous result directly to a rebuild.
+             // A growing source may need the full width again.
+             self.context_bits = 0;
+--- a/src/render.rs
++++ b/src/render.rs
+@@ -344,6 +344,7 @@
+ #[derive(PartialEq, Eq)]
+ pub(crate) struct TableLayout {
+     bits: u8,
++    wide: usize,
+     compact: bool,
+     direct: bool,
+     prefix: u8,
+@@ -352,7 +353,9 @@
+ 
+ pub(crate) fn table_layout(params: &CompressionParams, n: usize) -> TableLayout {
+     let bits = params.context_bits;
+-    let cells = (n as u64) << bits;
++    let wide = params.wide_columns.min(n);
++    // Wide columns occupy twice as many cells as narrow ones.
++    let cells = ((n + wide) as u64) << bits;
+     let compact = params.compact_table();
+     let direct = compact || params.small_table(cells);
+     // Align predictions to a whole column so the decoder can add one
+@@ -360,12 +363,12 @@
+     let prefix = if compact { bits } else { successor_bits(params) };
+     let successors = if prefix > 0 { 1u64 << prefix } else { 0 };
+     let required = cells + successors + if direct { 0 } else { 64 };
+-    TableLayout { bits, compact, direct, prefix, allocation: params.allocation(required) }
++    TableLayout { bits, wide, compact, direct, prefix, allocation: params.allocation(required) }
+ }
+ 
+ // Choose when emitting the decoder. The ZIP only pays for one layout.
+ fn prediction_table(params: &CompressionParams, n: usize, mixer: usize, scratch: &str) -> PredictionTable {
+-    let TableLayout { bits, compact, direct, prefix, allocation: (mant, exp, required) } = table_layout(params, n);
++    let TableLayout { bits, wide, compact, direct, prefix, allocation: (mant, exp, required) } = table_layout(params, n);
+     let width = params.context_bytes_per_entry();
+     let hash = if compact && bits == 26 {
+         // Keep the low 26 bits without spelling out a large mask twice.
+@@ -391,7 +394,16 @@
+ 
+     if direct {
+         let key = format!("{hash}|Δ<<{bits}");
+-        let address = if prefix == 0 {
++        let address = if wide > 0 && prefix == bits {
++            // First `wide` columns use one extra hash bit and double the
++            // cells. The successor column still occupies the first column.
++            // One formula covers both: the hash keeps an extra bit and the
++            // column offset grows by min(Δ, wide) columns.
++            format!(
++                "(ω[Δ]+ν&((1<<({bits}+(Δ<{wide})))-1))+({succ}+(Δ<<{bits})+((Δ<{wide}?Δ:{wide})<<{bits}))",
++                succ = 1u64 << bits
++            )
++        } else if prefix == 0 {
+             key
+         } else if prefix >= bits {
+             format!("{hash}|Δ+{}<<{bits}", 1u64 << (prefix - bits))
+--- a/src/optimize.rs
++++ b/src/optimize.rs
+@@ -259,6 +259,11 @@
+     if order.len() != 17 + p.sparse_selectors.len() {
+         return None;
+     }
++    // Keep predictors in their original width group when reusing predictions.
++    let mut order = order;
++    if p.wide_columns > 0 {
++        order.sort_by_key(|&i| i >= p.wide_columns);
++    }
+     p.init_contexts();
+     p.context_selectors = order[..17].iter().map(|&i| p.context_selectors[i]).collect();
+     p.sparse_selectors = order[17..].iter().map(|&i| p.sparse_selectors[i - 17]).collect();
