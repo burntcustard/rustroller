@@ -138,19 +138,15 @@ try {
 
   // Ship the README’s linked files at their original relative paths.
   for (const file of [
-    'benchmark/README.md', 'benchmark/unicorn-mining-co.svg', 'benchmark/unicorn-mining-co/optimized.json',
-    'benchmark/zip-size.svg', 'benchmark/build-time.svg', 'benchmark/decode-time.svg', 'benchmark/memory.svg',
-    'vendor/zopfli/README.md', 'vendor/zopfli/CONTRIBUTORS', 'vendor/zopfli/COPYING', 'vendor/zopfli/NOTICE'
+    'benchmark/README.md', 'benchmark/dictionaries.md', 'benchmark/unicorn-mining-co.svg',
+    'benchmark/unicorn-mining-co/optimized.json', 'benchmark/unicorn-mining-co/optimized-fast.json',
+    'benchmark/zip-size.svg', 'benchmark/build-time.svg', 'benchmark/decode-time.svg',
+    'benchmark/memory.svg',
+    'crates/zopfli/README.md', 'crates/zopfli/CONTRIBUTORS', 'crates/zopfli/COPYING', 'crates/zopfli/NOTICE'
   ]) {
     const destination = join(stage, file)
     mkdirSync(dirname(destination), { recursive: true })
-    if (file === 'benchmark/README.md') {
-      // The example game directories are only available in the repository.
-      const guide = readFileSync(join(root, file), 'utf8')
-      writeFileSync(destination, guide.replace(/\[([^\]\n]+)\]\([\w-]+\/\)/g, '$1'))
-    } else {
-      copyFileSync(join(root, file), destination)
-    }
+    copyFileSync(join(root, file), destination)
     manifest.files.push(file)
   }
 

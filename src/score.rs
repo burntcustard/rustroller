@@ -65,23 +65,25 @@ pub struct Pass {
 pub struct Scored {
     pub screen: Option<Pass>,
     pub release: Pass,
-    pub stream: Vec<u8>,
+    pub plan: zopfli::Plan,
     pub html: String,
 }
 
 pub fn score(
+    prefixes: &PrefixCache,
     pages: usize,
     offsets: usize,
     thread_limit: usize,
-    render: impl Fn(usize) -> Result<String, String> + Sync,
+    render: impl Fn(usize) -> String + Sync,
 ) -> Result<Scored, String> {
     let total = pages * offsets;
-    let prefixes = PrefixCache::default();
     let best = Mutex::new(None);
     // Interleave pages so each distinct decoder can start on its own worker.
     let lengths = parallel(total, thread_limit, |task| {
         let i = task % pages * offsets + task / pages;
-        let html = render(i)?;
+        let html = render(i);
+        // The plan already includes the fitted prefix and the cheaper
+        // payload encoding. Only the winning stream needs to be emitted.
         let plan = prefixes.plan(html.as_bytes());
         let sizes = (i, plan.first_size + OVERHEAD, plan.size + OVERHEAD);
         let mut best = best.lock().unwrap();
@@ -117,7 +119,7 @@ pub fn score(
         kept_first: Some(plan.selected_iterations == zopfli::STEP),
         selected_iterations: plan.selected_iterations,
     };
-    Ok(Scored { screen, release, stream: plan.encode(html.as_bytes()), html })
+    Ok(Scored { screen, release, plan, html })
 }
 
 #[test]
@@ -128,8 +130,47 @@ fn joins_all_failed_workers() {
 #[test]
 fn ties_prefer_first_page_then_latest_checkpoint() {
     // No matches, so every search produces the same stream.
-    let scored = score(2, 3, 4, |_| Ok("abcdef".into())).unwrap();
+    let prefixes = PrefixCache::default();
+    // A speculative prefix must not affect whole-page compression.
+    prefixes.prepare(b"abc");
+    let scored = score(&prefixes, 2, 3, 4, |_| "abcdef".into()).unwrap();
     assert_eq!(scored.release.winner, 0);
     assert_eq!(scored.release.selected_iterations, zopfli::ITERATIONS);
-    assert_eq!(scored.release.sizes, vec![Some(scored.stream.len() + OVERHEAD); 6]);
+    let stream = scored.plan.encode(scored.html.as_bytes());
+    assert_eq!(scored.release.sizes, vec![Some(stream.len() + OVERHEAD); 6]);
+
+    // These prefixes tie at the first checkpoint. Fitting the dynamic
+    // tree saves a byte on the second page, so the tie must not stand.
+    let render = |i: usize| {
+        let mut page: String = (0..9 + i).map(|j| format!("let a{j}={};", j * 5)).collect();
+        page.push_str("(`");
+        page.extend((14..78).map(char::from));
+        if i == 0 {
+            page.extend((14..18).map(char::from));
+        }
+        page.push_str("`))</script>");
+        page
+    };
+    let archives = [0, 1].map(|i| {
+        let page = render(i);
+        let stream = PrefixCache::default().plan(page.as_bytes()).encode(page.as_bytes());
+        crate::archive::archive(page.as_bytes(), &stream).unwrap()
+    });
+    assert!(archives[1].len() < archives[0].len());
+    for threads in [1, 2] {
+        let prefixes = PrefixCache::default();
+        if threads > 1 {
+            let page = render(1);
+            let (start, _) = zopfli::payload(page.as_bytes()).unwrap();
+            prefixes.prepare(&page.as_bytes()[..start]);
+        }
+        let scored = score(&prefixes, 2, 1, threads, render).unwrap();
+        let screen = scored.screen.unwrap();
+        assert_eq!(screen.sizes[0], screen.sizes[1]);
+        assert_eq!(screen.winner, 0);
+        assert_eq!(scored.release.sizes, archives.each_ref().map(|zip| Some(zip.len())));
+        assert_eq!(scored.release.winner, 1);
+        let page = scored.html.as_bytes();
+        assert_eq!(crate::archive::archive(page, &scored.plan.encode(page)).unwrap(), archives[1]);
+    }
 }

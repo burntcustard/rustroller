@@ -9,6 +9,6 @@ fn main() {
         target("ENV")
     };
 
-    println!("cargo:rustc-env=RUSTROLLER_TARGET={os}:{arch}:{abi}");
-    println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo::rustc-env=RUSTROLLER_TARGET={os}:{arch}:{abi}");
+    println!("cargo::rerun-if-changed=build.rs");
 }

@@ -1,15 +1,17 @@
-//! Explore promising models together, starting from the context round.
+//! Explore promising models together, continuing from the best complete ZIP.
 //! Use estimated costs to explore, then rebuild contenders exactly as a saved build.
 
 use crate::{
     BuildOptions, BuildResult, CompressionParams as Params, Optimization, Page, Phase, Round,
     archive::OVERHEAD,
     model::{Column, FOLDED, Features, GROUPS, Predictor},
-    optimize::{Finalist, Search, estimate, order, predictors},
+    optimize::{
+        Finalist, HISTORIES, Random, Search, combinations, dictionary as markers, estimate, loss, mixer_trials, order,
+        predictors, reorder,
+    },
     pack::offsets,
     prepare::{Prepared, Program},
     rans::encode_many,
-    render::render,
     score::parallel,
 };
 use std::{
@@ -18,28 +20,6 @@ use std::{
     sync::atomic::Ordering,
     time::{Duration, Instant},
 };
-
-// Frequent individual histories from searches on the six benchmark games.
-// Later rounds also sample all masks that fit the decoder's single-digit lags.
-const HISTORIES: &[u16] = &[
-    29, 7, 14, 15, 11, 401, 13, 402, 227, 201, 255, 49, 305, 27, 53, 101, 121, 225, 4, 226, 330, 423, 291, 354, 453,
-    483, 10, 58, 42, 25, 113, 117, 241, 5, 248, 457, 120, 12, 59, 314, 21, 465, 306, 91, 456, 46, 61, 355, 391, 405,
-    433, 105, 242, 406, 438, 497, 28, 39, 52, 62, 234, 243, 346, 369, 419, 20, 125, 231, 372, 404, 466,
-];
-
-// At 14-bit precision the encoder represents probabilities as odd multiples of 1/32768.
-static LOSS: std::sync::LazyLock<Vec<u32>> = std::sync::LazyLock::new(|| {
-    (0..32768).map(|x| ((15. - (x.max(1) as f64).log2()) * 1000.).round() as u32).collect()
-});
-
-struct Random(u64);
-
-impl Random {
-    fn next(&mut self, n: usize) -> usize {
-        self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1);
-        (self.0 >> 32) as usize % n
-    }
-}
 
 fn canonical(mut p: Params) -> Params {
     p.sparse_selectors.sort_unstable();
@@ -53,6 +33,7 @@ struct Population {
     parents: Vec<(u64, Params)>,
     tried: Trials,
     last_gain: usize,
+    visits: markers::Visits,
     rng: Random,
     broad: bool,
 }
@@ -92,7 +73,9 @@ impl Trials {
     }
 }
 
-const THOROUGH_BATCHES: usize = 96;
+// Give the unlimited search ten full cycles of the 16-batch schedule
+// before tuning the best models and switching to a larger population.
+const INITIAL_BATCHES: usize = 160;
 
 enum Sweep {
     Initial,
@@ -114,7 +97,14 @@ enum Trial {
 
 impl Population {
     fn new(broad: bool) -> Self {
-        Self { parents: Vec::new(), tried: Trials::default(), last_gain: 0, rng: Random(114731), broad }
+        Self {
+            parents: Vec::new(),
+            tried: Trials::default(),
+            last_gain: 0,
+            visits: markers::Visits::default(),
+            rng: Random(114731),
+            broad,
+        }
     }
 
     // A second population can keep improving locally for a long time
@@ -146,15 +136,13 @@ impl Population {
         self.parents[self.rng.next(n)].1.clone()
     }
 
-    // Revisit the best verified ZIP so a misleading estimate cannot steer
+    // Revisit the best scoring page so a misleading estimate cannot steer
     // the entire search. Vary the counts together with the learning rate.
     fn proposals(&mut self, best: &Params, round: usize) -> Vec<Params> {
-        let p = if !self.broad {
-            if self.rng.next(3) == 0 { self.parent() } else { canonical(best.clone()) }
-        } else if round < 6 || round.is_multiple_of(3) {
-            canonical(best.clone())
-        } else {
+        let p = if (!self.broad || round >= 6) && self.other_parent(round) {
             self.parent()
+        } else {
+            canonical(best.clone())
         };
         let sweep = if self.broad {
             match round {
@@ -391,20 +379,26 @@ impl Population {
             p.sparse_selectors[4..].iter().map(|&m| Column::context(m as u16)).collect::<Vec<_>>()
         };
         let columns = pool.iter().copied().map(Column::context).collect::<Vec<_>>();
-        let mut swaps = f.substitutions(p, &from, &columns, threads)?;
+        let mut candidate = |changes: &[combinations::Swap]| {
+            let mut q = p.clone();
+            for &(i, v) in changes {
+                if contexts {
+                    q.context_selectors[i] = pool[v];
+                } else {
+                    q.sparse_selectors[i + 4] = u32::from(pool[v]);
+                }
+            }
+            q.sparse_selectors.sort_unstable();
+            self.tried.insert(&q).then_some(q)
+        };
+        let mut trials = Vec::new();
+        let mut ranked = f.substitutions(p, &f.mix(p), &from, &columns, threads)?;
         // The mixer itself depends on these three columns. Changing them
         // requires a separate prediction table with updated history rows.
         if contexts {
-            swaps.retain(|&(i, _)| i > 1 && i != 3);
+            ranked.retain(|&(_, (i, _))| i > 1 && i != 3);
         }
-        let replace = |q: &mut Params, i: usize, v: usize| {
-            if contexts {
-                q.context_selectors[i] = pool[v];
-            } else {
-                q.sparse_selectors[i + 4] = u32::from(pool[v]);
-            }
-        };
-        let mut trials = Vec::new();
+
         let singles = if !contexts {
             16
         } else if self.broad {
@@ -413,40 +407,24 @@ impl Population {
             20
         };
         let limit = if self.broad { 48 } else { 32 };
-        for &(i, v) in &swaps {
-            let mut q = p.clone();
-            replace(&mut q, i, v);
-            q.sparse_selectors.sort_unstable();
-            if self.tried.insert(&q) {
-                trials.push(q);
-            }
-            if trials.len() == singles {
-                break;
-            }
-        }
-        for (slot, &(i, v)) in swaps.iter().take(20).enumerate() {
-            for &(j, w) in swaps.iter().take(slot) {
-                if i == j || v == w {
-                    continue;
-                }
-                let mut q = p.clone();
-                replace(&mut q, i, v);
-                replace(&mut q, j, w);
-                q.sparse_selectors.sort_unstable();
-                if self.tried.insert(&q) {
-                    trials.push(q);
-                }
-                if trials.len() == limit {
-                    return Ok(trials);
-                }
-            }
+        trials.extend(ranked.iter().filter_map(|&(_, edit)| candidate(&[edit])).take(singles));
+        let swaps = ranked.iter().map(|&(_, change)| change).collect::<Vec<_>>();
+        let remaining = limit - trials.len();
+        trials.extend(combinations::pairs(&swaps, 20).filter_map(|pair| candidate(&pair)).take(remaining));
+        // Keep pairs ahead of larger edits. Fall back to combinations
+        // only if too many pairs have already been tried.
+        if trials.len() < limit {
+            let remaining = limit - trials.len();
+            trials.extend(
+                combinations::shortlist(&ranked, 64).iter().filter_map(|edits| candidate(edits)).take(remaining),
+            );
         }
         Ok(trials)
     }
 }
 
-// The payload and closing HTML form separate DEFLATE blocks. For equal
-// predictions their cheapest terminal state works for every decoder order.
+// For identical predictions, estimate the cheapest terminal state once
+// and share it across decoder orders before exact ZIP scoring.
 fn best_payload<const N: usize>(
     page: &Page<'_>,
     input: &Prepared,
@@ -457,10 +435,11 @@ fn best_payload<const N: usize>(
 ) -> Result<(String, Option<u64>), String> {
     let payloads = encode_many(masses, p.precision, states);
     p.ans_offset = states[0];
-    let mut html = page.wrap(&render(input, p, &payloads[0], &f.quotes)?)?;
+    let render = page.renderer(input, p, &f.quotes)?;
+    let mut html = render(&payloads[0]);
     if let Some((_, mut tail)) = zopfli::payload(html.as_bytes()) {
         for (offset, body) in states.into_iter().zip(payloads).skip(1) {
-            let candidate = page.wrap(&render(input, p, &body, &f.quotes)?)?;
+            let candidate = render(&body);
             if let Some((_, cost)) = zopfli::payload(candidate.as_bytes())
                 && cost < tail
             {
@@ -531,6 +510,7 @@ impl Population {
         round: usize,
         program: &Program,
         threads: usize,
+        stop: &std::sync::atomic::AtomicBool,
     ) -> Result<Vec<(u64, Params)>, String> {
         let trial = self.trial(best, round);
         let contexts = matches!(trial, Trial::Contexts);
@@ -538,7 +518,21 @@ impl Population {
         let extended = self.broad && round >= 48;
         let mut trials = match trial {
             Trial::Contexts | Trial::Histories => vec![],
-            Trial::Dictionary => self.dictionaries(best, program.word_count(), extended),
+            Trial::Dictionary => {
+                let mut trials = Vec::new();
+                for p in self.visits.revisit(self.tried.count, program, best) {
+                    let p = canonical(p);
+                    // Rate changes share the same prediction columns.
+                    for dr in [0, -8, 8] {
+                        let rate = p.recip_learning_rate.saturating_add_signed(dr);
+                        let candidate = p.tuned(p.model_max_count, p.model_recip_base_count, rate);
+                        if self.tried.insert(&candidate) {
+                            trials.push(candidate);
+                        }
+                    }
+                }
+                if trials.is_empty() { self.dictionaries(best, program.word_count(), extended) } else { trials }
+            }
             Trial::Tuning => self.proposals(best, round),
             Trial::Mixer => {
                 // Change the three folded histories that also index the mixer rows.
@@ -630,8 +624,12 @@ impl Population {
             return independent::<N>(page, program, &trials, threads);
         }
         let input = program.abbreviate(p.num_abbreviations, &p.dictionary_order);
-        let f = Predictor::default().features(&common, input.code.as_bytes(), threads)?;
+        let mut predictor = Predictor::default();
+        let f = predictor.features(&common, input.code.as_bytes(), threads)?;
         if influence {
+            if stop.load(Ordering::Relaxed) {
+                return Ok(Vec::new());
+            }
             trials = self.substitutions(&p, &f, &pool, contexts, threads)?;
         }
         // Rank in thousandths of a bit, allowing 2.1 bits per selector digit
@@ -639,16 +637,7 @@ impl Population {
         let mut costs = parallel(trials.len(), threads, |i| {
             let p = &trials[i];
             let masses = f.mix(p);
-            let cost = masses.iter().map(|v| LOSS[v.unsigned_abs() as usize] as u64).sum::<u64>()
-                + p.sparse_selectors.iter().map(|m| m.count_ones() as u64).sum::<u64>() * 2100
-                + p.context_selectors
-                    .iter()
-                    .map(|&v| {
-                        let c = Column::context(v);
-                        (c.properties.len() + c.lags().count()) as u64
-                    })
-                    .sum::<u64>()
-                    * 2900;
+            let cost = loss(&masses) + selector_cost(p);
             Ok((cost, i, masses))
         })?;
         costs.sort_by_key(|t| t.0);
@@ -658,6 +647,18 @@ impl Population {
             evaluate::<N>(page, &input, &f, trials[*id].clone(), masses)
         })
     }
+}
+
+fn selector_cost(p: &Params) -> u64 {
+    p.sparse_selectors.iter().map(|m| m.count_ones() as u64).sum::<u64>() * 2100
+        + p.context_selectors
+            .iter()
+            .map(|&v| {
+                let c = Column::context(v);
+                (c.properties.len() + c.lags().count()) as u64
+            })
+            .sum::<u64>()
+            * 2900
 }
 
 // Count sweeps try several learning rates with identical predictions.
@@ -692,7 +693,7 @@ fn restart(page: &Page<'_>, base: &Params, program: &Program, threads: usize) ->
         .flat_map(|p| [(63, 8, 200), (50, 8, 200), (50, 10, 190), (50, 10, 200)].map(|(c, b, r)| p.tuned(c, b, r)))
         .collect();
     let input = program.abbreviate(base.num_abbreviations, &[]);
-    let mut candidates = parallel(trials.len(), threads.min(8), |i| {
+    let mut candidates = parallel(trials.len(), threads, |i| {
         let mut params = trials[i].clone();
         let f = Predictor::default().features(&params, input.code.as_bytes(), 1)?;
         let (cost, masses, _) = estimate(page, &input, &f, &mut params, true)?;
@@ -716,25 +717,37 @@ fn polish(
 ) -> Result<BuildResult, String> {
     let input = program.abbreviate(base.num_abbreviations, &base.dictionary_order);
     let f = Predictor::default().features(base, input.code.as_bytes(), threads)?;
+    polish_with(page, &input, &f, base, threads, orders, pass)
+}
+
+// Leave the three history columns in place. A permutation changes the
+// decoder text and can change rounding in the exact mixer.
+fn shuffle_columns(params: &mut Params, seed: usize, swaps: usize) {
+    params.init_contexts();
+    let mut rng = Random(seed as u64);
+    for _ in 0..swaps {
+        let n = params.sparse_selectors.len();
+        params.sparse_selectors.swap(rng.next(n), rng.next(n));
+        let folded = [2, 4, 5, 6, 7];
+        params.context_selectors.swap(folded[rng.next(5)], folded[rng.next(5)]);
+        params.context_selectors.swap(8 + rng.next(9), 8 + rng.next(9));
+    }
+}
+
+fn polish_with(
+    page: &Page<'_>,
+    input: &Prepared,
+    f: &Features<'_>,
+    base: &Params,
+    threads: usize,
+    orders: usize,
+    pass: usize,
+) -> Result<BuildResult, String> {
     let mut finalists = parallel(orders, threads, |i| {
         let mut params = base.clone();
         if i > 0 {
-            let mut rng = Random((pass * orders + i) as u64);
-            for _ in 0..i {
-                let n = params.sparse_selectors.len();
-                params.sparse_selectors.swap(rng.next(n), rng.next(n));
-                let folded = [2, 4, 5, 6, 7];
-                params.context_selectors.swap(folded[rng.next(5)], folded[rng.next(5)]);
-                params.context_selectors.swap(8 + rng.next(9), 8 + rng.next(9));
-            }
-            let decoder = page.render(&input, &params, &[], &f.quotes)?;
-            order(page, &decoder, &mut params, true);
-            // The tuned mixer follows predictor hashes when a selector moves.
-            for (slot, &old) in base.transition_selectors.iter().enumerate() {
-                let key = base.predictors().nth(old as usize).unwrap();
-                let new = params.predictors().position(|c| c == key).unwrap();
-                params.transition_selectors[slot] = new as u8;
-            }
+            shuffle_columns(&mut params, pass * orders + i, i);
+            reorder(page, input, &f.quotes, &mut params, base, true)?;
             // Alternate ordering sweeps with nearby learning rates for the
             // new mix. Trial zero always keeps the original rate and order.
             if !base.transition_selectors.is_empty() && pass % 2 == 1 {
@@ -755,7 +768,7 @@ fn polish(
         let choices = parallel(16, threads, |i| {
             let mut params = base.clone();
             let group = std::array::from_fn::<_, 128, _>(|j| states[i * 128 + j]);
-            let (_, tail) = best_payload(page, &input, &f, &mut params, masses, group)?;
+            let (_, tail) = best_payload(page, input, f, &mut params, masses, group)?;
             Ok(tail.map(|bits| (bits, params.ans_offset)))
         })?;
         if let Some((_, offset)) = choices.into_iter().flatten().min_by_key(|&(bits, _)| bits) {
@@ -767,52 +780,50 @@ fn polish(
     page.finish::<33>(Search { finalists, rounds: vec![] }, threads)
 }
 
-// A good predictor can also tell the mixer when to trust the others.
-// Try its hash as a second transition key, then combine the best keys.
-// Each extra key learns at half the original key's rate and shares its
-// table. It needs no new predictions or additional decoder allocation.
 fn remix(page: &Page<'_>, program: &Program, base: &Params, threads: usize) -> Result<BuildResult, String> {
     let input = program.abbreviate(base.num_abbreviations, &base.dictionary_order);
     let f = Predictor::default().features(base, input.code.as_bytes(), threads)?;
-    let rank = |keys: Vec<Vec<u8>>, percent: u32| {
-        let rate = (base.recip_learning_rate * percent + 50) / 100;
-        let mut ranked = parallel(keys.len(), threads, |i| {
-            let mut params = base.clone();
-            params.recip_learning_rate = rate;
-            params.pair_recip_learning_rate = rate;
-            params.transition_selectors = keys[i].clone();
-            let masses = f.mix(&params);
-            let loss = masses.iter().map(|m| u64::from(LOSS[m.unsigned_abs() as usize])).sum::<u64>();
-            Ok((loss, Finalist { params, masses, quotes: f.quotes.clone(), input: input.clone() }))
-        })?;
-        ranked.sort_by_key(|x| x.0);
-        Ok::<_, String>(ranked.into_iter().map(|(_, f)| f).take(6).collect::<Vec<_>>())
-    };
-    let mut finalists = rank((1..base.columns() as u8).map(|i| vec![i, 0]).collect(), 108)?;
-    let mut pairs = Vec::new();
-    for (i, a) in finalists.iter().enumerate() {
-        for b in &finalists[..i] {
-            let mut slots = [a.params.transition_selectors[0], b.params.transition_selectors[0]];
-            slots.sort_unstable();
-            pairs.push(vec![slots[0], slots[1], 0]);
-        }
-    }
-    finalists.extend(rank(pairs, 115)?);
+    remix_with(page, &input, &f, base, threads)
+}
+
+fn remix_with(
+    page: &Page<'_>,
+    input: &Prepared,
+    f: &Features<'_>,
+    base: &Params,
+    threads: usize,
+) -> Result<BuildResult, String> {
+    let mut finalists = mixer_trials(base, input, f, threads, 1..base.columns() as u8, 6)?;
     // Even a single transition can benefit from the tuned cache layout.
     let params = Params { transition_selectors: vec![0], ..base.clone() };
-    finalists.push(Finalist { masses: f.mix(&params), params, quotes: f.quotes, input });
+    finalists.push(Finalist { masses: f.mix(&params), params, quotes: f.quotes.clone(), input: input.clone() });
     page.finish::<129>(Search { finalists, rounds: vec![] }, threads)
 }
 
+// The local parent can change on a restart or an improvement in a new
+// population. Only the overall winner needs to retain its ZIP and scores.
+struct Parent {
+    params: Params,
+    html: String,
+    size: usize,
+}
+
+impl From<&BuildResult> for Parent {
+    fn from(result: &BuildResult) -> Self {
+        Self { params: result.params.clone(), html: result.html.clone(), size: result.zip.len() }
+    }
+}
+
 impl Round {
-    // A new population can start above the previous winner. Use complete
-    // ZIP sizes across both, retaining the earliest result on a tie.
-    fn record(&mut self, result: &BuildResult) {
-        if result.zip.len() < self.sizes[self.winner] {
-            self.winner = self.sizes.len();
-        }
+    // Keep the earliest verified ZIP on ties, including the thread count
+    // and checkpoint of the pass that produced it.
+    fn record(&mut self, winner: &mut BuildResult, result: BuildResult) {
         self.params.push(result.params.clone());
         self.sizes.push(result.zip.len());
+        if result.zip.len() < winner.zip.len() {
+            self.winner = self.sizes.len() - 1;
+            *winner = result;
+        }
     }
 }
 
@@ -820,42 +831,44 @@ pub(crate) fn search(
     page: &Page<'_>,
     options: &BuildOptions,
     threads: usize,
-    search: Search,
+    opening: BuildResult,
     start: Instant,
 ) -> Result<BuildResult, String> {
-    let Search { finalists, mut rounds } = search;
+    let timed = options.optimization == Optimization::Thorough;
+    let stopped = || options.stop.load(Ordering::Relaxed);
     let mut population = Population::new(false);
-
-    // Branch from two distinct pages with the same quote model, so all
-    // dictionary edits use the same word ranks and available markers.
-    let mode = finalists[0].params.dynamic_models;
-    let program = Program::new(&page.source, mode != 0)?;
-    let models = finalists
-        .iter()
-        .filter(|f| f.params.dynamic_models == mode)
-        .take(2)
-        .flat_map(|f| predictors(&f.params))
-        .flat_map(|p| [p.tuned(50, 8, 200), p.tuned(50, 10, 200)])
-        .collect::<Vec<_>>();
-    let anchor = finalists[0].params.clone();
-    drop(finalists);
-    let seeds = independent::<5>(page, &program, &models, threads)?;
-    // Rank by bits before rounding the estimates for the score report.
-    let winner = (0..seeds.len()).min_by_key(|&i| seeds[i].0).unwrap();
-    let mut best = page.rebuild(seeds[winner].1.clone(), threads)?;
-    let mut batch = Round { phase: Phase::Predictors, params: vec![], sizes: vec![], winner };
-    for (cost, p) in seeds {
-        batch.params.push(p.clone());
-        batch.sizes.push(cost.div_ceil(8) as usize);
-        population.remember(cost, p);
+    // Keep the opening ZIP. Explore changes to the underlying model
+    // with the single transition row used by the substitution estimates.
+    // Extra mixer keys depend on predictor order, so choose them again
+    // after changing columns.
+    let mut anchor = opening.params.clone();
+    anchor.init_contexts();
+    anchor.set_transitions(Vec::new());
+    let program = Program::new(&page.source, anchor.dynamic_models != 0)?;
+    let mut winner = page.rebuild(anchor.clone(), threads)?;
+    let mut best = Parent::from(&winner);
+    population.remember(best.size as u64 * 8, anchor.clone());
+    // Reuse the earlier estimates as alternative parents. Keep the quote
+    // mode fixed so dictionary edits use the same word ranks and markers.
+    for round in &opening.scores.rounds {
+        for (p, &size) in round.params.iter().zip(&round.sizes) {
+            if p.dynamic_models == anchor.dynamic_models
+                && p.max_memory_mib == anchor.max_memory_mib
+                && p.fast_decode == anchor.fast_decode
+            {
+                let mut p = p.clone();
+                p.init_contexts();
+                p.transition_selectors.clear();
+                population.remember(size as u64 * 8, p);
+            }
+        }
     }
-    rounds.push(batch);
+    anchor.dictionary_order.clear();
     let mut refinement =
-        Round { phase: Phase::Refine, params: vec![best.params.clone()], sizes: vec![best.zip.len()], winner: 0 };
+        Round { phase: Phase::Refine, params: vec![best.params.clone()], sizes: vec![best.size], winner: 0 };
     let mut ordered = zopfli::payload(best.html.as_bytes()).is_some();
-    // Use the opening sweep to budget for the first batch, then leave
-    // enough time even for the slowest batch seen so far.
-    let mut reserve = start.elapsed();
+    let mut reserve = Duration::from_millis(200);
+    const BUDGET: Duration = Duration::from_millis(19850);
     let mut local_start = 0;
     let mut round = 0;
     let mut next_order = ORDER_INTERVAL;
@@ -865,18 +878,11 @@ pub(crate) fn search(
     // when the underlying model is larger, and vice versa.
     let mut mixed = None::<BuildResult>;
     let mut mixed_size = usize::MAX;
-    let timed = options.optimization == Optimization::Thorough;
-    while !options.stop.load(Ordering::Relaxed) {
-        let done = if timed {
-            // Leave a second batch's worth of time for comparing tied pages.
-            let remaining = if ties.is_empty() { reserve } else { reserve * 2 };
-            round >= THOROUGH_BATCHES || start.elapsed() + remaining >= Duration::from_secs(20)
-        } else {
-            // Give this population two more sweeps only if at least half
-            // of the first sweep's batches found a contender worth zipping.
-            round >= 3 * THOROUGH_BATCHES || round >= THOROUGH_BATCHES && refinement.sizes.len() <= THOROUGH_BATCHES / 2
-        };
-        if done && !population.broad {
+    let time_left = |cost| !timed || start.elapsed() + cost < BUDGET;
+    while !stopped() {
+        // Only the timed search needs to reserve time for the final tuning.
+        let done = if timed { !time_left(reserve * if ordered { 6 } else { 1 }) } else { round >= INITIAL_BATCHES };
+        if !population.broad && done {
             // Only sweep offsets when they can share the compressed decoder.
             // Otherwise each would need a separate full-page compression.
             if ordered {
@@ -887,68 +893,112 @@ pub(crate) fn search(
                         && p.context_selectors == best.params.context_selectors
                 });
                 for params in std::iter::once(&best.params).chain(&ties) {
-                    if options.stop.load(Ordering::Relaxed)
-                        || timed && start.elapsed() + reserve >= Duration::from_secs(20)
-                    {
+                    if stopped() || !time_left(reserve * 4) {
                         break;
                     }
-                    refinement.record(&polish(page, &program, params, threads, if timed { 32 } else { 16 }, 0)?);
+                    let result = polish(page, &program, params, threads, 32, 0)?;
+                    refinement.record(&mut winner, result);
                 }
             }
-            if timed
-                && ordered
-                && !options.stop.load(Ordering::Relaxed)
-                && start.elapsed() + reserve / 2 < Duration::from_secs(20)
-            {
-                let result = remix(page, &program, &refinement.params[refinement.winner], threads)?;
-                refinement.record(&result);
-                if !options.stop.load(Ordering::Relaxed) && start.elapsed() + reserve * 2 / 3 < Duration::from_secs(20)
-                {
-                    refinement.record(&polish(page, &program, &result.params, threads, 16, 0)?);
+            let can_polish = |reserve| !stopped() && time_left(reserve);
+            if ordered && can_polish(reserve) {
+                let result = remix(page, &program, &winner.params, threads)?;
+                // The earlier mixer can still be better. Spend any remaining
+                // batches on its order and rate as well as the new mix.
+                let mut size = result.zip.len();
+                let mut tuned = result.params.clone();
+                refinement.record(&mut winner, result);
+                if opening.zip.len() < size {
+                    tuned = opening.params.clone();
+                    tuned.init_contexts();
+                    size = opening.zip.len();
+                }
+                // Removing the dictionary also removes its expansion code.
+                // Only extend markers when a dictionary already paid for it.
+                if !tuned.fast_decode && tuned.num_abbreviations != 0 {
+                    for pass in [1, 3] {
+                        if !can_polish(reserve * 2) {
+                            break;
+                        }
+                        let finalists = markers::extensions(&program, &tuned, threads)?;
+                        if finalists.is_empty() || stopped() {
+                            break;
+                        }
+                        let mut result = page.finish::<257>(Search { finalists, rounds: vec![] }, threads)?;
+                        if can_polish(reserve) {
+                            let trial = polish(page, &program, &result.params, threads, 16, pass)?;
+                            if trial.zip.len() < result.zip.len() {
+                                result = trial;
+                            }
+                        }
+                        if result.zip.len() >= size {
+                            break;
+                        }
+                        size = result.zip.len();
+                        tuned = result.params.clone();
+                        refinement.record(&mut winner, result);
+                    }
+                }
+                let mut pass = 0;
+                while (timed || pass < 4) && can_polish(reserve) {
+                    let before = Instant::now();
+                    let result = polish(page, &program, &tuned, threads, 16, pass)?;
+                    if result.zip.len() < size {
+                        size = result.zip.len();
+                        tuned = result.params.clone();
+                    }
+                    refinement.record(&mut winner, result);
+                    reserve = reserve.max(before.elapsed());
+                    pass += 1;
                 }
             }
-            if timed || options.stop.load(Ordering::Relaxed) {
+            if timed || stopped() {
                 break;
             }
-            best = restart(page, &anchor, &program, threads)?;
+            let previous = best;
+            let result = restart(page, &anchor, &program, threads)?;
+            best = Parent::from(&result);
             reordered = None;
             ordered = zopfli::payload(best.html.as_bytes()).is_some();
+            ties.clear();
             population = Population::new(true);
-            population.remember(best.zip.len() as u64 * 8, best.params.clone());
+            population.remember(best.size as u64 * 8, best.params.clone());
+            // The restart deliberately resets the markers. Retain the
+            // verified dictionary for crossover with the fresh population.
+            population.remember(previous.size as u64 * 8, previous.params);
             local_start = refinement.sizes.len();
-            refinement.record(&best);
+            refinement.record(&mut winner, result);
             round = 0;
             continue;
         }
         // Bound the history of an infinite search. Keep the current
-        // population and both verified endpoints when recycling trials.
+        // population and both leading candidates when recycling trials.
         if refinement.params.len() >= 4096 {
             local_start = 0;
-            let winner = refinement.winner;
-            if winner > 0 {
-                refinement.params.swap(1, winner);
-                refinement.sizes.swap(1, winner);
+            if refinement.winner > 0 {
+                refinement.params.swap(1, refinement.winner);
+                refinement.sizes.swap(1, refinement.winner);
                 refinement.winner = 1;
             }
             refinement.params.truncate(refinement.winner + 1);
             refinement.sizes.truncate(refinement.winner + 1);
         }
-        if population.broad && ordered && refinement.sizes[refinement.winner] < mixed_size {
-            mixed_size = refinement.sizes[refinement.winner];
-            let result = remix(page, &program, &refinement.params[refinement.winner], threads)?;
+        if population.broad && ordered && winner.zip.len() < mixed_size {
+            mixed_size = winner.zip.len();
+            let result = remix(page, &program, &winner.params, threads)?;
             if mixed.as_ref().is_none_or(|old| result.zip.len() < old.zip.len()) {
                 mixed = Some(result);
             }
             continue;
         }
-        // Keep exploring the smallest verified page even while the new
+        // Keep exploring the best scoring page even while the new
         // population works its way down from a larger starting ZIP.
         if population.broad && ordered && population.tried.count >= next_order {
-            let winner = &refinement.params[refinement.winner];
             let pass = next_order / ORDER_INTERVAL;
-            refinement.record(&polish(page, &program, winner, threads, 16, pass)?);
+            let result = polish(page, &program, &winner.params, threads, 16, pass)?;
+            refinement.record(&mut winner, result);
             if let Some(tuned) = &mut mixed
-                && !options.stop.load(Ordering::Relaxed)
+                && !stopped()
             {
                 let result = polish(page, &program, &tuned.params, threads, 16, pass)?;
                 if result.zip.len() < tuned.zip.len() {
@@ -960,9 +1010,9 @@ pub(crate) fn search(
         }
         let before = Instant::now();
         let mut trials = if population.broad {
-            population.batch::<9>(page, &best.params, round, &program, threads)?
+            population.batch::<9>(page, &best.params, round, &program, threads, &options.stop)?
         } else {
-            population.batch::<5>(page, &best.params, round, &program, threads)?
+            population.batch::<5>(page, &best.params, round, &program, threads, &options.stop)?
         };
         let period = if population.broad { 7 } else { 8 };
         if round % period == 3 {
@@ -977,34 +1027,32 @@ pub(crate) fn search(
             trials.extend(estimate.clone());
         }
         trials.sort_by_key(|x| x.0);
-        // At -O2, save estimated ties for the final order comparison.
-        // An improvement can rule them all out without a single rebuild.
+        // Defer equal estimates for the same ordering sweep at both levels.
         let contender = trials.iter().find(|(_, p)| !refinement.params[local_start..].contains(p) && !ties.contains(p));
         if let Some((estimate, params)) = contender
-            && timed
+            && !population.broad
             && ordered
-            && estimate.div_ceil(8) == best.zip.len() as u64
+            && estimate.div_ceil(8) == best.size as u64
         {
             ties.push(params.clone());
         } else if let Some((estimate, params)) = contender
-            && (!ordered || *estimate <= best.zip.len() as u64 * 8)
+            && (!ordered || *estimate <= best.size as u64 * 8)
         {
             let candidate = page.rebuild(params.clone(), threads)?;
-            refinement.record(&candidate);
             // A tie can compress better after reordering. Keep the
             // original parent on ties so this comparison is independent.
-            if population.broad
-                && ordered
-                && candidate.zip.len() == refinement.sizes[refinement.winner]
-                && !options.stop.load(Ordering::Relaxed)
-            {
-                refinement.record(&polish(page, &program, &candidate.params, threads, 16, 0)?);
-            }
-            if candidate.zip.len() < best.zip.len() {
-                best = candidate;
+            if candidate.zip.len() < best.size {
+                best = Parent::from(&candidate);
                 population.last_gain = population.tried.count;
                 reordered = None;
                 ties.clear();
+            }
+            let reorder = population.broad && ordered && candidate.zip.len() <= winner.zip.len();
+            refinement.record(&mut winner, candidate);
+            if reorder && !stopped() {
+                let params = refinement.params.last().unwrap();
+                let result = polish(page, &program, params, threads, 16, 0)?;
+                refinement.record(&mut winner, result);
             }
         }
         for (cost, p) in trials {
@@ -1014,34 +1062,63 @@ pub(crate) fn search(
         round += 1;
     }
     if let Some(result) = mixed {
-        refinement.record(&result);
+        refinement.record(&mut winner, result);
     }
-    let winner = &refinement.params[refinement.winner];
-    if &best.params != winner || best.scores.screen.is_some() {
-        best = page.rebuild(winner.clone(), threads)?;
-    }
+    Ok(finish(opening, winner, refinement))
+}
+
+fn finish(mut opening: BuildResult, winner: BuildResult, mut refinement: Round) -> BuildResult {
+    let mut rounds = std::mem::take(&mut opening.scores.rounds);
+    // Report the opening last, but prefer it on ties so extending a
+    // search preserves the original build unless it saves bytes.
+    refinement.params.push(opening.params.clone());
+    refinement.sizes.push(opening.zip.len());
+    let mut result = if opening.zip.len() <= winner.zip.len() {
+        refinement.winner = refinement.sizes.len() - 1;
+        opening
+    } else {
+        winner
+    };
     rounds.push(refinement);
-    best.scores.rounds = rounds;
-    Ok(best)
+    result.scores.rounds = rounds;
+    result
 }
 
 #[test]
 fn infinite_search_revisits_counts_and_mixer_histories() {
     let page = Page::parse_inline("<script>let x=1;x++</script>").unwrap();
     let program = Program::new(&page.source, true).unwrap();
-    let mut best = Params { precision: 14, lag3_pairs: false, num_abbreviations: 0, ..Params::initial_search(1) };
+    let mut best = Params { precision: 14, lag3_pairs: false, num_abbreviations: 0, ..Params::initial_search(32) };
     best.init_contexts();
     best.resolve().unwrap();
+    // Keep the first verified ZIP when the next pass ties.
+    let opening = page.rebuild(best.clone(), 1).unwrap();
+    let candidate = page.rebuild(best.clone(), 1).unwrap();
+    let round = || Round {
+        phase: Phase::Refine,
+        sizes: vec![candidate.zip.len()],
+        params: vec![candidate.params.clone()],
+        winner: 0,
+    };
+    let next = round();
+    let result = finish(opening, candidate, next);
+    assert_eq!(result.scores.rounds.len(), 1);
+    let history = &result.scores.rounds[0];
+    assert_eq!(history.params.len(), history.sizes.len());
+    assert_eq!(history.params[history.winner], result.params);
+    assert_eq!(history.sizes[history.winner], result.zip.len());
+    assert_eq!(history.winner, 1);
+
     // Exercise the late batches directly without running the full search.
     let mut population = Population::new(true);
     population.remember(0, best.clone());
     // The initial context sweep takes priority even if the dictionary is empty.
     assert!(matches!(population.trial(&best, 17), Trial::Contexts));
-    let counts = population.batch::<9>(&page, &best, 53, &program, 1).unwrap();
+    let counts = population.batch::<9>(&page, &best, 53, &program, 1, &false.into()).unwrap();
     for count in [40, 50, 60, 63] {
         assert!(counts.iter().any(|(_, p)| p.model_max_count == count));
     }
-    let histories = population.batch::<9>(&page, &best, 74, &program, 1).unwrap();
+    let histories = population.batch::<9>(&page, &best, 74, &program, 1, &false.into()).unwrap();
     assert_eq!(histories.len(), 27);
     for slot in [0, 1, 3] {
         for lag in 0..9 {
@@ -1050,7 +1127,7 @@ fn infinite_search_revisits_counts_and_mixer_histories() {
             assert!(histories.iter().any(|(_, p)| p.context_selectors == expected));
         }
     }
-    let more = population.batch::<9>(&page, &best, 102, &program, 1).unwrap();
+    let more = population.batch::<9>(&page, &best, 102, &program, 1, &false.into()).unwrap();
     assert!(!more.is_empty());
     for (_, p) in more {
         assert!(p.valid_contexts());

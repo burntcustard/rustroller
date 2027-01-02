@@ -5,22 +5,18 @@ use super::{Column, CompressionParams, Features, ODDS};
 use crate::score::parallel;
 
 impl Features<'_> {
-    fn column(&self, column: Column) -> &[u16] {
-        let pos = self.columns.iter().position(|&x| x == column).unwrap();
-        let n = self.input.len() * 7;
-        &self.values[pos * n..][..n]
-    }
-
     pub(crate) fn substitutions(
         &self,
         p: &CompressionParams,
+        masses: &[i32],
         from: &[Column],
         pool: &[Column],
         threads: usize,
-    ) -> Result<Vec<(usize, usize)>, String> {
-        let n = self.input.len() * 7;
+    ) -> Result<Vec<crate::optimize::combinations::Estimate>, String> {
+        let input = self.contexts.data;
+        let n = input.len() * 7;
         let odds = &*ODDS;
-        let masses = self.mix(p);
+        debug_assert_eq!(masses.len(), n);
         let lr = p.recip_learning_rate as f32;
         let cols: Vec<_> = p.predictors().map(|c| self.column(c)).collect();
         // These are the six rows of the compact mixer. Accumulate the
@@ -29,9 +25,9 @@ impl Features<'_> {
         debug_assert!(word < 32 && p.precision == 14);
         let mut adj = vec![[0f32; 32]; 65536];
         let mut tape = vec![[0f32; 3]; n];
-        for (t, &b) in self.input.iter().enumerate().rev() {
-            let prev = if t >= 1 { self.input[t - 1] as usize } else { 0 };
-            let prev2 = if t >= 2 { self.input[t - 2] as usize } else { 0 };
+        for (t, &b) in input.iter().enumerate().rev() {
+            let prev = if t >= 1 { input[t - 1] as usize } else { 0 };
+            let prev2 = if t >= 2 { input[t - 2] as usize } else { 0 };
             let [pair, class, stack] = self.history_rows[t].map(usize::from);
             for bit in (0..7).rev() {
                 let i = t * 7 + bit;
@@ -78,7 +74,7 @@ impl Features<'_> {
             }
         }
         drop(adj);
-        drop(masses);
+
         // Replay each single history using the original error trajectory.
         let run = |m: Column| {
             let mut w = vec![0f32; 65536];
@@ -86,7 +82,7 @@ impl Features<'_> {
             let mut curve = Vec::with_capacity(n);
             let (mut prev, mut prev2) = (0usize, 0usize);
             let mut linear = 0f64;
-            for (t, &b) in self.input.iter().enumerate() {
+            for (t, &b) in input.iter().enumerate() {
                 let [pair, class, stack] = self.history_rows[t].map(usize::from);
                 let a = 8192 + class;
                 let c = 4096 + stack;
@@ -141,6 +137,6 @@ impl Features<'_> {
         })?;
         let mut changes: Vec<_> = sets.into_iter().flatten().collect();
         changes.sort_by(|a, b| a.0.total_cmp(&b.0));
-        Ok(changes.into_iter().map(|(_, swap)| swap).collect())
+        Ok(changes)
     }
 }

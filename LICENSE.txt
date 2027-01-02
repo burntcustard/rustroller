@@ -29,5 +29,5 @@ Roadroller or Rustroller is put in the public domain.
 
 Rustroller includes a modified Rust port of Google's Zopfli, distributed
 under the Apache License, Version 2.0. See COPYING, CONTRIBUTORS and NOTICE
-in vendor/zopfli or THIRD_PARTY_NOTICES.txt in the npm package.
+in crates/zopfli or THIRD_PARTY_NOTICES.txt in the npm package.
 

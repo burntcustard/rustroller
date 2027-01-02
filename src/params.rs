@@ -1,15 +1,26 @@
 //! Decoder and predictor parameters. A search resolves the context width
 //! separately for each proposal, after choosing its number of models.
 
-/// Default upper bound for the context table emitted in the decoder.
-pub const DEFAULT_MEMORY_MB: u32 = 1024;
+/// Default target for the whole prediction array, in binary MiB.
+pub const DEFAULT_MEMORY_MIB: u32 = 512;
+/// Smallest public decoder memory target, in MiB.
+pub const MIN_MEMORY_MIB: u32 = 32;
+/// Largest public decoder memory target, in MiB.
+pub const MAX_MEMORY_MIB: u32 = 2048;
+/// Hard ceiling for the prediction array in bytes. Chrome rejected
+/// 2,147,000,000 bytes but accepted 2,080,374,784 (= 2^31 - 2^26).
+/// The 2,048 MiB target is capped at this ceiling, never at 2 GiB.
+pub(crate) const MAX_ARRAY_BYTES: u64 = 2_080_374_784;
+
+// A leading marker and three seven-bit bytes fit in one column at this width.
+pub(crate) const SUCCESSOR_BITS: u8 = 22;
 
 /// Compression parameters chosen by the search or loaded from `rustroller.json`.
 ///
-/// The predictor and decoder also need the current build's `max_memory_mb` and
-/// the `context_bits` derived from that budget and the model count. Keeping them
-/// here lets both use the same values. `#[serde(skip)]` excludes these fields
-/// when reading and writing `rustroller.json`.
+/// The predictor and decoder also need the current build's `max_memory_mib`,
+/// `fast_decode` and the context width derived from the options and input.
+/// Keeping them here lets both use the same values. `#[serde(skip)]` excludes
+/// these fields when reading and writing `rustroller.json`.
 // Keep fields and defaults alphabetical. The CLI writes rustroller.json in declaration order.
 #[derive(Clone, Debug, Hash, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
@@ -22,14 +33,18 @@ pub struct CompressionParams {
     /// Alternative predictors for the first 17 columns of the full model.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub context_selectors: Vec<u16>,
-    /// Word ranks to try in marker order. An empty list uses the normal ranking.
+    /// Marker order. Ranks 0–127 are words, 128–131 punctuation pairs and
+    /// 132–255 words or pairs extended by their most frequent following byte.
+    /// An empty list uses the normal word ranking.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub dictionary_order: Vec<u8>,
     pub dynamic_models: u8,
+    #[serde(skip)]
+    pub fast_decode: bool,
     pub history: u8,
     pub lag3_pairs: bool,
     #[serde(skip)]
-    pub max_memory_mb: u32,
+    pub max_memory_mib: u32,
     pub mixer_bias: bool,
     pub model_max_count: u16,
     pub model_recip_base_count: u32,
@@ -59,9 +74,10 @@ impl Default for CompressionParams {
             context_selectors: vec![],
             dictionary_order: vec![],
             dynamic_models: 1,
+            fast_decode: false,
             history: 0,
             lag3_pairs: false,
-            max_memory_mb: DEFAULT_MEMORY_MB,
+            max_memory_mib: DEFAULT_MEMORY_MIB,
             mixer_bias: false,
             model_max_count: 5,
             model_recip_base_count: 20,
@@ -112,13 +128,13 @@ impl CompressionParams {
         serde_json::from_value(value).map(Some).map_err(|e| e.to_string())
     }
 
-    pub fn initial_search(max_memory_mb: u32) -> Self {
+    pub fn initial_search(max_memory_mib: u32) -> Self {
         Self {
             byte_successor: true,
             class_models: true,
             history: 3,
             lag3_pairs: true,
-            max_memory_mb,
+            max_memory_mib,
             mixer_bias: true,
             pair_successor: true,
             surprise: true,
@@ -132,35 +148,53 @@ impl CompressionParams {
         self.predictors().count()
     }
 
+    pub(crate) fn folded_transitions(&self) -> bool {
+        self.history == 3 && self.class_models && self.transition_model && !self.lag3_pairs
+    }
+
     // The default layout combines a 10-bit prediction with a six-bit count.
     // Larger custom counts still fit with the prediction in an Int32Array.
     pub(crate) fn context_bytes_per_entry(&self) -> u64 {
         if self.model_max_count <= 63 { 2 } else { 4 }
     }
 
-    fn context_capacity(&self) -> u64 {
-        u64::from(self.max_memory_mb) * 1_000_000 / self.context_bytes_per_entry()
+    /// Validate a public memory target in binary MiB.
+    pub fn validate_memory_mib(mib: u32) -> Result<(), String> {
+        if !(MIN_MEMORY_MIB..=MAX_MEMORY_MIB).contains(&mib) {
+            return Err(format!("expected decoder memory between {MIN_MEMORY_MIB} and {MAX_MEMORY_MIB} MiB"));
+        }
+        Ok(())
     }
 
-    // Keep two significant digits when possible. Near the budget boundary
-    // use a tighter allocation before sacrificing half the contexts.
-    pub(crate) fn allocation(&self, bits: u8) -> (u64, u32, u64) {
-        let width = 1u64.checked_shl(bits.into()).unwrap_or(u64::MAX);
-        let n = (self.columns() as u64).saturating_mul(width);
+    // One percent of rounding headroom keeps the shorter 27e7 spelling
+    // at the 512 MiB default. Never truncate a layout to fit an allocation.
+    pub(crate) fn allocation(&self, n: u64) -> (u64, u32, u64) {
+        let entry = self.context_bytes_per_entry();
+        let target = (u64::from(self.max_memory_mib) << 20) / entry;
         let rounded = rounded_contexts(n);
-        let limit = self.context_capacity();
-        if rounded.2 <= limit || n > limit {
+        if rounded.2 <= (target + target / 100).min(MAX_ARRAY_BYTES / entry) {
             return rounded;
         }
         let tighter = round_up(n, rounded.1.saturating_sub(1));
-        if tighter.2 <= limit { tighter } else { (n, 0, n) }
+        if tighter.2 <= target.min(MAX_ARRAY_BYTES / entry) { tighter } else { (n, 0, n) }
     }
 
-    /// Size of the decoder's context table, using the current budget for an
-    /// automatic width. Invalid or unrepresentable layouts return `u64::MAX`.
+    /// Allocated prediction array in bytes, including successors and padding.
+    pub fn table_bytes(&self) -> u64 {
+        let Ok(bits) = self.context_width() else { return u64::MAX };
+        self.bytes_at_width(self.columns(), bits)
+    }
+
+    fn bytes_at_width(&self, columns: usize, bits: u8) -> u64 {
+        crate::render::layout_for_width(self, columns, bits).allocation.2 * self.context_bytes_per_entry()
+    }
+
+    /// Rounded size of the prediction cells in bytes, excluding successor storage
+    /// and layout padding. Invalid or unrepresentable layouts return `u64::MAX`.
     pub fn context_bytes(&self) -> u64 {
         let Ok(bits) = self.context_width() else { return u64::MAX };
-        self.allocation(bits).2.saturating_mul(self.context_bytes_per_entry())
+        let cells = (self.columns() as u64) << bits;
+        self.allocation(cells).2 * self.context_bytes_per_entry()
     }
 
     fn context_width(&self) -> Result<u8, String> {
@@ -170,29 +204,42 @@ impl CompressionParams {
         if !self.valid_contexts() || self.dictionary_order.len() > 128 {
             return Err("invalid context selectors or dictionary order".into());
         }
-        if self.max_memory_mb == 0 {
-            return Err("expected positive decoder memory".into());
+        Self::validate_memory_mib(self.max_memory_mib)?;
+        let columns = self.columns();
+        let target = u64::from(self.max_memory_mib) << 20;
+        // Each extra bit doubles the prediction cells. Start one width
+        // above the target and compare actual padded layouts down to the
+        // first one below it. Prefer the smaller allocation on a tie.
+        let upper = (target / self.context_bytes_per_entry() / columns as u64).ilog2() as u8 + 1;
+        let mut best = None;
+        for bits in (1..=upper.min(26)).rev() {
+            let bytes = self.bytes_at_width(columns, bits);
+            if bytes > MAX_ARRAY_BYTES {
+                continue;
+            }
+            let distance = bytes.abs_diff(target);
+            if best.is_none_or(|(old, _)| distance <= old) {
+                best = Some((distance, bits));
+            }
+            if bytes <= target {
+                break;
+            }
         }
-        let columns = self.columns() as u64;
-        // The decoder addresses at most 2^30 entries. Use the exact count
-        // for the budget since allocation() can skip rounding to fit.
-        let address_bits = 26.min(((1u64 << 30) / columns).ilog2() as u8);
-        let memory_bits = (self.context_capacity() / columns).ilog2() as u8;
-        if self.context_bits == 0 {
-            return Ok(address_bits.min(memory_bits));
+        let (_, bits) = best.ok_or("no usable decoder layout")?;
+        match self.context_bits {
+            0 => Ok(bits),
+            width if width <= bits => Ok(width),
+            _ => Err("chosen context width exceeds the memory target".into()),
         }
-        if self.context_bits > address_bits {
-            return Err("invalid context width".into());
-        }
-        if self.context_bits > memory_bits {
-            return Err("chosen context width exceeds the memory limit".into());
-        }
-        Ok(self.context_bits)
     }
 
     pub fn resolve(&mut self) -> Result<(), String> {
         self.context_bits = self.context_width()?;
         self.validate_mixer()
+    }
+
+    pub(crate) fn small_table(&self, cells: u64) -> bool {
+        cells * self.context_bytes_per_entry() <= 512 << 20
     }
 
     pub(crate) fn validate(&self) -> Result<(), String> {
@@ -205,10 +252,7 @@ impl CompressionParams {
 
     fn validate_mixer(&self) -> Result<(), String> {
         if !self.transition_selectors.is_empty()
-            && (!self.class_models
-                || !self.transition_model
-                || self.history != 3
-                || self.lag3_pairs
+            && (!self.folded_transitions()
                 || self.transition_selectors.len() > 3
                 || self.transition_selectors.iter().any(|&i| i as usize >= self.columns()))
         {

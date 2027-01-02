@@ -23,11 +23,17 @@ export const executable = join(__dirname, 'native', target, process.platform ===
 
 /** Controls for one build. Compression parameters are saved in rustroller.json. */
 export interface BuildOptions {
-  /** Worker thread limit per call. The default of 0 selects up to 16 automatically. */
+  /** Worker thread limit per call. The default of 0 allows one thread per logical CPU. */
   threads?: number
-  /** Positive whole-number context budget in decimal MB (default 1024). Lower values can speed up decoding at a cost in ZIP bytes. */
+  /** Target for the whole prediction array in MiB (32–2048). Defaults to 512, or automatic selection with fastDecode. */
   memory?: number
-  /** Fresh search level. 1 is fast (default), 2 is thorough and 'infinite' searches until stopped. */
+  /**
+   * Use false for the regular decoder (default). Use true to target 13,312 ZIP bytes
+   * or pass a custom byte target. Setting memory forces the fast decoder when enabled.
+   * Only a numeric target applies with an explicit memory target.
+   */
+  fastDecode?: boolean | number
+  /** Fresh search level. 1 is quick (default), 2 is thorough and 'infinite' searches until stopped. */
   optimization?: 1 | 2 | 'infinite'
   /** Trigger this signal to finish an infinite search and resolve with the best build. */
   finish?: AbortSignal
@@ -45,12 +51,23 @@ export interface BuildResult {
   stats: {
     zipBytes: number
     scriptBytes: number
-    /** Candidates in the winning build's ZIP scoring pass. A verified refinement or a rebuild has one. */
+    /** Reported ZIP candidates. Extended searches and rebuilds report the winner only. */
     candidates: number
-    /** Nominal byte length of the browser context table. */
+    /** Rounded size of prediction cells in bytes, excluding successor storage and layout padding. */
     contextBytes: number
-    memoryMB: number
-    /** Microseconds spent scoring all offsets and emitting the winning DEFLATE stream. */
+    /** Allocated prediction array including successor storage and padding. */
+    tableBytes: number
+    /** Selected target for the whole prediction array in MiB, including successor storage and padding. */
+    memoryMiB: number
+    /** Whether the packed HTML uses the fast decoder. */
+    fastDecode: boolean
+    /** ZIP target in bytes, or null when no target applies. */
+    zipLimit: number | null
+    /** Bytes over the ZIP target, or zero when the ZIP fits or no target applies. */
+    overLimitBytes: number
+    /** Present when the ZIP exceeds the target. The result still contains the complete ZIP. */
+    warning?: string
+    /** Microseconds spent scoring offsets and writing the ZIP in the winning pass. */
     finishMicros: number
     /** Winning Zopfli checkpoint, including cumulative work across seeded searches. */
     selectedIterations: number
@@ -58,10 +75,10 @@ export interface BuildResult {
     threads: number
     /** Retained entries in the search rounds, including verified refinements. Zero for a rebuild. */
     probes: number
-    /** Candidates that received the full ZIP search. */
+    /** Reported candidates that received the full ZIP search. */
     finalists: number
     ansOffset: number
-    /** True when the first 24-iteration search won after Huffman refinement. */
+    /** True when the first 24-iteration search won before final Huffman fitting. */
     keptFirst: boolean
     encoder: 'rust'
     scorer: 'rust'
@@ -112,9 +129,17 @@ export async function pack(html: string | Uint8Array, options: BuildOptions = {}
   // UTF-8 encoding silently replaces unpaired surrogates with U+FFFD.
   if (typeof html === 'string' && !html.isWellFormed()) throw new TypeError('Unpaired surrogate in HTML source')
 
-  const { threads, memory, optimization, signal, finish } = options
+  const { threads, memory, fastDecode = false, optimization, signal, finish } = options
   if (finish !== undefined && !(finish instanceof AbortSignal)) throw new TypeError('Expected an AbortSignal for finish')
   const args: string[] = []
+  if (fastDecode === true) {
+    args.push('--fast-decode')
+  } else if (fastDecode !== false) {
+    if (!Number.isSafeInteger(fastDecode) || fastDecode < 1) {
+      throw new TypeError('Expected a boolean or positive integer for fastDecode')
+    }
+    args.push('--fast-decode', String(fastDecode))
+  }
   if (optimization !== undefined) {
     if (optimization !== 1 && optimization !== 2 && optimization !== 'infinite') {
       throw new TypeError("Expected 1, 2 or 'infinite' for optimization")
@@ -124,6 +149,9 @@ export async function pack(html: string | Uint8Array, options: BuildOptions = {}
   for (const [name, value] of Object.entries({ threads, memory })) {
     if (value === undefined) continue
     if (!Number.isSafeInteger(value)) throw new TypeError('Expected an integer for ' + name)
+    if (name === 'memory' && (value < 32 || value > 2048)) {
+      throw new TypeError('Expected decoder memory between 32 and 2048 MiB')
+    }
     args.push('--' + name, String(value))
   }
 

@@ -31,34 +31,58 @@ fn shared_decoder_searches_match_independent_runs() {
     page.extend_from_slice(b"`))</script>");
     let mut other = page.clone();
     other[prefix] ^= 1;
+    // A long suffix disables the extra tree fitting for the same prefix.
+    // It must not matter which version populates the cache first.
+    let mut large = page.clone();
+    large.resize(131_073, b' ');
 
     let cache = &PrefixCache::default();
-    let pages = [&page, &other];
+    let pages = [&page, &other, &large];
     let shared =
         std::thread::scope(|scope| pages.map(|p| scope.spawn(move || cache.plan(p))).map(|t| t.join().unwrap()));
     for (page, plan) in pages.into_iter().zip(shared) {
         let own = PrefixCache::default().plan(page);
         assert_eq!(plan.selected_iterations, own.selected_iterations);
         assert!(plan.size <= plan.first_size);
-        let size = plan.size;
+        assert_eq!(plan.size, own.size);
         let stream = plan.encode(page);
-        assert_eq!(size, stream.len());
+        assert_eq!(stream.len(), own.size);
         assert_eq!(stream, own.encode(page));
         assert_eq!(miniz_oxide::inflate::decompress_to_vec(&stream).unwrap(), *page);
     }
 }
 
 #[test]
-fn stored_prefix_and_whole_page_fallback_round_trip() {
-    // The stored prefix must leave BFINAL clear for the payload and tail.
-    let mut stored: Vec<u8> = (0..=255).collect();
-    stored.extend_from_slice(b"(`");
-    stored.extend(sample());
-    stored.extend_from_slice(b"`))</script>");
+fn split_pages_write_the_cheapest_decoder() {
+    // Force stored and fixed prefixes with a separate six-bit payload.
+    let stored: Vec<u8> = (0..=255).collect();
+    let fixed: Vec<_> = (0..8).flat_map(|i| format!("let a{i}={};", i * 5).into_bytes()).collect();
     let cache = PrefixCache::default();
-    assert_eq!(cache.plan(&stored).encode(&stored)[0] & 7, 0);
+    for (mut page, kind, size) in [(stored, 0, 5403), (fixed, 2, 5188)] {
+        page.extend_from_slice(b"(`");
+        page.extend(sample());
+        page.extend_from_slice(b"`))</script>");
+        let plan = cache.plan(&page);
+        assert_eq!(plan.size, size);
+        let stream = plan.encode(&page);
+        assert_eq!(stream[0] & 7, kind);
+        assert_eq!(stream.len(), size);
+        assert_eq!(miniz_oxide::inflate::decompress_to_vec(&stream).unwrap(), page);
+    }
 
-    for data in [Vec::new(), stored, b"abcabc".repeat(140), vec![42; 1500]] {
+    // With no repeated digits the payload uses a literal-only block.
+    // The inflater must still read the following fixed block.
+    let mut page = b"<script>eval(fn(`".to_vec();
+    page.extend(14..78);
+    page.extend_from_slice(b"`))</script>");
+    let stream = cache.plan(&page).encode(&page);
+    assert_eq!(miniz_oxide::inflate::decompress_to_vec(&stream).unwrap(), page);
+}
+
+#[test]
+fn whole_page_scores_match_encoded_sizes() {
+    let cache = PrefixCache::default();
+    for data in [Vec::new(), (0..=255).collect(), b"abcabc".repeat(140), vec![42; 1500]] {
         let plan = cache.plan(&data);
         let size = plan.size;
         let stream = plan.encode(&data);

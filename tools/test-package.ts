@@ -30,7 +30,7 @@ const env = {
 }
 
 const script = 'globalThis.example=6*7'
-const build = 'rustroller index.html --memory 8 --threads 2 -o preview.html'
+const build = 'rustroller index.html --memory 32 --threads 2 -o preview.html'
 
 try {
   let expected: Buffer | undefined

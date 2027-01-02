@@ -7,21 +7,23 @@ use std::{
     fs,
     io::{self, Read, Write},
     path::{Path, PathBuf},
+    process::ExitCode,
 };
 
-const HELP: &str = r#"rustroller index.html [options]
+const HELP: &str = "rustroller index.html [options]
 
+  -f, --fast-decode [B] Set a ZIP target in bytes for faster decoding (default 13,312)
+                        With -m, force the fast decoder and omit the default limit
   -h, --help            Show usage and options, then exit
-  -m, --memory <MB>     Limit total memory for the decoder’s context table
-                        Default: 1024 MB (decimal)
+  -m, --memory <MiB>    Set the decoder memory target in MiB (32–2048, default 512)
   -o, --output <file>   Set the archive path if the filename ends in .zip
                         Otherwise, save a copy of the finished HTML to this file
-  -O1, -01              Fast parameter search (default, targets under 1 second)
-  -O2, -02              Thorough parameter search (targets under 20 seconds)
+  -O1, -01              Quick parameter search (~1s, default)
+  -O2, -02              Thorough parameter search (~20s)
   -OO                   Infinite search (Ctrl+C saves the best ZIP and parameters)
   -s, --scores <file>   Write search parameters, ZIP sizes and winners as JSON
   -t, --threads <n>     Limit worker threads used for compression (1–256)
-                        Default: 0 (use up to 16 based on available CPUs)
+                        Default: 0 (one thread per logical CPU)
   -V, --version         Print the Rustroller version and exit
 
 Pass HTML with one inline script or a local script src relative to the page.
@@ -29,16 +31,24 @@ Each build writes a ZIP. By default it replaces packed.zip in the working direct
 The finished HTML goes to stdout unless saved separately.
 The first build saves rustroller.json beside the HTML. All levels reuse it.
 Delete it to search again.
-With stdin (-), scripts and rustroller.json use the working directory."#;
+With stdin (-), scripts and rustroller.json use the working directory.";
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-type Flags = HashMap<&'static str, String>;
+struct Arguments {
+    input: String,
+    flags: HashMap<&'static str, String>,
+    fast_decode: bool,
+    zip_limit: Option<usize>,
+    optimization: Optimization,
+}
 
-fn arguments() -> Result<(String, Flags, Optimization)> {
-    let mut args = std::env::args().skip(1);
+fn arguments() -> Result<Option<Arguments>> {
+    let mut args = std::env::args().skip(1).peekable();
     let mut flags = HashMap::new();
     let mut input = None;
+    let mut fast_decode = false;
+    let mut zip_limit = None;
     let mut optimization = None;
     let mut literal = false;
 
@@ -51,7 +61,7 @@ fn arguments() -> Result<(String, Flags, Optimization)> {
         }
 
         let level = match arg.as_str() {
-            "-O1" | "-01" => Some(Optimization::Fast),
+            "-O1" | "-01" => Some(Optimization::Quick),
             "-O2" | "-02" => Some(Optimization::Thorough),
             "-OO" => Some(Optimization::Infinite),
             _ => None,
@@ -69,13 +79,31 @@ fn arguments() -> Result<(String, Flags, Optimization)> {
                 literal = true;
                 continue;
             }
+            "-f" | "--fast-decode" => {
+                if fast_decode {
+                    return Err("duplicate --fast-decode".into());
+                }
+                fast_decode = true;
+                // Leave filenames and flags for the main loop. Use -- before an all-digit filename.
+                let digits = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
+                if let Some(limit) = value.or_else(|| args.next_if(|arg| digits(arg))) {
+                    zip_limit = Some(
+                        limit
+                            .parse::<usize>()
+                            .ok()
+                            .filter(|&n| n > 0 && digits(&limit))
+                            .ok_or("--fast-decode expects a positive whole number of ZIP bytes")?,
+                    );
+                }
+                continue;
+            }
             "-h" | "--help" if value.is_none() => {
                 println!("{HELP}");
-                std::process::exit(0);
+                return Ok(None);
             }
             "-V" | "--version" if value.is_none() => {
                 println!("{}", env!("CARGO_PKG_VERSION"));
-                std::process::exit(0);
+                return Ok(None);
             }
             "-m" | "--memory" => "--memory",
             "-o" | "--output" => "--output",
@@ -93,7 +121,13 @@ fn arguments() -> Result<(String, Flags, Optimization)> {
         }
     }
 
-    Ok((input.ok_or(HELP)?, flags, optimization.unwrap_or_default()))
+    Ok(Some(Arguments {
+        input: input.ok_or(HELP)?,
+        flags,
+        fast_decode,
+        zip_limit,
+        optimization: optimization.unwrap_or_default(),
+    }))
 }
 
 fn read_params(path: &Path) -> Result<Option<CompressionParams>> {
@@ -223,7 +257,7 @@ fn distinct<'a>(files: impl Iterator<Item = &'a Path>) -> Result<()> {
 }
 
 fn run() -> Result<()> {
-    let (input, flags, optimization) = arguments()?;
+    let Some(Arguments { input, flags, fast_decode, zip_limit, optimization }) = arguments()? else { return Ok(()) };
     let path = |k: &str| flags.get(k).map(String::as_str);
     let dir = Path::new(&input).parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     let params_path = dir.join("rustroller.json");
@@ -235,13 +269,15 @@ fn run() -> Result<()> {
 
     let number =
         |key: &str| path(key).map(|s| s.parse::<u32>().map_err(|_| format!("invalid value for {key}"))).transpose();
-    let max_memory_mb = number("--memory")?;
-    if max_memory_mb == Some(0) {
-        return Err("--memory requires a positive number of decimal MB".into());
+    let max_memory_mib = number("--memory")?;
+    if let Some(mib) = max_memory_mib {
+        CompressionParams::validate_memory_mib(mib).map_err(|e| format!("--memory {e}"))?;
     }
     let options = BuildOptions {
         params,
-        max_memory_mb,
+        fast_decode,
+        zip_limit,
+        max_memory_mib,
         threads: number("--threads")?.unwrap_or(0) as usize,
         optimization,
         ..Default::default()
@@ -271,7 +307,9 @@ fn run() -> Result<()> {
     )?;
 
     #[cfg(not(target_arch = "wasm32"))]
-    if options.params.is_none() && optimization == Optimization::Infinite {
+    if optimization == Optimization::Infinite
+        && (options.params.is_none() || options.max_memory_mib.is_none() && options.zip_target().is_some())
+    {
         use std::sync::atomic::Ordering;
 
         signal_hook::flag::register(signal_hook::consts::SIGINT, options.stop.clone())?;
@@ -316,25 +354,33 @@ fn run() -> Result<()> {
         }
     }
 
-    let summary = json!({
+    let zip_limit = options.zip_target();
+    let over_limit = zip_limit.map_or(0, |limit| result.zip.len().saturating_sub(limit));
+    let mut summary = json!({
         "encoder":"rust","scorer":"rust","threads":result.threads,"candidates":scores.sizes.len(),
-        "finalists":scores.sizes.iter().flatten().count(),"finishMicros":scores.finish_micros,
-        "selectedIterations":result.selected_iterations,"memoryMB":params.max_memory_mb,"contextBytes":params.context_bytes(),
-        "probes":scores.rounds.iter().map(|r|r.sizes.len()).sum::<usize>(),
+        "finalists":scores.sizes.len(),"finishMicros":scores.finish_micros,
+        "selectedIterations":result.selected_iterations,"memoryMiB":params.max_memory_mib,"contextBytes":params.context_bytes(),"tableBytes":params.table_bytes(),
+        "fastDecode":params.fast_decode,"probes":scores.rounds.iter().map(|r|r.sizes.len()).sum::<usize>(),
+        "zipLimit":zip_limit,"overLimitBytes":over_limit,
         "scriptBytes":result.script_bytes,"zipBytes":result.zip.len(),
         "ansOffset":params.ans_offset,"keptFirst":scores.release.kept_first
     });
+    if over_limit > 0 {
+        let unit = if over_limit == 1 { "byte" } else { "bytes" };
+        summary["warning"] = json!(format!("ZIP exceeds the limit by {over_limit} {unit}."));
+    }
     eprintln!("{summary}");
     Ok(())
 }
 
-fn main() {
+fn main() -> ExitCode {
     // Keep the target and version in the executable so cross-platform packaging
     // can check a prebuilt binary without running it on the build host.
     std::hint::black_box(concat!("rustroller-bin:", env!("CARGO_PKG_VERSION"), ":", env!("RUSTROLLER_TARGET"), ";"));
 
     if let Err(err) = run() {
         eprintln!("rustroller: {err}");
-        std::process::exit(2);
+        return ExitCode::from(2);
     }
+    ExitCode::SUCCESS
 }
