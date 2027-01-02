@@ -12,6 +12,7 @@ mod influence;
 pub(crate) const HASH_MULTIPLIER: u32 = 137;
 pub(crate) const WORD_MULTIPLIER: u32 = 97;
 pub(crate) const QUOTE_OFFSET: u32 = 999_999;
+pub(crate) const MATRIX_BYTES_PER_WORKER: usize = 48 << 20;
 
 struct History {
     word: u32,
@@ -268,7 +269,7 @@ impl Predictor {
         };
         // Let the OS fault in zero pages on the workers that write them.
         // Keep fallible allocation beyond the search's 48 MiB matrix limit.
-        let mut values = if len <= (48 << 20) / size_of::<u16>() { vec![0; len] } else { zeros(len)? };
+        let mut values = if len <= MATRIX_BYTES_PER_WORKER / size_of::<u16>() { vec![0; len] } else { zeros(len)? };
         let mut jobs = columns.iter().copied().zip(values.chunks_mut((input.len() * 7).max(1)));
         let fill = |predictor: &mut Self, group: &mut dyn Iterator<Item = (Column, &mut [u16])>| {
             if updates.is_empty() {

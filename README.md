@@ -2,7 +2,7 @@
 
 Rustroller packs HTML and JavaScript into a tiny ZIP file for competitions like [Js13kGames](https://Js13kGames.com/). It is a heavily modified port of [Roadroller+, a fork](https://github.com/burntcustard/roadroller/tree/85f46f296b122648d997a7c015306164153916d0) of the original [Roadroller](https://github.com/lifthrasiir/roadroller) by [Kang Seonghoon](https://github.com/lifthrasiir), plus a modified version of [zopfli-rs](https://github.com/zopfli-rs/zopfli).
 
-Rustroller searches parameter combinations [11.3× as fast](benchmark/README.md#parameter-search-speed) as Roadroller, and builds [up to 11.5× faster with saved parameters](benchmark/README.md#build-times-with-saved-parameters). Compared to Roadroller followed by 10 advzip iterations, Rustroller can produce [16% smaller ZIP files](#zip-size) and cut [decode times by up to 67%](#decode-time).
+Rustroller searches parameter combinations [11.3× as fast](benchmark/README.md#parameter-search-speed) as Roadroller, and builds [up to 11.5× faster with saved parameters](benchmark/README.md#build-times-with-saved-parameters). Compared to Roadroller followed by 10 advzip iterations, Rustroller can produce [16% smaller ZIP files](#zip-size) and cut [decode times by up to 68%](#decode-time).
 
 ## Usage
 
@@ -162,7 +162,7 @@ The benchmarks compare Rustroller, Roadroller and Roadroller+ on Linux with an A
 
 Each point shows a Unicorn Mining Co build. Roadroller and Roadroller+ use [10 advzip iterations](benchmark/README.md#roadroller-comparisons) after each search and 8,000 for Optimized rebuilds.
 
-![ZIP size and build time for Unicorn Mining Co on a Ryzen 7 5800X3D. The linear time axis skips 35–180 s and 190–295 s. Rustroller produced 11,767 bytes in 0.82 s at -O1, 11,761 bytes in 19.77 s at -O2 and 11,760 bytes in 300 s at -OO. With --fast-decode it produced 11,942 bytes in 0.77 s, 11,919 bytes in 19.7 s and 11,904 bytes in 300 s, respectively. Optimized rebuilds produced 11,760 bytes in 0.07 s by default and 11,904 bytes in 0.04 s with --fast-decode.](benchmark/unicorn-mining-co.svg)
+![ZIP size and build time for Unicorn Mining Co on a Ryzen 7 5800X3D. The linear time axis skips 35–180 s and 190–295 s. Rustroller produced 11,767 bytes in 0.82 s at -O1, 11,761 bytes in 19.73 s at -O2 and 11,760 bytes in 300 s at -OO. With --fast-decode it produced 11,942 bytes in 0.76 s at -O1, 11,919 bytes in 19.72 s at -O2 and 11,904 bytes in 300 s at -OO. Optimized rebuilds produced 11,760 bytes in 0.06 s by default and 11,904 bytes in 0.04 s with --fast-decode.](benchmark/unicorn-mining-co.svg)
 
 ### ZIP size
 
@@ -172,17 +172,17 @@ ZIP size includes the HTML, packed script, decoder and ZIP headers. With default
 
 ### Build time
 
-Build time includes a fresh search and ZIP creation. Rustroller’s default and `--fast-decode` builds average [379% faster build times](benchmark/README.md#build-time-by-packer) than Roadroller.
+Build time includes a fresh search and ZIP creation. Rustroller’s default and `--fast-decode` builds average [381% faster build times](benchmark/README.md#build-time-by-packer) than Roadroller.
 
-![Build times in milliseconds for 6 Js13kGames entries. Roadroller squares span 3,048–4,890 ms and Roadroller+ diamonds span 6,215–10,052 ms. Rustroller rings show the mean of the five-run medians with and without --fast-decode, ranging from 573–968 ms. The two modes differ by 54 ms on average. The lowest value in each row is bold.](benchmark/build-time.svg)
+![Build times in milliseconds for 6 Js13kGames entries. Roadroller squares span 3,048–4,890 ms and Roadroller+ diamonds span 6,215–10,052 ms. Rustroller rings show the mean of the five-run medians with and without --fast-decode, ranging from 575–959 ms. The two modes differ by 52 ms on average. The lowest value in each row is bold.](benchmark/build-time.svg)
 
 ### Decode time
 
 Decode time measures how long the browser takes to reconstruct the JavaScript before the game starts running.
 
-Average decode time across [six example games](benchmark/README.md#fast-decoding) is **568 ms** by default and **271 ms** with **`--fast-decode`** enabled.
+Average decode time across [six example games](benchmark/README.md#fast-decoding) is **565 ms** by default and **269 ms** with **`--fast-decode`** enabled.
 
-![Chrome decode times in milliseconds for 6 Js13kGames entries. Roadroller squares span 574–950 ms and Roadroller+ diamonds span 723–1,071 ms. Rustroller ranges from 501–720 ms by default (filled circles) and 231–342 ms with --fast-decode (open circles). The lowest value in each row is bold.](benchmark/decode-time.svg)
+![Chrome decode times in milliseconds for 6 Js13kGames entries. Roadroller squares span 574–950 ms and Roadroller+ diamonds span 723–1,071 ms. Rustroller ranges from 505–711 ms by default (filled circles) and 224–342 ms with --fast-decode (open circles). The lowest value in each row is bold.](benchmark/decode-time.svg)
 
 ## Fast decoding and memory target
 

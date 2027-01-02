@@ -215,7 +215,7 @@ We kept the smaller batches for the regular search. In separate diagnostic build
 
 ### Fast decoding
 
-With `--fast-decode`, all six games fit the 13,312-byte target at 32 MiB. Their ZIPs totaled **65,178 bytes**. Compared with the regular decoder at 512 MiB, decoding took **297 ms less** on average for **178 extra bytes** per ZIP, or **1.67 ms saved per extra byte**.
+With `--fast-decode`, all six games fit the 13,312-byte target at 32 MiB. Their ZIPs totaled **65,178 bytes**. Compared with the regular decoder at 512 MiB, decoding took **296 ms less** on average for **178 extra bytes** per ZIP, or **1.66 ms saved per extra byte**.
 
 The fast decoder reads numeric history keys and calculates mixer row offsets once per bit. Both loops over the predictors reuse those offsets. At a fixed budget with the same compression parameters, both decoders reconstruct the same payload. Fresh searches can select different parameters because Rustroller scores the decoder as part of the complete ZIP.
 
@@ -225,13 +225,13 @@ We measured five launches per game in offline Chrome 151.0.7922.137 and calculat
 
 | Game | Extra bytes | Regular (ms) | `-f` (ms) | Saved (ms) |
 | --- | ---: | ---: | ---: | ---: |
-| Unicorn Mining Co | +175 | 535.2 | 260 | 275.2 |
-| Tiny Yurts | +230 | 719.7 | 341.6 | 378.1 |
-| 20461 Dioretsa | +162 | 522.3 | 241.6 | 280.7 |
-| Dante | +156 | 501.2 | 231 | 270.2 |
-| 13th Floor | +191 | 613.5 | 307.9 | 305.6 |
-| Spectral Horn | +155 | 516.6 | 241.6 | 275 |
-| **Mean per game** | **+178** | **568.1** | **270.6** | **297.5** |
+| Unicorn Mining Co | +175 | 538.6 | 255.3 | 283.3 |
+| Tiny Yurts | +230 | 710.7 | 341.9 | 368.8 |
+| 20461 Dioretsa | +162 | 508.4 | 243 | 265.4 |
+| Dante | +156 | 505.4 | 224.1 | 281.3 |
+| 13th Floor | +191 | 619 | 309.8 | 309.2 |
+| Spectral Horn | +155 | 509.2 | 242 | 267.2 |
+| **Mean per game** | **+178** | **565.2** | **269.3** | **295.9** |
 
 To isolate the decoder change, use `--fast-decode -m 512`. In an earlier laptop study at a fixed 1,024 MB budget, the fast decoder saved 89 ms for 54 extra bytes per game. At 64 MB, it saved 78 ms for 53 extra bytes compared with the regular decoder at 64 MB.
 
@@ -397,8 +397,8 @@ Each Optimized point is the median of five CPU rebuilds with saved compression p
 
 | CPU build | `-O1` | `-O2` | `-OO` | Optimized | Saved parameters |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Default | 11,767 B  0.82 s | 11,761 B  19.77 s | 11,760 B  300 s | 11,760 B  66 ms | [optimized.json](unicorn-mining-co/optimized.json) |
-| `--fast-decode` | 11,942 B  0.77 s | 11,919 B  19.7 s | 11,904 B  300 s | 11,904 B  44 ms | [optimized-fast.json](unicorn-mining-co/optimized-fast.json) |
+| Default | 11,767 B  0.82 s | 11,761 B  19.73 s | 11,760 B  300 s | 11,760 B  65 ms | [optimized.json](unicorn-mining-co/optimized.json) |
+| `--fast-decode` | 11,942 B  0.76 s | 11,919 B  19.72 s | 11,904 B  300 s | 11,904 B  43 ms | [optimized-fast.json](unicorn-mining-co/optimized-fast.json) |
 
 Each `-O2` point uses the ZIP from the median-time build. All five-minute searches started without saved parameters. The five-minute CPU searches produced 11,760 bytes in 300 s by default and 11,904 bytes in 300 s with `--fast-decode`.
 
@@ -653,17 +653,17 @@ npm run benchmark -- unicorn-mining-co -OO --runs 1 --threads 0
 
 ### Build time by packer
 
-Build times include ZIP creation and recompression. Across the six games, the default Rustroller build had 368% faster build times than Roadroller. The chart averages each game’s two Rustroller medians with and without `--fast-decode`. The absolute difference between those medians averaged 54 ms. Comparing the means of the Roadroller and combined Rustroller columns gives 379% faster build times.
+Build times include ZIP creation and recompression. Across the six games, the default Rustroller build had 368% faster build times than Roadroller. The chart averages each game’s two Rustroller medians with and without `--fast-decode`. The absolute difference between those medians averaged 52 ms. Comparing the means of the Roadroller and combined Rustroller columns gives 381% faster build times.
 
 | Game | Roadroller | Roadroller+ | Rustroller | Rustroller `-f` | Rustroller average |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Unicorn Mining Co | 3,596 ms | 7,238 ms | 820 ms | 770 ms | 795 ms |
-| Tiny Yurts | 4,890 ms | 10,052 ms | 997 ms | 940 ms | 968 ms |
-| 20461 Dioretsa | 3,081 ms | 6,215 ms | 733 ms | 666 ms | 699 ms |
-| Dante | 3,368 ms | 6,925 ms | 719 ms | 675 ms | 697 ms |
-| 13th Floor | 3,573 ms | 7,232 ms | 739 ms | 788 ms | 764 ms |
-| Spectral Horn | 3,048 ms | 6,252 ms | 602 ms | 544 ms | 573 ms |
-| **Mean per game** | **3,593 ms** | **7,319 ms** | **768 ms** | **731 ms** | **749 ms** |
+| Unicorn Mining Co | 3,596 ms | 7,238 ms | 818 ms | 762 ms | 790 ms |
+| Tiny Yurts | 4,890 ms | 10,052 ms | 983 ms | 935 ms | 959 ms |
+| 20461 Dioretsa | 3,081 ms | 6,215 ms | 729 ms | 663 ms | 696 ms |
+| Dante | 3,368 ms | 6,925 ms | 722 ms | 673 ms | 698 ms |
+| 13th Floor | 3,573 ms | 7,232 ms | 748 ms | 777 ms | 762 ms |
+| Spectral Horn | 3,048 ms | 6,252 ms | 606 ms | 544 ms | 575 ms |
+| **Mean per game** | **3,593 ms** | **7,319 ms** | **768 ms** | **726 ms** | **747 ms** |
 
 In an earlier laptop test we compared the refactor that reuses each decoder with the [previous build](https://github.com/burntcustard/rustroller/commit/53780d27975493bcbcc973285a355675c4799096). We alternated the two binaries for ten pairs of fresh builds per game in each mode. The mean of the 12 medians went from 928 ms to 922 ms. That 6 ms difference was smaller than the variation between runs. Every pair produced byte-identical HTML and ZIP files.
 
@@ -699,13 +699,13 @@ Rustroller used the default `-O1` search. We timed five launches per game and mo
 
 | Game | Roadroller | Roadroller+ | Rustroller | `-f` |
 | --- | ---: | ---: | ---: | ---: |
-| Unicorn Mining Co | 688 ms | 875 ms | 535 ms | 260 ms |
-| Tiny Yurts | 950 ms | 1,071 ms | 720 ms | 342 ms |
-| 20461 Dioretsa | 605 ms | 723 ms | 522 ms | 242 ms |
-| Dante | 690 ms | 822 ms | 501 ms | 231 ms |
-| 13th Floor | 698 ms | 831 ms | 614 ms | 308 ms |
-| Spectral Horn | 574 ms | 735 ms | 517 ms | 242 ms |
-| **Mean per game** | **701 ms** | **843 ms** | **568 ms** | **271 ms** |
+| Unicorn Mining Co | 688 ms | 875 ms | 539 ms | 255 ms |
+| Tiny Yurts | 950 ms | 1,071 ms | 711 ms | 342 ms |
+| 20461 Dioretsa | 605 ms | 723 ms | 508 ms | 243 ms |
+| Dante | 690 ms | 822 ms | 505 ms | 224 ms |
+| 13th Floor | 698 ms | 831 ms | 619 ms | 310 ms |
+| Spectral Horn | 574 ms | 735 ms | 509 ms | 242 ms |
+| **Mean per game** | **701 ms** | **843 ms** | **565 ms** | **269 ms** |
 
 ## Examples
 

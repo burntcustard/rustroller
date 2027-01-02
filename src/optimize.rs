@@ -7,7 +7,7 @@ use crate::{
     CompressionParams,
     archive::OVERHEAD,
     html::Page,
-    model::{Column, Features, Predictor, Property},
+    model::{Column, Features, MATRIX_BYTES_PER_WORKER, Predictor, Property},
     prepare::{Prepared, Program},
     rans::encode,
     score::parallel,
@@ -577,6 +577,20 @@ pub(crate) fn prediction_groups(candidates: &[CompressionParams]) -> Vec<(Compre
     groups
 }
 
+fn matrix_bytes(input_len: usize, params: &CompressionParams) -> usize {
+    input_len.saturating_mul(7 * params.columns() * size_of::<u16>())
+}
+
+// Shared unions stay live throughout the batch. Allow one independent
+// prediction to make progress even when it exceeds the remaining budget.
+fn matrix_slots(threads: usize, shared_bytes: usize, largest: usize) -> usize {
+    if largest == 0 {
+        return threads;
+    }
+    let available = threads.saturating_mul(MATRIX_BYTES_PER_WORKER).saturating_sub(shared_bytes);
+    (available / largest).clamp(1, threads)
+}
+
 pub fn discover(html: &Page<'_>, mut best: CompressionParams, threads: usize) -> Result<(Search, bool), String> {
     best.transition_selectors.push(0);
     // Each quote mode has at most 128 seven-bit dictionary markers.
@@ -624,15 +638,9 @@ pub fn discover(html: &Page<'_>, mut best: CompressionParams, threads: usize) ->
         let masses = f.mix(&params);
         Ok(Finalist { params, masses, quotes: f.quotes, input: input.clone() })
     };
-    let open = |threads: usize| {
-        let workers = (threads / layouts.len()).max(1);
-        parallel(layouts.len(), threads, |i| exact(&layouts[i], prepare(&layouts[i])?, workers))
-    };
     let probe = |phase: Phase, candidates: Vec<CompressionParams>, threads: usize| {
-        let workers = (threads / candidates.len()).max(1);
-        let measure = |i: usize, shared: Option<&Features<'_>>| -> Result<_, String> {
+        let measure = |i: usize, input: &Prepared, shared: Option<&Features<'_>>, workers| -> Result<_, String> {
             let params = &candidates[i];
-            let input = prepare(params)?;
             let own;
             let f = match shared {
                 Some(features) => features,
@@ -663,32 +671,41 @@ pub fn discover(html: &Page<'_>, mut best: CompressionParams, threads: usize) ->
             Ok((params, size))
         };
 
-        // Give a serial build one union at a time. At higher thread counts,
-        // keep at most one matrix per worker and preserve the original indices
-        // for ranking and diagnostics, irrespective of the scheduling order.
+        // Preserve the original indices for ranking and diagnostics,
+        // irrespective of the scheduling order.
         let mut measured = Vec::with_capacity(candidates.len());
         let groups = prediction_groups(&candidates);
         for batch in groups.chunks(threads) {
-            let workers = threads / batch.len();
-            let compute_group = |index: usize| {
-                let (group, members) = &batch[index];
-                let limit = (48 << 20) / (7 * group.columns() * size_of::<u16>());
-                if members.len() > 1 && prepare(group)?.code.len() <= limit {
-                    Ok(Some(compute(&predictors, group, prepare(group)?, workers)?))
+            let mut unions = Vec::new();
+            let mut tasks = Vec::new();
+            let mut shared_bytes = 0usize;
+            let mut largest = 0;
+            for (group, members) in batch {
+                let input = prepare(group)?;
+                let bytes = matrix_bytes(input.code.len(), group);
+                let union = if members.len() > 1 && bytes <= MATRIX_BYTES_PER_WORKER {
+                    shared_bytes = shared_bytes.saturating_add(bytes);
+                    unions.push((group, input));
+                    Some(unions.len() - 1)
                 } else {
-                    Ok(None)
+                    None
+                };
+                for &i in members {
+                    if union.is_none() {
+                        largest = largest.max(matrix_bytes(input.code.len(), &candidates[i]));
+                    }
+                    tasks.push((i, input, union));
                 }
-            };
-            let shared = if batch.iter().all(|(_, members)| members.len() == 1) {
-                Vec::new()
-            } else {
-                parallel(batch.len(), threads, compute_group)?
-            };
-            let tasks: Vec<_> =
-                batch.iter().enumerate().flat_map(|(g, (_, members))| members.iter().map(move |&i| (i, g))).collect();
-            measured.extend(parallel(tasks.len(), threads, |task| {
-                let (i, g) = tasks[task];
-                let result = measure(i, shared.get(g).and_then(Option::as_ref))?;
+            }
+            let shared = parallel(unions.len(), threads, |index| {
+                let (group, input) = unions[index];
+                compute(&predictors, group, input, threads / unions.len())
+            })?;
+            let slots = matrix_slots(threads, shared_bytes, largest);
+            let workers = threads / slots.min(tasks.len());
+            measured.extend(parallel(tasks.len(), slots, |task| {
+                let (i, input, union) = tasks[task];
+                let result = measure(i, input, union.map(|g| &shared[g]), workers)?;
                 Ok((i, result))
             })?);
         }
@@ -712,8 +729,17 @@ pub fn discover(html: &Page<'_>, mut best: CompressionParams, threads: usize) ->
     // Opening layouts and proposals depend only on the input. Divide workers
     // evenly among proposals and use the remainder for the opening layouts.
     // If the two sets cannot fit in a single batch, run them in sequence.
+    let mut largest = 0;
+    for params in &layouts {
+        largest = largest.max(matrix_bytes(prepare(params)?.code.len(), params));
+    }
+    let open = |threads: usize| {
+        let slots = matrix_slots(threads, 0, largest).min(layouts.len());
+        parallel(layouts.len(), slots, |i| exact(&layouts[i], prepare(&layouts[i])?, threads / slots))
+    };
     let jobs = layouts.len() + candidates.len();
     let workers = threads - candidates.len() * (threads / jobs);
+    let workers = if matrix_slots(workers, 0, largest) < layouts.len() { threads } else { workers };
     let (first, proposals) = overlap(threads, workers, open, |n| probe(Proposals, candidates, n))?;
     let mut rounds = vec![proposals];
     let seed = first.iter().min_by_key(|f| loss(&f.masses)).unwrap();
@@ -781,6 +807,18 @@ pub fn discover(html: &Page<'_>, mut best: CompressionParams, threads: usize) ->
         })?);
     }
     Ok((Search { finalists, rounds }, separate_payload))
+}
+
+#[test]
+fn independent_predictions_share_the_matrix_budget() {
+    let params = proposal(&CompressionParams::initial_search(32), 0, 1);
+    let bytes = matrix_bytes(500_000, &params);
+    assert_eq!(bytes, 210_000_000);
+    assert_eq!(matrix_slots(24, 0, bytes), 5);
+    assert_eq!(matrix_slots(24, 0, MATRIX_BYTES_PER_WORKER), 24);
+    assert_eq!(matrix_slots(4, MATRIX_BYTES_PER_WORKER, MATRIX_BYTES_PER_WORKER), 3);
+    assert_eq!(matrix_slots(1, 0, bytes), 1);
+    assert_eq!(matrix_slots(24, 0, 0), 24);
 }
 
 #[test]
