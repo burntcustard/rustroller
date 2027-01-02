@@ -200,11 +200,37 @@ Pass these options on each build, even when reusing `rustroller.json`. Check `fa
 
 ## How Rustroller differs from Roadroller
 
-Roadroller produces packed JavaScript for a separate compression step. Rustroller packs the script into the HTML and uses [Zopfli](crates/zopfli/README.md#how-it-works) to compare complete ZIPs. A shorter packed script can produce a larger ZIP if its decoder compresses poorly.
+### HTML input and ZIP output
 
-Rustroller makes common JavaScript patterns more consistent and uses clues such as repeated words and matching brackets to predict the next byte. Prediction errors guide the search for better compression parameters.
+Roadroller normally produces packed JavaScript that you put back into the page and compress separately. Rustroller reads an HTML file, packs its inline or local script and writes a ZIP containing the finished page. This lets Rustroller include the surrounding HTML in every ZIP comparison.
 
-The decoder always keeps its variables local to avoid conflicts with the game’s code. Its default [memory target](#fast-decoding-and-memory-target) is 512 MiB. Roadroller’s is 150 MiB.
+### JavaScript preprocessing
+
+Rustroller gives common JavaScript patterns a consistent spelling so the predictor sees the same sequence of bytes more often. For example, it uses double quotes for simple strings, adds a space before destructuring patterns such as `const {x}=obj` and wraps unambiguous single-line return expressions in parentheses, as in `return(x+y)`.
+
+### Dictionary compression
+
+Both packers replace repeated words with single-byte markers. Rustroller also looks for frequent punctuation pairs such as `=>` and `&&`. It tries assigning similar markers to words used in similar places. For example, if `width` and `height` often follow `canvas.`, giving their markers the same first few bits makes those bits easier to predict after `canvas.`.
+
+### Predicting JavaScript
+
+Roadroller predicts bits using patterns in previously decoded bytes. Rustroller also tracks words, punctuation and nested expressions. In `draw(x, color(r,g,b), y)`, the commas inside `color` belong to a different argument list from the commas inside `draw`. When the inner call ends, Rustroller restores the outer punctuation history and remembers which call just ended.
+
+### Parameter search
+
+Roadroller tunes settings such as the number of abbreviations, the learning rate and which earlier bytes to use for prediction. Rustroller tests combinations of byte histories and JavaScript patterns, sharing predictions between candidates that need the same calculations. At `-O2` and `-OO`, it uses prediction errors to identify which predictors to replace and tests combinations of promising changes.
+
+### Choosing the smallest ZIP
+
+Roadroller estimates how large the packed JavaScript will be after compression. Rustroller uses estimates to narrow the search, then compares complete ZIPs using its [custom Zopfli encoder](crates/zopfli/README.md#how-it-works). A shorter packed script can lose if its decoder compresses poorly. For a typical game, Rustroller compresses the decoder once and reuses that work to compare 257 ways of encoding the same game data at `-O1`.
+
+### Decoder variables
+
+Both tools keep decoder variables inside a function by default. Roadroller offers `--dirty` to allow global variables. Rustroller always keeps decoder variables local so they cannot overwrite variables in the game.
+
+### Decoder memory and speed
+
+Roadroller defaults to a 150 MiB budget for prediction contexts. Rustroller’s default [memory target](#fast-decoding-and-memory-target) is 512 MiB for the whole prediction array, including successor storage and padding. With `--fast-decode`, Rustroller starts with the fast decoder at 32 MiB and tries other memory targets and both decoders if the ZIP is too large. As the code grows and the ZIP approaches the size limit (13,312 bytes by default), Rustroller gradually trades decode speed for better compression.
 
 ## Development
 
