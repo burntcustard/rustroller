@@ -1,4 +1,4 @@
-use rustroller::{BuildOptions, CompressionParams, DEFAULT_MEMORY_MB, Optimization, Page, Phase, pack_html};
+use rustroller::{BuildOptions, CompressionParams, DEFAULT_MEMORY_MIB, Optimization, Page, Phase, pack_html};
 use std::fs;
 use std::path::Path;
 use std::process::Command;
@@ -7,18 +7,40 @@ const INLINE: &str = "<body><script></script>";
 
 #[test]
 fn context_budgets() {
-    // The full predictor adds eighteen columns. Large budgets hit the decoder's address limit.
-    for (limit, width, mb) in [(500, 4, 380), (500, 8, 440), (1000, 8, 880), (4801, 8, 1760)] {
+    // The full predictor adds eighteen columns. Each doubling of the MiB
+    // target adds one bit, and 2,048 MiB is capped below 2 GiB.
+    for (limit, width, bytes) in [
+        (512, 4, 380_000_000),
+        (512, 8, 440_000_000),
+        (1024, 4, 740_000_000),
+        (1024, 8, 880_000_000),
+        (2048, 4, 1_480_000_000),
+        (2048, 8, 1_760_000_000),
+    ] {
         let mut params = CompressionParams::initial_search(limit);
         params.sparse_selectors = (0..width).collect();
         params.resolve().unwrap();
-        assert_eq!(params.context_bytes(), mb * 1_000_000, "limit={limit}, width={width}");
+        assert_eq!(params.context_bytes(), bytes, "limit={limit}, width={width}");
     }
 
-    // The 64th observation needs a seventh count bit. At the same budget
+    // Compare the complete array, including successor space and padding.
+    for (target, bits, bytes) in [
+        (32, 19, 38 << 20),
+        (188, 21, 136_000_000),
+        (189, 22, 248 << 20),
+        (512, 23, 540_000_000),
+        (1024, 24, 1_060_000_000),
+        (2048, 25, 1984 << 20),
+    ] {
+        let mut params = CompressionParams::initial_search(target);
+        params.resolve().unwrap();
+        assert_eq!((params.context_bits, params.table_bytes()), (bits, bytes), "target={target}");
+    }
+
+    // The 64th observation needs a seventh count bit. At the same target
     // a 32-bit entry fits half as many contexts as the 16-bit layout.
-    for (count, bits, bytes) in [(63, 24, 1_020_000_000), (64, 23, 1_008_000_000), (32767, 23, 1_008_000_000)] {
-        let mut params = CompressionParams::initial_search(DEFAULT_MEMORY_MB);
+    for (count, bits, bytes) in [(63, 23, 520_000_000), (64, 22, 520_000_000), (32767, 22, 520_000_000)] {
+        let mut params = CompressionParams::initial_search(DEFAULT_MEMORY_MIB);
         params.model_max_count = count;
         let json = serde_json::to_string(&params).unwrap();
         let loaded = CompressionParams::from_json(&json).unwrap().unwrap();
@@ -28,27 +50,27 @@ fn context_budgets() {
         assert_eq!(params.context_bytes(), bytes);
     }
 
-    // A two-digit allocation would round up to 260 MB. One extra digit
-    // lets all 29 columns keep their 22 bits under a 250 MB budget.
-    let mut tight = CompressionParams::initial_search(250);
+    // A two-digit allocation rounds up to 260,000,000 bytes, still
+    // inside the 256 MiB target for all 29 columns at 22 bits.
+    let mut tight = CompressionParams::initial_search(256);
     tight.sparse_selectors.pop();
     tight.resolve().unwrap();
-    assert_eq!((tight.context_bits, tight.context_bytes()), (22, 244_000_000));
+    assert_eq!((tight.context_bits, tight.context_bytes()), (22, 260_000_000));
 
-    // Only the 30 prediction columns count toward the budget. The decoder
-    // reserves 31 columns in total, including the padded successor table.
-    let mut wide = CompressionParams::initial_search(4096);
+    // At 26 bits the complete allocation exceeds the 2,048 MiB target
+    // capped below 2 GiB, so the width is rejected.
+    let mut wide = CompressionParams::initial_search(2048);
     wide.context_bits = 26;
-    wide.resolve().unwrap();
-    assert_eq!(wide.context_bytes(), 4_040_000_000);
+    assert!(wide.resolve().is_err());
+    assert_eq!(wide.context_bytes(), u64::MAX);
 
-    // A 32nd column would set the sign bit in the JS shift even with a larger budget.
-    wide.max_memory_mb = 5000;
+    // Even a larger budget must respect the browser allocation limit.
+    wide.max_memory_mib = 5000;
     wide.sparse_selectors.push(123);
     assert!(wide.resolve().is_err());
     assert_eq!(wide.context_bytes(), u64::MAX);
 
-    let mut forced = CompressionParams::initial_search(1);
+    let mut forced = CompressionParams::initial_search(32);
     forced.context_bits = 24;
     assert!(forced.resolve().is_err());
     assert_eq!(forced.context_bytes(), u64::MAX);
@@ -61,7 +83,7 @@ fn context_budgets() {
         }
     }
 
-    let mut invalid = CompressionParams::initial_search(1);
+    let mut invalid = CompressionParams::initial_search(32);
     for selectors in [vec![0; 16], vec![u16::MAX; 17], vec![0; 17]] {
         invalid.context_selectors = selectors;
         assert!(invalid.resolve().is_err());
@@ -71,7 +93,7 @@ fn context_budgets() {
     invalid.dictionary_order = vec![0; 129];
     assert!(invalid.resolve().is_err());
 
-    let mut mixer = CompressionParams::initial_search(1);
+    let mut mixer = CompressionParams::initial_search(32);
     mixer.transition_selectors = vec![0];
     assert!(mixer.resolve().is_err()); // Lag-three pairs use a different transition table.
     mixer.lag3_pairs = false;
@@ -125,7 +147,7 @@ fn cli_discovery_is_deterministic_and_replayable() {
     reject(&["-o", "game/./rustroller.json"]);
     reject(&["--scores", "./packed.zip"]);
     reject(&["--scores", "-o"]);
-    reject(&["--memory=1", "-o", "."]);
+    reject(&["--memory=32", "-o", "."]);
     reject(&["-t", "1", "--threads=2"]);
     reject(&["--fast-decode", "--fast-decode"]);
     reject(&["-f", "--fast-decode"]);
@@ -137,13 +159,24 @@ fn cli_discovery_is_deterministic_and_replayable() {
     }
     reject(&["-O1", "-01"]);
     reject(&["-O2", "-OO"]);
-    for flag in ["-O0", "-00", "-O3", "-O1=2", "--memory=0", "--unknown", "--threads=257"] {
+    for flag in [
+        "-O0",
+        "-00",
+        "-O3",
+        "-O1=2",
+        "--memory=0",
+        "--memory=31",
+        "--memory=2049",
+        "--memory=8192",
+        "--unknown",
+        "--threads=257",
+    ] {
         reject(&[flag]);
     }
     let archive = dir.join("packed.zip");
     assert!(!params_path.exists() && !archive.exists());
 
-    let (original, stats) = run(&["-O1", "--memory=1", "--threads=1", "--scores", "one.json"]);
+    let (original, stats) = run(&["-O1", "--memory=32", "--threads=1", "--scores", "one.json"]);
     let read = |file: &str| fs::read(dir.join(file)).unwrap();
     let json = |file| serde_json::from_slice::<serde_json::Value>(&read(file)).unwrap();
     let serial = json("one.json");
@@ -155,7 +188,7 @@ fn cli_discovery_is_deterministic_and_replayable() {
     assert_eq!(stats["overLimitBytes"], 0);
     assert!(stats.get("warning").is_none());
     assert!(stats["probes"].as_u64().unwrap() > 0);
-    assert!(stats["contextBytes"].as_u64().unwrap() <= 1_000_000);
+    assert_eq!(stats["tableBytes"], 38 << 20);
     let winner = fs::read(&params_path).unwrap();
     let params = json("game/rustroller.json");
     assert!(!params.as_object().unwrap().keys().any(|key| key.to_ascii_lowercase().contains("memory")));
@@ -165,7 +198,7 @@ fn cli_discovery_is_deterministic_and_replayable() {
     assert!(params.get("optimization").is_none());
 
     fs::write(&archive, "old build").unwrap();
-    let (replay, stats) = run(&["-O2", "--memory=1", "--scores", "saved.json"]);
+    let (replay, stats) = run(&["-O2", "--memory=32", "--scores", "saved.json"]);
     let saved = json("saved.json");
     assert!(saved.get("screen").is_none());
     assert_eq!(saved["release"]["iterations"], zopfli::ITERATIONS);
@@ -173,37 +206,37 @@ fn cli_discovery_is_deterministic_and_replayable() {
     assert_eq!(stats["keptFirst"], stats["selectedIterations"] == zopfli::STEP);
     assert_eq!(read("packed.zip"), zip);
     assert_eq!(replay, original);
-    assert_eq!(stats["memoryMB"], 1);
+    assert_eq!(stats["memoryMiB"], 32);
     assert_eq!(stats["probes"], 0);
     assert_eq!(stats["candidates"], 1);
 
-    let (fast, stats) = run(&["--fast-decode", "--memory=1"]);
+    let (fast, stats) = run(&["--fast-decode", "--memory=32"]);
     assert_ne!(fast, original);
     assert_eq!(stats["fastDecode"], true);
-    assert_eq!(stats["memoryMB"], 1);
+    assert_eq!(stats["memoryMiB"], 32);
     assert_eq!(stats.get("zipLimit"), Some(&serde_json::Value::Null));
     assert_eq!(stats["probes"], 0);
-    assert!(stats["contextBytes"].as_u64().unwrap() <= 1_000_000);
+    assert_eq!(stats["tableBytes"], 38 << 20);
     let fast_zip = read("packed.zip");
-    let (short, stats) = run(&["-f", "--memory=1"]);
+    let (short, stats) = run(&["-f", "--memory=32"]);
     assert_eq!(stats["fastDecode"], true);
     assert_eq!(short, fast);
     assert_eq!(read("packed.zip"), fast_zip);
 
     // An explicit budget forces the fast decoder even if the ZIP exceeds the limit.
     let limit = fast_zip.len() - 1;
-    let (forced, stats) = run(&["-m", "1", &format!("-f={limit}")]);
+    let (forced, stats) = run(&["-m", "32", &format!("-f={limit}")]);
     assert_eq!(forced, fast);
     assert_eq!(read("packed.zip"), fast_zip);
     assert_eq!(stats["fastDecode"], true);
-    assert_eq!(stats["memoryMB"], 1);
+    assert_eq!(stats["memoryMiB"], 32);
     assert_eq!(stats["zipLimit"], limit);
     assert_eq!(stats["overLimitBytes"], 1);
     assert_eq!(stats["warning"], "ZIP exceeds the limit by 1 byte.");
 
     let (auto, stats) = run(&["-f"]);
     assert_eq!(stats["fastDecode"], true);
-    assert_eq!(stats["memoryMB"], 32);
+    assert_eq!(stats["memoryMiB"], 32);
     assert_eq!(stats["zipLimit"], 13_312);
     assert_eq!(stats["overLimitBytes"], 0);
     assert_eq!(stats["probes"], 0);
@@ -229,7 +262,7 @@ fn cli_discovery_is_deterministic_and_replayable() {
     assert_eq!(stats["zipLimit"], 1);
     assert_eq!(stats["overLimitBytes"], over);
     assert_eq!(stats["warning"], format!("ZIP exceeds the limit by {over} bytes."));
-    let memory = format!("--memory={}", stats["memoryMB"]);
+    let memory = format!("--memory={}", stats["memoryMiB"]);
     let mut selected = vec![memory.as_str()];
     if stats["fastDecode"] == true {
         selected.push("-f");
@@ -245,9 +278,8 @@ fn cli_discovery_is_deterministic_and_replayable() {
 
     // Reuse the same parameters at the default budget without a new search.
     let (_, stats) = run(&[]);
-    assert_eq!(stats["memoryMB"], DEFAULT_MEMORY_MB);
-    let limit = u64::from(DEFAULT_MEMORY_MB) * 1_000_000;
-    assert!((1_000_001..=limit).contains(&stats["contextBytes"].as_u64().unwrap()));
+    assert_eq!(stats["memoryMiB"], DEFAULT_MEMORY_MIB);
+    assert_eq!(stats["tableBytes"], 540_000_000);
     assert_eq!(stats["probes"], 0);
     assert_eq!(fs::read(&params_path).unwrap(), winner);
 
@@ -266,7 +298,7 @@ fn cli_discovery_is_deterministic_and_replayable() {
         let mut permissions = original.clone();
         permissions.set_readonly(true);
         fs::set_permissions(locked, permissions).unwrap();
-        reject(&["--memory=1", "-o", "out.js", "--scores", "scores.json"]);
+        reject(&["--memory=32", "-o", "out.js", "--scores", "scores.json"]);
         fs::set_permissions(locked, original).unwrap();
         assert!(!dir.join("out.js").exists() && !dir.join("scores.json").exists());
         assert!(fs::read(locked).unwrap().is_empty());
@@ -280,7 +312,7 @@ fn cli_discovery_is_deterministic_and_replayable() {
     // A blank parameter file must trigger the same search as a missing file.
     fs::write(&params_path, "  \n").unwrap();
     fs::remove_file(&archive).unwrap();
-    let (html, _) = run(&["-01", "-m", "1", "-t=3", "-s", "three.json", "-o", "three.zip"]);
+    let (html, _) = run(&["-01", "-m", "32", "-t=3", "-s", "three.json", "-o", "three.zip"]);
     assert_eq!(html, original);
     assert_eq!(fs::read(&params_path).unwrap(), winner);
     let parallel = json("three.json");
@@ -302,9 +334,8 @@ fn cli_discovery_is_deterministic_and_replayable() {
     }
 
     fs::write(&params_path, "{}").unwrap();
-    // At 250 MB dropping one selector still gains a bit per context,
-    // even on scripts short enough to cap the width at 22 bits.
-    let (refined, stats) = run(&["-02", "--memory=250", "--threads=2", "-s", "refined.json"]);
+    // At 186 MiB dropping one selector lets each column grow from 21 to 22 bits.
+    let (refined, stats) = run(&["-02", "--memory=186", "--threads=2", "-s", "refined.json"]);
     let report = json("refined.json");
     assert_eq!(stats["candidates"], 1);
     assert_eq!(stats["threads"], report["release"]["threads"]);
@@ -322,7 +353,7 @@ fn cli_discovery_is_deterministic_and_replayable() {
     assert_eq!(extra["params"][i], params);
     assert_eq!(params["sparseSelectors"].as_array().unwrap().len(), 11);
     let zip = read("packed.zip");
-    let (replay, stats) = run(&["-OO", "-m", "250"]);
+    let (replay, stats) = run(&["-OO", "-m", "186"]);
     assert_eq!(stats["probes"], 0);
     assert_eq!(refined, replay);
     assert_eq!(read("packed.zip"), zip);
@@ -363,7 +394,7 @@ fn rejects_invalid_script_inputs() {
 
 #[test]
 fn finish_scores_every_offset_and_replays_the_winner() {
-    let mut options = BuildOptions { max_memory_mb: Some(1), threads: 3, ..Default::default() };
+    let mut options = BuildOptions { max_memory_mib: Some(32), threads: 3, ..Default::default() };
     let source = "<body><script>let abc=4;abc*=abc;</script>";
     let result = pack_html(source, &options).unwrap();
     let scores = result.scores;
@@ -390,17 +421,17 @@ fn finish_scores_every_offset_and_replays_the_winner() {
     assert!(replay.scores.rounds.is_empty());
     assert_eq!(replay.zip, result.zip);
 
-    options.max_memory_mb = None;
+    options.max_memory_mib = None;
     let resized = pack_html(source, &options).unwrap();
     assert!(resized.scores.rounds.is_empty());
-    assert_eq!(resized.params.max_memory_mb, DEFAULT_MEMORY_MB);
+    assert_eq!(resized.params.max_memory_mib, DEFAULT_MEMORY_MIB);
     assert!(resized.params.context_bits > replay.params.context_bits);
 
     // Switching decoders alone must preserve the resolved prediction table.
     let width = resized.params.context_bits;
     let bytes = resized.params.context_bytes();
     options.params = Some(resized.params);
-    options.max_memory_mb = Some(DEFAULT_MEMORY_MB);
+    options.max_memory_mib = Some(DEFAULT_MEMORY_MIB);
     options.fast_decode = true;
     let fast = pack_html(source, &options).unwrap();
     assert!(fast.params.fast_decode);
@@ -425,7 +456,7 @@ fn finish_scores_every_offset_and_replays_the_winner() {
     let stopped = BuildOptions { optimization: Optimization::Infinite, zip_limit: Some(1), ..Default::default() };
     stopped.stop.store(true, std::sync::atomic::Ordering::Relaxed);
     let interrupted = pack_html(source, &stopped).unwrap();
-    let first = BuildOptions { max_memory_mb: Some(32), fast_decode: true, ..Default::default() };
+    let first = BuildOptions { max_memory_mib: Some(32), fast_decode: true, ..Default::default() };
     let opening = pack_html(source, &first).unwrap();
     assert_eq!(interrupted.zip, opening.zip);
     assert_eq!(interrupted.params, opening.params);
@@ -451,7 +482,7 @@ fn finish_scores_every_offset_and_replays_the_winner() {
     // A strong dictionary saving lets the search skip unabridged proposals.
     let names = (0..32).map(|i| format!("object.property{i}++;")).collect::<String>();
     let repeated = format!("<script>{}</script>", names.repeat(4));
-    let mut options = BuildOptions { max_memory_mb: Some(1), threads: 1, ..Default::default() };
+    let mut options = BuildOptions { max_memory_mib: Some(32), threads: 1, ..Default::default() };
     for fast_decode in [false, true] {
         let options = BuildOptions { fast_decode, ..options.clone() };
         let built = pack_html(&repeated, &options).unwrap();

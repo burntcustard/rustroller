@@ -25,12 +25,12 @@ export const executable = join(__dirname, 'native', target, process.platform ===
 export interface BuildOptions {
   /** Worker thread limit per call. The default of 0 allows one thread per logical CPU. */
   threads?: number
-  /** Prediction cell budget in whole decimal MB. Defaults to 1024, or automatic selection with fastDecode. */
+  /** Target for the whole prediction array in MiB (32–2048). Defaults to 512, or automatic selection with fastDecode. */
   memory?: number
   /**
    * Use false for the regular decoder (default). Use true to target 13,312 ZIP bytes
    * or pass a custom byte target. Setting memory forces the fast decoder when enabled.
-   * Only a numeric target applies with an explicit memory budget.
+   * Only a numeric target applies with an explicit memory target.
    */
   fastDecode?: boolean | number
   /** Fresh search level. 1 is quick (default), 2 is thorough and 'infinite' searches until stopped. */
@@ -55,8 +55,10 @@ export interface BuildResult {
     candidates: number
     /** Rounded size of prediction cells in bytes, excluding successor storage and layout padding. */
     contextBytes: number
-    /** Selected budget for prediction cells in decimal MB. Successor storage and padding can use extra space. */
-    memoryMB: number
+    /** Allocated prediction array including successor storage and padding. */
+    tableBytes: number
+    /** Selected target for the whole prediction array in MiB, including successor storage and padding. */
+    memoryMiB: number
     /** Whether the packed HTML uses the fast decoder. */
     fastDecode: boolean
     /** ZIP target in bytes, or null when no target applies. */
@@ -147,6 +149,9 @@ export async function pack(html: string | Uint8Array, options: BuildOptions = {}
   for (const [name, value] of Object.entries({ threads, memory })) {
     if (value === undefined) continue
     if (!Number.isSafeInteger(value)) throw new TypeError('Expected an integer for ' + name)
+    if (name === 'memory' && (value < 32 || value > 2048)) {
+      throw new TypeError('Expected decoder memory between 32 and 2048 MiB')
+    }
     args.push('--' + name, String(value))
   }
 

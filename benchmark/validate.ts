@@ -7,7 +7,7 @@ import type { Browser, CDPSession } from 'playwright-core'
 import { readScript } from './fixtures.ts'
 import { interact } from './interactions.ts'
 
-export type Output = { zipBytes: number, zipHash: string, htmlHash: string, contextBytes: number }
+export type Output = { zipBytes: number, zipHash: string, htmlHash: string, tableBytes: number }
 
 export type Results = Record<string, Output & { ms: number }>
 
@@ -18,9 +18,11 @@ export function loadSnapshot(path: string, config: { inputs: string[][] }): Resu
 
   for (const [id] of config.inputs) {
     const row = saved.results?.[id]
+    assert(row?.tableBytes !== undefined, 'Missing tableBytes for ' + id + ' in ' + path +
+      '. Regenerate the snapshot with --save under a fresh name.')
     assert(row && Number.isFinite(row.ms) && row.ms > 0 &&
       Number.isSafeInteger(row.zipBytes) && row.zipBytes > 0 &&
-      Number.isSafeInteger(row.contextBytes) && row.contextBytes > 0 &&
+      Number.isSafeInteger(row.tableBytes) && row.tableBytes > 0 &&
       /^[a-f0-9]{64}$/.test(row.zipHash) && /^[a-f0-9]{64}$/.test(row.htmlHash), 'Invalid snapshot entry for ' + id)
   }
   return saved.results

@@ -339,7 +339,7 @@ struct PredictionTable {
 }
 
 // For fixed compression parameters these are the only parts of the decoder
-// that can change with the memory budget. Include padding in the comparison
+// that can change with the memory target. Include padding in the comparison
 // since it can change the spelling of the array length and hence ZIP size.
 #[derive(PartialEq, Eq)]
 pub(crate) struct TableLayout {
@@ -347,13 +347,20 @@ pub(crate) struct TableLayout {
     compact: bool,
     direct: bool,
     prefix: u8,
-    allocation: (u64, u32, u64),
+    pub(crate) allocation: (u64, u32, u64),
 }
 
 pub(crate) fn table_layout(params: &CompressionParams, n: usize) -> TableLayout {
-    let bits = params.context_bits;
+    layout_for_width(params, n, params.context_bits)
+}
+
+pub(crate) fn layout_for_width(params: &CompressionParams, n: usize, bits: u8) -> TableLayout {
     let cells = (n as u64) << bits;
-    let compact = params.compact_table();
+    let compact = params.pair_successor
+        && params.surprise
+        && params.context_bytes_per_entry() == 2
+        && (SUCCESSOR_BITS..=25).contains(&bits)
+        && (n <= 32 || params.small_table(cells));
     let direct = compact || params.small_table(cells);
     // Align predictions to a whole column so the decoder can add one
     // to the column index even when successor keys use only part of it.
@@ -367,13 +374,8 @@ pub(crate) fn table_layout(params: &CompressionParams, n: usize) -> TableLayout 
 fn prediction_table(params: &CompressionParams, n: usize, mixer: usize, scratch: &str) -> PredictionTable {
     let TableLayout { bits, compact, direct, prefix, allocation: (mant, exp, required) } = table_layout(params, n);
     let width = params.context_bytes_per_entry();
-    let hash = if compact && bits == 26 {
-        // Keep the low 26 bits without spelling out a large mask twice.
-        "ω[Δ]+ν&-1>>>6".to_owned()
-    } else {
-        let mask = power(bits, params.precision);
-        format!("ω[Δ]+ν&{mask}-1")
-    };
+    let mask = power(bits, params.precision);
+    let hash = format!("ω[Δ]+ν&{mask}-1");
 
     let length = if exp > 0 {
         format!("{mant}e{exp}")
@@ -580,15 +582,34 @@ mod tests {
 
     #[test]
     fn compact_width_requires_direct_indexing() {
-        // With 16-bit cells, 32 columns at 23 bits or 64 at 22 bits fill
-        // exactly 512 MiB. One more column still requires block mapping.
-        for (columns, bits, direct) in [(32, 23, true), (33, 24, false), (64, 22, true), (65, 23, false)] {
+        // Wide compact tables stay direct up to 32 columns. More columns
+        // fall back to block mapping, and the hard ceiling caps the width.
+        for (columns, bits, direct) in
+            [(30, 25, true), (31, 24, true), (32, 24, true), (33, 24, false), (64, 23, false), (65, 23, false)]
+        {
             let mut params = CompressionParams::initial_search(2048);
             params.sparse_selectors = (0..columns - 18).collect();
-            params.resolve_for_input(1 << 17).unwrap();
+            params.resolve().unwrap();
             assert_eq!(params.context_bits, bits);
             let table = prediction_table(&params, params.columns(), 0, "θ");
             assert_eq!(table.lookup == table.address, direct);
+
+            // The cap applies to large inputs and 32-bit prediction cells too.
+            for count in [63, 64] {
+                for target in [32, 512, crate::MAX_MEMORY_MIB] {
+                    params.model_max_count = count;
+                    params.max_memory_mib = target;
+                    params.context_bits = 0;
+                    params.resolve().unwrap();
+                    let layout = table_layout(&params, params.columns());
+                    let required = ((params.columns() as u64) << layout.bits)
+                        + (1 << layout.prefix)
+                        + if layout.direct { 0 } else { 64 };
+                    assert!(layout.allocation.2 >= required);
+                    assert_eq!(layout.allocation.2 * params.context_bytes_per_entry(), params.table_bytes());
+                    assert!(params.table_bytes() <= crate::params::MAX_ARRAY_BYTES);
+                }
+            }
         }
     }
 

@@ -853,7 +853,7 @@ pub(crate) fn search(
     for round in &opening.scores.rounds {
         for (p, &size) in round.params.iter().zip(&round.sizes) {
             if p.dynamic_models == anchor.dynamic_models
-                && p.max_memory_mb == anchor.max_memory_mb
+                && p.max_memory_mib == anchor.max_memory_mib
                 && p.fast_decode == anchor.fast_decode
             {
                 let mut p = p.clone();
@@ -1088,7 +1088,7 @@ fn finish(mut opening: BuildResult, winner: BuildResult, mut refinement: Round) 
 fn infinite_search_revisits_counts_and_mixer_histories() {
     let page = Page::parse_inline("<script>let x=1;x++</script>").unwrap();
     let program = Program::new(&page.source, true).unwrap();
-    let mut best = Params { precision: 14, lag3_pairs: false, num_abbreviations: 0, ..Params::initial_search(1) };
+    let mut best = Params { precision: 14, lag3_pairs: false, num_abbreviations: 0, ..Params::initial_search(32) };
     best.init_contexts();
     best.resolve().unwrap();
     // Keep the first verified ZIP when the next pass ties.

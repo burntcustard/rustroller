@@ -825,11 +825,11 @@ fn paged_predictions_match_dense_across_tag_wrap() {
     // Vary the final prefix over its entire range, including 64 and 127.
     input.extend(0..=127);
     // Use a dense reference table and compute its updates directly.
-    let (contexts, _) = Contexts::new(&input, &CompressionParams::initial_search(1));
+    let (contexts, _) = Contexts::new(&input, &CompressionParams::initial_search(32));
     let mut predictor = Predictor::default();
 
     for (model_max_count, runs) in [(63, 23), (32767, 1)] {
-        let params = CompressionParams { context_bits: 18, model_max_count, ..CompressionParams::initial_search(1) };
+        let params = CompressionParams { context_bits: 18, model_max_count, ..CompressionParams::initial_search(32) };
         let mut columns: Vec<_> = params.predictors().collect();
         columns.dedup();
         let mut expected = vec![0; input.len() * 7 * columns.len()];
@@ -856,7 +856,7 @@ fn paged_predictions_match_dense_across_tag_wrap() {
 fn shared_columns_match_independent_predictions() {
     let data = b"let a='abc';a+=a;".repeat(256);
     let mut predictor = Predictor::default();
-    let mut base = CompressionParams { context_bits: 20, ..CompressionParams::initial_search(1) };
+    let mut base = CompressionParams { context_bits: 20, ..CompressionParams::initial_search(32) };
     base.sparse_selectors.push(513); // 31 columns do not divide evenly between workers.
     let shared = predictor.features(&base, &data, 1).unwrap();
     // The decoder reuses these exact selector slots for mixer rows.

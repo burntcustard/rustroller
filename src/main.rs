@@ -15,7 +15,7 @@ const HELP: &str = "rustroller index.html [options]
   -f, --fast-decode [B] Set a ZIP target in bytes for faster decoding (default 13,312)
                         With -m, force the fast decoder and omit the default limit
   -h, --help            Show usage and options, then exit
-  -m, --memory <MB>     Set the decoder memory budget (default 1,024 MB)
+  -m, --memory <MiB>    Set the decoder memory target in MiB (32–2048, default 512)
   -o, --output <file>   Set the archive path if the filename ends in .zip
                         Otherwise, save a copy of the finished HTML to this file
   -O1, -01              Quick parameter search (~1s, default)
@@ -269,15 +269,15 @@ fn run() -> Result<()> {
 
     let number =
         |key: &str| path(key).map(|s| s.parse::<u32>().map_err(|_| format!("invalid value for {key}"))).transpose();
-    let max_memory_mb = number("--memory")?;
-    if max_memory_mb == Some(0) {
-        return Err("--memory requires a positive number of decimal MB".into());
+    let max_memory_mib = number("--memory")?;
+    if let Some(mib) = max_memory_mib {
+        CompressionParams::validate_memory_mib(mib).map_err(|e| format!("--memory {e}"))?;
     }
     let options = BuildOptions {
         params,
         fast_decode,
         zip_limit,
-        max_memory_mb,
+        max_memory_mib,
         threads: number("--threads")?.unwrap_or(0) as usize,
         optimization,
         ..Default::default()
@@ -308,7 +308,7 @@ fn run() -> Result<()> {
 
     #[cfg(not(target_arch = "wasm32"))]
     if optimization == Optimization::Infinite
-        && (options.params.is_none() || options.max_memory_mb.is_none() && options.zip_target().is_some())
+        && (options.params.is_none() || options.max_memory_mib.is_none() && options.zip_target().is_some())
     {
         use std::sync::atomic::Ordering;
 
@@ -359,7 +359,7 @@ fn run() -> Result<()> {
     let mut summary = json!({
         "encoder":"rust","scorer":"rust","threads":result.threads,"candidates":scores.sizes.len(),
         "finalists":scores.sizes.len(),"finishMicros":scores.finish_micros,
-        "selectedIterations":result.selected_iterations,"memoryMB":params.max_memory_mb,"contextBytes":params.context_bytes(),
+        "selectedIterations":result.selected_iterations,"memoryMiB":params.max_memory_mib,"contextBytes":params.context_bytes(),"tableBytes":params.table_bytes(),
         "fastDecode":params.fast_decode,"probes":scores.rounds.iter().map(|r|r.sizes.len()).sum::<usize>(),
         "zipLimit":zip_limit,"overLimitBytes":over_limit,
         "scriptBytes":result.script_bytes,"zipBytes":result.zip.len(),

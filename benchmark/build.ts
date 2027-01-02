@@ -43,16 +43,16 @@ export function benchmarkDecoder({ memory, 'fast-decode': target }: { memory?: s
   const enabled = target !== undefined
   const auto = enabled && memory === undefined
   const limit = target ? Number(target) : auto ? 13_312 : null
-  // Supplying even the default memory budget forces a fixed decoder.
-  const flags = auto ? [] : ['--memory', memory ?? '1024']
+  // Supplying even the default memory target forces a fixed decoder.
+  const flags = auto ? [] : ['--memory', memory ?? '512']
   if (enabled) flags.push(target ? '--fast-decode=' + target : '--fast-decode')
 
   function report(stats: BuildResult['stats']) {
     if (auto) {
       assert.equal(typeof stats.fastDecode, 'boolean')
-      assert(Number.isInteger(stats.memoryMB) && stats.memoryMB >= 32 && stats.memoryMB <= 2048)
+      assert(Number.isInteger(stats.memoryMiB) && stats.memoryMiB >= 32 && stats.memoryMiB <= 2048)
     } else {
-      assert.equal(stats.memoryMB, Number(memory ?? 1024))
+      assert.equal(stats.memoryMiB, Number(memory ?? 512))
       assert.equal(stats.fastDecode, enabled)
     }
     assert.equal(stats.zipLimit, limit)
@@ -60,7 +60,7 @@ export function benchmarkDecoder({ memory, 'fast-decode': target }: { memory?: s
     assert.equal(stats.overLimitBytes, excess)
     assert.equal(Boolean(stats.warning), excess > 0)
     const mode = stats.fastDecode ? 'fast' : 'regular'
-    return (auto ? `  ${mode} decoder  ${stats.memoryMB} MB` : '') + (stats.warning ? '  ' + stats.warning : '')
+    return (auto ? `  ${mode} decoder  ${stats.memoryMiB} MiB` : '') + (stats.warning ? '  ' + stats.warning : '')
   }
 
   return { auto, flags, report }
@@ -90,9 +90,9 @@ export async function freshBuild(exe: string, test: Input, flags: string[]) {
     assert(page.equals(result.stdout), test.title + ' ZIP and HTML differ')
     assert.equal(stats.zipBytes, zip.length)
     assert(stats.probes > 0, test.title + ' skipped the parameter search')
-    assert(stats.contextBytes > 0 && stats.contextBytes <= stats.memoryMB * 1_000_000)
+    assert(stats.tableBytes > 0 && stats.tableBytes < 2 ** 31)
 
-    const output = { zipBytes: zip.length, zipHash: sha256(zip), htmlHash: sha256(page), contextBytes: stats.contextBytes }
+    const output = { zipBytes: zip.length, zipHash: sha256(zip), htmlHash: sha256(page), tableBytes: stats.tableBytes }
     return { ms, page, output, stats }
   } finally {
     clearTimeout(timer)

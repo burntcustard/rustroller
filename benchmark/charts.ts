@@ -14,7 +14,7 @@ const names = ['README.md', ...charts.map((kind) => 'benchmark/' + kind + '.svg'
 const fmt = (n: number) => n.toLocaleString('en-US'),
   coord = (x: number) => String(Math.round(x * 100) / 100)
 
-function update(svg: string, kind: string, title: string, fresh: number[]) {
+function update(svg: string, kind: string, title: string, fresh: number[], difference: string) {
   const lines = svg.split('\n')
   const i = lines.findIndex((s) => s.includes('>' + title + '</text>') && s.includes('class="game"'))
   const build = kind === 'build-time',
@@ -82,29 +82,19 @@ function update(svg: string, kind: string, title: string, fresh: number[]) {
     const v = rows.map((r) => r[k])
     return fmt(Math.min(...v)) + '–' + fmt(Math.max(...v))
   }
+  const unit = zip ? ' bytes' : ' ms'
+  const ranges = `Roadroller squares span ${span(0)}${unit} and Roadroller+ diamonds span ${span(1)}${unit}.`
   const summary = build
-    ? 'Rustroller mean build times range from ' + span(2) + ' ms across games.'
-    : 'Rustroller ranges from ' +
-      span(2) +
-      (zip ? ' bytes' : ' ms') +
-      ' by default and ' +
-      span(3) +
-      (zip ? ' bytes' : ' ms') +
-      ' with --fast-decode.'
-  const description =
-    (zip ? 'ZIP sizes in bytes' : build ? 'Build times in milliseconds' : 'Chrome decode times in milliseconds') +
-    ' for ' +
-    rows.length +
-    ' Js13kGames entries. ' +
-    summary +
-    ' Roadroller uses squares and Roadroller+ uses diamonds. ' +
-    (build
-      ? 'Rings show the mean of the two five-run medians.'
-      : 'Filled circles show default Rustroller and open circles show fast decoding.')
-  const result = lines
-    .join('\n')
-    .replace(/<desc id="desc">.*?<\/desc>/, '<desc id="desc">' + description + '</desc>')
-    .replace(/ They differed by [\d,]+ ms on average\./, '')
+    ? `Rustroller rings show the mean of the five-run medians with and without --fast-decode, ranging from ${span(2)} ms. The two modes differ by ${difference} ms on average.`
+    : `Rustroller ranges from ${span(2)}${unit} by default (filled circles) and ${span(3)}${unit} with --fast-decode (open circles).`
+  const metric = zip ? 'ZIP sizes in bytes' : build ? 'Build times in milliseconds' : 'Chrome decode times in milliseconds'
+  const description = `${metric} for ${rows.length} Js13kGames entries. ${ranges} ${summary} The lowest value in each row is bold.`
+  let result = lines.join('\n').replace(/<desc id="desc">.*?<\/desc>/, `<desc id="desc">${description}</desc>`)
+  if (build) {
+    const footnote = ` They differed by ${difference} ms on average.`
+    result = result.replace(/(<\/tspan>\.)(?: They differed by [\d,]+ ms on average\.)?(?=<\/text>)/, '$1' + footnote)
+    assert(result.includes(footnote), 'Missing build-time footnote')
+  }
   assert(result.includes(description), 'Missing chart description')
   return { result, description }
 }
@@ -167,6 +157,22 @@ export async function updateCharts(inputs: string[]) {
       fixtures.map(({ id, hash }) => [id, hash])
     )
   }
+  // Keep the timer's nanosecond precision for partial chart refreshes.
+  const buildChart = 'benchmark/build-time.svg'
+  const metadata = /<metadata id="build-differences-ns">(.*?)<\/metadata>/
+  const previous = after[buildChart].match(metadata)
+  const differences: Record<string, number> = previous ? JSON.parse(previous[1]) : {}
+  for (const id of ids) {
+    const ms = Math.abs(regular.results[id].ms - fast.results[id].ms)
+    differences[id] = Math.round(ms * 1e6)
+  }
+  const sum = benchmarkIds.reduce((total, id) => total + differences[id], 0)
+  assert(Number.isFinite(sum), 'Refresh all games to initialize build-time differences')
+  const difference = fmt(Math.round(sum / benchmarkIds.length / 1e6))
+  const saved = `<metadata id="build-differences-ns">${JSON.stringify(differences)}</metadata>`
+  after[buildChart] = previous
+    ? after[buildChart].replace(metadata, saved)
+    : after[buildChart].replace('<style>', saved + '\n  <style>')
   for (const { id, title } of fixtures) {
     const a = regular.results[id],
       b = fast.results[id]
@@ -174,7 +180,7 @@ export async function updateCharts(inputs: string[]) {
     const data = [[a.zipBytes, b.zipBytes], [Math.round((a.ms + b.ms) / 2)], decode]
     for (const [i, kind] of charts.entries()) {
       const name = 'benchmark/' + kind + '.svg'
-      const { result, description } = update(after[name], kind, title, data[i])
+      const { result, description } = update(after[name], kind, title, data[i], difference)
       after[name] = result
       const links = after['README.md']
         .split('\n')

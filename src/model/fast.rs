@@ -196,7 +196,7 @@ fn compact_mixing_matches_independent_predictions() {
             input.push((random >> 25) as u8);
         }
     }
-    let mut base = CompressionParams { lag3_pairs: false, ..CompressionParams::initial_search(1) };
+    let mut base = CompressionParams { lag3_pairs: false, ..CompressionParams::initial_search(32) };
     base.init_contexts();
     base.resolve().unwrap();
     let mut predictor = Predictor::default();
@@ -236,7 +236,7 @@ fn compact_mixing_matches_independent_predictions() {
         lag3_pairs: false,
         word_model: false,
         transition_selectors: vec![1, 28, 1],
-        ..CompressionParams::initial_search(1)
+        ..CompressionParams::initial_search(32)
     };
     p.sparse_selectors.extend([63, 127, 255, 511, 1023]);
     p.resolve().unwrap();

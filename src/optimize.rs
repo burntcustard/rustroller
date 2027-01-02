@@ -230,15 +230,15 @@ fn variations(phase: Phase, base: &CompressionParams) -> Vec<CompressionParams> 
     }
 }
 
-fn resolve_candidate(params: &mut CompressionParams, source_len: usize) -> Result<(), String> {
+fn resolve_candidate(params: &mut CompressionParams) -> Result<(), String> {
     params.context_bits = 0;
-    params.resolve_for_input(source_len)?;
+    params.resolve()?;
     // The 12-selector families can cross a power-of-two boundary. Drop
     // a weak sparse history only if every other column gains a bit.
     let mut fewer = params.clone();
     fewer.sparse_selectors.remove(8);
     fewer.context_bits = 0;
-    fewer.resolve_for_input(source_len)?;
+    fewer.resolve()?;
     if fewer.context_bits > params.context_bits {
         *params = fewer;
     }
@@ -389,12 +389,7 @@ pub(crate) fn mixer_trials(
 
 // Measure how much ten words save on the normalized source. Start every
 // search with a few layouts from the same families used in later rounds.
-fn opening(
-    initial: &CompressionParams,
-    source_len: usize,
-    plain: &Prepared,
-    short: &Prepared,
-) -> Result<Vec<CompressionParams>, String> {
+fn opening(initial: &CompressionParams, plain: &Prepared, short: &Prepared) -> Result<Vec<CompressionParams>, String> {
     let len = plain.code.len() as u64;
     let saved = len.saturating_sub(short.code.len() as u64);
 
@@ -417,7 +412,7 @@ fn opening(
             params.num_abbreviations = n;
             params.dynamic_models = u8::from(quotes);
             params.set_transitions(keys.iter().copied().chain([0]).collect());
-            resolve_candidate(&mut params, source_len)?;
+            resolve_candidate(&mut params)?;
             Ok(params)
         })
         .collect()
@@ -473,7 +468,8 @@ pub(crate) fn refine_fast(page: &Page<'_>, choices: &[Finalist], threads: usize)
         }
     }
     let mut single;
-    let base = if lead.params.transition_selectors.len() > 1 {
+    let converted = lead.params.transition_selectors.len() > 1;
+    let base = if converted {
         single = lead.params.clone();
         single.set_transitions(vec![0]);
         &single
@@ -489,6 +485,10 @@ pub(crate) fn refine_fast(page: &Page<'_>, choices: &[Finalist], threads: usize)
         HISTORIES.iter().copied().map(u32::from).filter(|v| !base.sparse_selectors.contains(v)).take(count).collect();
     union.sparse_selectors.extend_from_slice(&pool);
     let f = Predictor::default().features(&union, lead.input.code.as_bytes(), threads)?;
+    // Converting the leader to one transition key rescales its learning
+    // rates, so its masses no longer describe the converted base.
+    let remixed = converted.then(|| f.mix(base));
+    let masses = remixed.as_ref().unwrap_or(&lead.masses);
     // The selector order is already optimized, so the four shortest
     // histories may be anywhere in the list.
     let mut slots: Vec<_> = (0..base.sparse_selectors.len()).filter(|&i| base.sparse_selectors[i] > 3).collect();
@@ -501,7 +501,7 @@ pub(crate) fn refine_fast(page: &Page<'_>, choices: &[Finalist], threads: usize)
     let new: Vec<_> = pool.iter().map(|&v| Column::context(v as u16)).collect();
     let mut combined = Vec::new();
     let (mut extra, swaps) = mixer_trials_with(base, &lead.input, &f, threads, 1..17, 3, |n| {
-        let ranked = f.substitutions(base, &lead.masses, &old, &new, n)?;
+        let ranked = f.substitutions(base, masses, &old, &new, n)?;
         combined = combinations::shortlist(&ranked, 4);
         Ok(ranked.into_iter().filter_map(|(_, change)| (change.0 < original).then_some(change)).collect::<Vec<_>>())
     })?;
@@ -616,8 +616,7 @@ pub fn discover(html: &Page<'_>, mut best: CompressionParams, threads: usize) ->
         features
     }
 
-    let layouts =
-        opening(&best, html.source.len(), prepare(&proposal(&best, 0, 1))?, prepare(&proposal(&best, 10, 1))?)?;
+    let layouts = opening(&best, prepare(&proposal(&best, 0, 1))?, prepare(&proposal(&best, 10, 1))?)?;
     let exact = |base: &CompressionParams, input: &Prepared, workers| {
         let f = compute(&predictors, base, input, workers)?;
         let mut params = base.clone();
@@ -708,7 +707,7 @@ pub fn discover(html: &Page<'_>, mut best: CompressionParams, threads: usize) ->
         candidates.retain(|p| p.num_abbreviations > 0);
     }
     for params in &mut candidates {
-        resolve_candidate(params, html.source.len())?;
+        resolve_candidate(params)?;
     }
     // Opening layouts and proposals depend only on the input. Divide workers
     // evenly among proposals and use the remainder for the opening layouts.
@@ -727,7 +726,7 @@ pub fn discover(html: &Page<'_>, mut best: CompressionParams, threads: usize) ->
         let mut candidates = variations(phase, &ranked.lock().unwrap()[0].1.params);
         if phase == Contexts {
             for params in &mut candidates {
-                resolve_candidate(params, html.source.len())?;
+                resolve_candidate(params)?;
             }
         }
         if phase == Predictors && large {
@@ -786,7 +785,7 @@ pub fn discover(html: &Page<'_>, mut best: CompressionParams, threads: usize) ->
 
 #[test]
 fn context_families_recheck_memory() {
-    for limit in [1, 128, 250, 256, 500, 512, 1024, 2048, 4096] {
+    for limit in [32, 64, 128, 256, 512, 1024, 2048] {
         let initial = CompressionParams::initial_search(limit);
         let base = variations(Phase::Proposals, &initial).remove(0);
         let mut seen = std::collections::HashSet::new();
@@ -794,42 +793,10 @@ fn context_families_recheck_memory() {
             let selectors = &params.sparse_selectors;
             assert!(selectors.windows(2).all(|w| w[0] < w[1]));
             assert_eq!(selectors.len(), 12);
-            if limit >= 256 {
-                // At 500 MB dropping a selector only gains a bit on longer
-                // scripts. At 256 and 500 MB the full layout keeps the cache.
-                resolve_candidate(&mut params, 1 << 17).unwrap();
-                assert_eq!(params.compact_table(), limit >= 512);
-                let bits = match limit {
-                    4096 => 26,
-                    2048 => 24,
-                    1024 => 23,
-                    _ => 22,
-                };
-                assert_eq!((params.sparse_selectors.len(), params.context_bits), (12, bits));
-                assert!(params.context_bytes() <= u64::from(limit) * 1_000_000);
-            }
-            if limit >= 512 {
-                params.resolve_for_input((1 << 17) + 1).unwrap();
-            } else {
-                resolve_candidate(&mut params, (1 << 17) + 1).unwrap();
-            }
-            assert!(!params.compact_table());
-            let width = (params.sparse_selectors.len(), params.context_bits);
-            match limit {
-                250 => assert_eq!(width, (11, 22)),
-                256 => assert_eq!(width, (12, 22)),
-                500 => assert_eq!(width, (11, 23)),
-                512 => assert_eq!(width, (12, 23)),
-                1024 => assert_eq!(width, (12, 24)),
-                2048 | 4096 => assert_eq!(width, (12, 25)),
-                _ => {}
-            }
-            assert!(params.context_bytes() <= u64::from(limit) * 1_000_000);
-            if limit == 4096 {
-                params.resolve_for_input(1 << 17).unwrap();
-                assert_eq!(params.context_bits, 26);
-                assert!(params.compact_table());
-            }
+            resolve_candidate(&mut params).unwrap();
+            assert_eq!(params.sparse_selectors.len(), 12);
+            assert_eq!(params.context_bits, 14 + limit.ilog2() as u8);
+            assert!(params.table_bytes() <= crate::params::MAX_ARRAY_BYTES);
             assert!(seen.insert(params));
         }
         assert_eq!(seen.len(), 1 + 8 * FAMILIES.len());
@@ -842,11 +809,11 @@ fn predictor_unions_preserve_every_mix() {
     let program = Program::new(&source, true).unwrap();
     let mut predictor = Predictor::default();
     for n in [0, 10] {
-        let mut base = CompressionParams::initial_search(1);
+        let mut base = CompressionParams::initial_search(32);
         base.lag3_pairs = false;
         base.num_abbreviations = n;
         base.transition_selectors.push(0);
-        resolve_candidate(&mut base, source.len()).unwrap();
+        resolve_candidate(&mut base).unwrap();
         let trials = variations(Phase::Predictors, &base);
         let groups = prediction_groups(&trials);
         assert_eq!(groups.len(), 5);
@@ -868,14 +835,26 @@ fn predictor_unions_preserve_every_mix() {
     // Rebuild all of its refinements without the extra prediction columns.
     let html = format!("<script>{source}</script>");
     let page = Page::parse_inline(&html).unwrap();
-    let mut params = proposal(&CompressionParams::initial_search(1), 10, 1);
+    let mut params = proposal(&CompressionParams::initial_search(32), 10, 1);
     params.transition_selectors.push(0);
-    resolve_candidate(&mut params, source.len()).unwrap();
+    resolve_candidate(&mut params).unwrap();
     assert!(params.context_selectors.is_empty());
     let input = program.abbreviate(10, &[]);
     let features = predictor.features(&params, input.code.as_bytes(), 1).unwrap();
     let lead = Finalist { masses: features.mix(&params), quotes: features.quotes, params, input };
+    // A multi-key leader must rank the same substitutions as its single-key
+    // equivalent, even though the original prediction errors are different.
+    let mut multi = lead.params.clone();
+    multi.set_transitions(vec![0, 1]);
+    let masses = predictor.features(&multi, lead.input.code.as_bytes(), 1).unwrap().mix(&multi);
+    assert_ne!(masses, lead.masses);
+    let converted = Finalist { params: multi, masses, quotes: lead.quotes.clone(), input: lead.input.clone() };
+    let from_multi = refine_fast(&page, &[converted], 2).unwrap();
     let trials = refine_fast(&page, &[lead], 2).unwrap();
+    assert_eq!(from_multi.len(), trials.len());
+    for (a, b) in from_multi.iter().zip(&trials) {
+        assert_eq!(a.params, b.params);
+    }
     assert_eq!(trials.len(), 12);
     for trial in trials {
         let own = predictor.features(&trial.params, trial.input.code.as_bytes(), 1).unwrap();

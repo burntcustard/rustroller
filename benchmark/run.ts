@@ -22,15 +22,15 @@ const { values, positionals } = parseArgs({
 
 if (values.help) {
   console.log(`Usage: npm run benchmark -- [${benchmarkIds.join(' ')}] [-O1 | -O2 | -OO] [--runs N]
-  [--threads 8] [-m MB | --memory MB] [-f [B] | --fast-decode [B]] [--browser]
+  [--threads 8] [-m MiB | --memory MiB] [-f [B] | --fast-decode [B]] [--browser]
   [--save NAME] [--compare NAME]
 Or: npm run benchmark -- [inputs...] --update-charts (five runs per mode in Chromium)
 
 The default is three runs for -O1 and one for -O2 or -OO.
 The benchmark stops each -OO search after five minutes.
 The aliases -01 and -02 also work.
-Use --fast-decode to choose the decoder and memory budget for a ZIP target in bytes (default 13,312).
-With -m, --fast-decode forces the fast decoder at that budget. Regular builds default to 1,024 MB.
+Use --fast-decode to choose the decoder and memory target for a ZIP target in bytes (default 13,312).
+With -m, --fast-decode forces the fast decoder at that target. Regular builds default to 512 MiB.
 Repeated -O1 builds must match. Timed searches use the output nearest the median build time.
 Inputs are downloaded once to target/fixtures/. Snapshots stay in target/benchmark/.`)
   process.exit(0)
@@ -97,7 +97,7 @@ async function trial(test: Input, optimization: string) {
   } else {
     assert.equal(stats.candidates, 1, test.title + ' unexpected candidate count')
   }
-  const output = decoder.auto ? { ...build.output, fastDecode: stats.fastDecode, memoryMB: stats.memoryMB } : build.output
+  const output = decoder.auto ? { ...build.output, fastDecode: stats.fastDecode, memoryMiB: stats.memoryMiB } : build.output
   return { ...build, output, choice: decoder.report(stats) }
 }
 
@@ -145,15 +145,15 @@ function signed(n: number) {
 }
 
 function average(data: Results) {
-  const value = (key: 'zipBytes' | 'ms' | 'contextBytes') => mean(cases.map(c => data[c.id][key]))
-  return { zipBytes: value('zipBytes'), ms: value('ms'), contextBytes: value('contextBytes') }
+  const value = (key: 'zipBytes' | 'ms' | 'tableBytes') => mean(cases.map(c => data[c.id][key]))
+  return { zipBytes: value('zipBytes'), ms: value('ms'), tableBytes: value('tableBytes') }
 }
 
 function report(title: string, id?: string) {
   const row = id ? results[id] : average(results)
   const old = before && (id ? before[id] : average(before))
   const wholeBytes = (n: number) => Number(n.toFixed(0))
-  const megabytes = (bytes: number) => id ? bytes / 1e6 : Number((bytes / 1e6).toFixed(1))
+  const mib = (bytes: number) => Number((bytes / 2 ** 20).toFixed(2))
   let output = ''
   if (before && id) {
     const { htmlHash, zipHash } = before[id]
@@ -161,11 +161,11 @@ function report(title: string, id?: string) {
   }
   return {
     input: title, 'ZIP bytes': wholeBytes(row.zipBytes), 'median ms': Math.round(row.ms),
-    'context MB': megabytes(row.contextBytes),
+    'table MiB': mib(row.tableBytes),
     ...old && {
       'Δ bytes': signed(wholeBytes(row.zipBytes - old.zipBytes)),
       'Δ time': signed(Number(((row.ms / old.ms - 1) * 100).toFixed(1))) + '%',
-      'Δ MB': signed(megabytes(row.contextBytes - old.contextBytes)),
+      'Δ MiB': signed(mib(row.tableBytes - old.tableBytes)),
       output
     }
   }

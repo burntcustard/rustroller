@@ -26,7 +26,7 @@ function reset() {
   download.removeAttribute('href')
   download.ariaDisabled = 'true'
   message.textContent = error.textContent = ''
-  memory.placeholder = fastDecode.checked ? 'Auto' : '1024'
+  memory.placeholder = fastDecode.checked ? 'Auto' : '512'
   zipLimit.parentElement!.hidden = !fastDecode.checked
   zipLimit.placeholder = memory.value ? 'None' : '13312'
   reuse.disabled = !!worker || !lastParams || params.value === lastParams
@@ -83,7 +83,7 @@ function start() {
     download.ariaDisabled = 'false'
     const mode = data.fastDecode ? 'Fast' : 'Regular'
     message.textContent = 'ZIP: ' + size(data.zip.size) + '\n' + mode + ' decoder, ' +
-      data.memoryMB.toLocaleString('en-GB') + ' MB budget\nPacked in ' + elapsed()
+      data.memoryMiB.toLocaleString('en-GB') + ' MiB target\nPacked in ' + elapsed()
     if (data.zipLimit !== null && data.zip.size > data.zipLimit) {
       const warning = document.createElement('strong')
       warning.textContent = '\n' + size(data.zip.size - data.zipLimit) + ' over the ZIP target'
@@ -93,7 +93,7 @@ function start() {
   }
   job.postMessage({
     html: input.value,
-    memoryMB: memory.valueAsNumber || undefined,
+    memoryMiB: memory.valueAsNumber || undefined,
     fastDecode: fastDecode.checked,
     zipLimit: fastDecode.checked && zipLimit.value ? zipLimit.valueAsNumber : undefined,
     params: params.value

@@ -87,7 +87,7 @@ try {
   const html = '<body>' + scriptTag
   writeFileSync(join(cwd, 'index.html'), html)
 
-  const pack = (input: string, memory = 1, ...flags: string[]) => {
+  const pack = (input: string, memory = 32, ...flags: string[]) => {
     writeFileSync(join(cwd, 'input.js'), input)
     return readScript(html, execFileSync(exe, ['index.html', '--memory=' + memory, ...flags], { cwd, stdio: 'pipe' }))
   }
@@ -145,14 +145,14 @@ try {
   ] as const) {
     writeParams(params)
     validate(name, input, pack(input))
-    validate('fast ' + name, input, pack(input, 1, '--fast-decode'))
+    validate('fast ' + name, input, pack(input, 32, '--fast-decode'))
   }
 
   // Sixteen 23-bit columns of 32-bit cells fill exactly 512 MiB.
   // The byte successor needs 256 more cells. Only the mapped layout
   // with a seventeenth column must also reserve an empty block.
   for (const [columns, memory, length] of [
-    [16, 537, '524289<<8'], [17, 571, 17 * 2 ** 23 + 256 + 64]
+    [16, 512, '524289<<8'], [17, 544, 17 * 2 ** 23 + 256 + 64]
   ] as const) {
     const sparseSelectors = Array.from({ length: columns - 1 }, (_, i) => i)
     writeParams({ byteSuccessor: true, modelMaxCount: 64, sparseSelectors })
@@ -198,12 +198,10 @@ try {
       validate('custom ' + format + ' ' + start, input, pack(input))
       validate('fast ' + format + ' ' + start, input, pack(input, 1024, '--fast-decode'))
       if (start === 27) {
-        // The successor prefix fills one 22-bit column at 512 MB. Wider
-        // layouts pad it to a full column, up to the signed shift limit.
+        // These models use the compact layout, one bit wider per
+        // doubling from 256 MiB. The successor prefix pads to a column.
         for (const [memory, length] of [
-          [512, '14e7'], [1006, '14e7'], [1007, '27e7'], [1024, '27e7'],
-          [2013, '27e7'], [2014, '53e7'], [2048, '53e7'], [4026, '53e7'],
-          [4027, '31<<26'], [4096, '31<<26']
+          [256, '131e6'], [512, '27e7'], [1024, '53e7'], [2048, '31<<25']
         ] as const) {
           for (const flags of [[], ['--fast-decode']]) {
             const compact = pack(input, memory, ...flags)
@@ -212,27 +210,27 @@ try {
           }
         }
 
-        // Grow the source past the compact threshold without changing
+        // Grow the source without changing
         // the token stream or the saved compression parameters.
         const large = input.padEnd((1 << 17) + 1)
-        // The 2^22 successor cells span eight columns, one column or
-        // half a column. Only the last budget fits the rounded length.
+        // Source length does not change the chosen width.
         for (const [memory, length] of [
-          [32, '38<<19'], [256, '31<<22'], [511, '61<<22'], [512, '256e6']
+          [32, '38<<19'], [64, '34<<20'], [128, '32<<21'], [256, '131e6'],
+          [512, '27e7'], [1024, '53e7'], [2048, '31<<25']
         ] as const) {
           const direct = pack(large, memory)
           assert(direct.includes(`new Int16Array(${length})`))
           validate('direct ' + memory + ' ' + format, large, direct)
         }
 
-        // Both budgets fit 30 columns of 24-bit contexts. The default's
-        // rounding leaves room for the successors and the reserved block.
-        // The payload and the rest of the decoder must match.
-        const tight = pack(large, 1007)
+        // Both budgets fit 30 columns of 24-bit contexts. The tighter
+        // target leaves no space for padding. The payload and the rest
+        // of the decoder must match.
+        const tight = pack(large, 960)
         const roomy = pack(large, 1024)
-        const allocation = /new Int16Array\((\d+(?:e\d+)?)\)/
-        assert.equal(Number(allocation.exec(tight)?.[1]), 30 * 2 ** 24 + 2 ** 22 + 64)
-        assert.equal(Number(allocation.exec(roomy)?.[1]), 510_000_000)
+        const allocation = /new Int16Array\(([\de<]+)\)/
+        assert.equal(allocation.exec(tight)?.[1], '31<<24')
+        assert.equal(allocation.exec(roomy)?.[1], '53e7')
         assert.equal(tight.replace(allocation, ''), roomy.replace(allocation, ''))
         validate('tight ' + format, large, tight)
         validate('roomy ' + format, large, roomy)
@@ -270,7 +268,7 @@ try {
   writeFileSync(join(cwd, 'index.html'), game.html)
   writeFileSync(join(cwd, 'input.js'), game.source)
   copyFileSync(join(root, 'benchmark', game.id, 'optimized.json'), join(cwd, 'rustroller.json'))
-  const rebuild = spawnSync(exe, ['index.html', '--memory=1024', '--scores=scores.json'], { cwd })
+  const rebuild = spawnSync(exe, ['index.html', '--memory=512', '--scores=scores.json'], { cwd })
   assert.equal(rebuild.status, 0, rebuild.stderr.toString())
   const stats = JSON.parse(rebuild.stderr.toString())
   assert.equal(stats.probes, 0)
@@ -284,7 +282,7 @@ try {
   assert.deepEqual(scores.sizes, [zip.length])
   assert.deepEqual(scores.release.sizes, scores.sizes)
 
-  const fast = execFileSync(exe, ['--fast-decode', '--memory=1024', 'index.html'], { cwd, stdio: 'pipe' })
+  const fast = execFileSync(exe, ['--fast-decode', '--memory=512', 'index.html'], { cwd, stdio: 'pipe' })
   assert(!fast.equals(packed))
   assert.deepEqual(readPage(readFileSync(join(cwd, 'packed.zip'))), fast)
   validate('fast ' + game.id, game.source, readScript(game.html, fast))

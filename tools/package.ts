@@ -142,7 +142,7 @@ try {
     'benchmark/unicorn-mining-co/optimized.json', 'benchmark/unicorn-mining-co/optimized-fast.json',
     'benchmark/zip-size.svg', 'benchmark/build-time.svg', 'benchmark/decode-time.svg',
     'benchmark/memory.svg',
-    'vendor/zopfli/README.md', 'vendor/zopfli/CONTRIBUTORS', 'vendor/zopfli/COPYING', 'vendor/zopfli/NOTICE'
+    'crates/zopfli/README.md', 'crates/zopfli/CONTRIBUTORS', 'crates/zopfli/COPYING', 'crates/zopfli/NOTICE'
   ]) {
     const destination = join(stage, file)
     mkdirSync(dirname(destination), { recursive: true })

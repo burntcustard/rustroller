@@ -1,5 +1,7 @@
 # Widening predictor columns earlier
 
+This experiment used decimal MB for prediction cells. The current `--memory` option targets the entire prediction array in MiB.
+
 At 512 MB the [experimental patch](wider-columns.patch) reduced the six fast ZIPs by 43 bytes in total and the regular ZIPs by 39 bytes. Every game decoded more slowly and used more peak renderer memory with both decoders. We kept the existing 512 MB behaviour.
 
 The patch tries 23 bits per column as soon as direct indexing and the successor column fit. At 512 MB a fresh search can drop one selector to make room. Prediction memory rose from 260 to 500 MB. The fast decoder at 768 and 896 MB produced the same six ZIP hashes as the existing 1,024 MB builds. The change shifts a threshold without adding a new result between those budgets.
@@ -28,7 +30,7 @@ Changes below are wider minus current. Negative ZIP values mean smaller files.
 
 ## Reproduction
 
-Use a disposable copy of the project. Run both commands before and after applying the patch with `git apply benchmark/experiments/wider-columns.patch` from the root.
+Use a disposable copy checked out at `91699d8419d6f6e768c70e357b328a95a734d0a4`. Run both commands before and after applying the patch with `git apply benchmark/experiments/wider-columns.patch` from the root.
 
 ```sh
 npm run benchmark -- --runs 5 --threads 0 --browser -f -m 512

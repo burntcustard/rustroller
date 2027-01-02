@@ -18,11 +18,11 @@ Calculate medians, averages and differences at full precision, then round each f
 
 Use these terms consistently in the UI, CLI help, documentation and code comments.
 
-- **Build options** (`BuildOptions`) are controls the user sets for a build, such as the decoder memory limit or the number of compression threads.
+- **Build options** (`BuildOptions`) are controls the user sets for a build, such as the decoder memory target or the number of compression threads.
 - **Compression parameters** (`CompressionParams`) are values Rustroller tunes automatically, such as learning rates and context selectors. The CLI and npm API save them in `rustroller.json` for faster rebuilds.
 - **Build result** (`BuildResult`) contains the packed HTML and ZIP. In Rust, pass `result.params` back through `options.params` to reuse the chosen compression parameters.
 - Use **Roadroller** for [Kang Seonghoon’s original project](https://github.com/lifthrasiir/roadroller) and **Roadroller+** for [the version built for Js13kGames 2026](https://github.com/burntcustard/roadroller/tree/85f46f296b122648d997a7c015306164153916d0).
-- Use **options** and **parameters** when the context is clear. Use `BuildOptions` and `BuildResult` in both Rust and TypeScript. Name values `options`, `result` and `params`. Keep the per-build memory limit and derived context width out of `rustroller.json`.
+- Use **options** and **parameters** when the context is clear. Use `BuildOptions` and `BuildResult` in both Rust and TypeScript. Name values `options`, `result` and `params`. Keep the per-build memory target and derived context width out of `rustroller.json`.
 
 ## Design choices
 
@@ -37,7 +37,7 @@ Use these terms consistently in the UI, CLI help, documentation and code comment
 ## Code that must stay in sync
 
 - On success, `npm/index.ts` expects HTML on stdout and one JSON summary on stderr. Keep CLI help and README options aligned.
-- Keep `model.rs` and `rans.rs` bit-for-bit consistent with the decoder in `render.rs`, including selector order and rounding. If the payload alphabet or delimiters change, check that `vendor/zopfli/src/deflate.rs` still recognises the payload.
+- Keep `model.rs` and `rans.rs` bit-for-bit consistent with the decoder in `render.rs`, including selector order and rounding. If the payload alphabet or delimiters change, check that `crates/zopfli/src/deflate.rs` still recognises the payload.
 - When changing compression parameters, review `CompressionParams::can_reuse`. Check that shared predictions give the same result as computing them from scratch.
 - Use estimates to choose trials. Compare complete ZIPs to choose the winner. For a fixed set of trials, thread count must not affect the result.
 - Drive exploration by candidate count. Keep `-OO` running until stopped, then return the smallest verified ZIP. The five-minute cutoff belongs in the benchmark runner.
@@ -70,5 +70,5 @@ npm run benchmark -- --runs 5 --threads 0 --browser --compare before
 - Keep the SVGs 1,216 px wide with 24 px margins. Match header and legend positions across the Js13kGames charts. Use consistent text colors and grid lines, 38 px titles, 24 px legends, 20 px subtitles and axis titles, and 18 px labels. Preview the charts together at README width.
 - Keep the Unicorn Mining Co time axis linear with labeled gaps for long intervals without data. Give every visible second the same width.
 - Keep separate Js13kGames charts in `benchmark/zip-size.svg`, `benchmark/build-time.svg` and `benchmark/decode-time.svg`. Show ZIP sizes in bytes and both times in milliseconds.
-- For `benchmark/memory.svg`, halve the context budget from 4,096 to 32 MB. At each setting, use fresh `-O1` builds and average the medians across all six inputs for decode time, peak renderer memory and ZIP size difference in bytes from the 1,024 MB default.
+- For `benchmark/memory.svg`, halve the decoder memory target from 2,048 to 32 MiB. At each setting, use fresh `-O1` builds and average the medians across all six inputs for decode time, peak renderer memory and ZIP size difference in bytes from the 512 MiB default.
 - Use the same markers in every plot and legend so readers can distinguish tools without color. Use blue squares for Roadroller (`#415aa6`), yellow diamonds for Roadroller+ (`#EECC33`) and orange circles for Rustroller (`#D34516`), in that order.

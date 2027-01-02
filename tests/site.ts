@@ -50,11 +50,15 @@ try {
 
   const html = '<button onclick="this.textContent=answer">Go</button><script>const answer="🚀"</script>'
   await input.fill(html)
-  await memory.fill('16')
+  for (const value of ['31', '2049']) {
+    await memory.fill(value)
+    assert.equal(await memory.evaluate((field: HTMLInputElement) => field.checkValidity()), false)
+  }
+  await memory.fill('32')
   assert.equal(await fastDecode.isChecked(), false)
   assert.equal(await zipLimit.isVisible(), false)
   const zip = await packAndDownload()
-  assert.match(await status.innerText(), /Regular decoder, 16 MB budget/)
+  assert.match(await status.innerText(), /Regular decoder, 32 MiB target/)
   const game = await browser.newPage({ offline: true })
 
   async function checkButton(bytes: Buffer) {
@@ -77,7 +81,7 @@ try {
   assert.equal(await zipLimit.getAttribute('placeholder'), '13312')
   assert.equal(await download.getAttribute('href'), null)
   const fastZip = await packAndDownload()
-  assert.match(await status.innerText(), /Fast decoder, 32 MB budget/)
+  assert.match(await status.innerText(), /Fast decoder, 32 MiB target/)
   assert.notDeepEqual(fastZip, defaultZip)
   await checkButton(fastZip)
   assert.equal(await params.inputValue(), generated)
@@ -90,16 +94,16 @@ try {
   await zipLimit.fill(String(fixedZip.length - 1))
   assert.equal(await download.getAttribute('href'), null)
   assert.deepEqual(await packAndDownload(), fixedZip)
-  assert.match(await status.innerText(), /Fast decoder, 256 MB budget/)
+  assert.match(await status.innerText(), /Fast decoder, 256 MiB target/)
   assert.match(await status.innerText(), /1 byte over the ZIP target/)
   await fastDecode.uncheck()
   assert.equal(await zipLimit.isVisible(), false)
-  assert.equal(await memory.getAttribute('placeholder'), '1024')
+  assert.equal(await memory.getAttribute('placeholder'), '512')
   assert.equal(await memory.inputValue(), '256')
   await memory.fill('')
   assert.deepEqual(await packAndDownload(), defaultZip)
   assert.doesNotMatch(await status.innerText(), /over the ZIP target/)
-  await memory.fill('16')
+  await memory.fill('32')
   assert.deepEqual(await packAndDownload(), zip)
 
   await dropHtml('<!doctype html>\n' + html + '\n')
@@ -129,7 +133,7 @@ try {
   // Opening the source file directly uses the local worker bundle.
   await page.goto(pathToFileURL(join(import.meta.dirname, '../site/index.html')).href)
   await dropHtml(html)
-  await memory.fill('16')
+  await memory.fill('32')
   assert.deepEqual(await packAndDownload(), zip)
   assert.equal(await page.locator('#version').innerText(), version)
 } finally {

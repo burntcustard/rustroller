@@ -62,13 +62,13 @@ pub(super) fn grouped(
     let Some(words) = program.group_dictionary() else { return Ok(Vec::new()) };
     let contexts = contexts(&proposal(initial, 0, 1));
     let mut base = model(&predictors(&contexts[22])[3], &words);
-    resolve_candidate(&mut base, page.source.len())?;
+    resolve_candidate(&mut base)?;
     // Preserve the decoder's predictor order when changing the histories.
     let input = program.abbreviate(words.len(), &words);
     let mut ordered = base.clone();
     reorder(page, &input, quotes, &mut ordered, &base, true)?;
     let mut trial = layout(&ordered);
-    resolve_candidate(&mut trial, page.source.len())?;
+    resolve_candidate(&mut trial)?;
     Ok(orders(&trial, program))
 }
 

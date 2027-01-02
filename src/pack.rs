@@ -1,5 +1,5 @@
 use crate::{
-    CompressionParams, DEFAULT_MEMORY_MB,
+    CompressionParams, DEFAULT_MEMORY_MIB, MIN_MEMORY_MIB,
     archive::archive,
     html::{Execution, Page},
     model::{MixerTables, Predictor},
@@ -37,14 +37,14 @@ pub struct BuildOptions {
     /// Reuse saved compression parameters or search for them when omitted.
     pub params: Option<CompressionParams>,
     /// Choose a decoder and budget for faster decoding. An explicit memory
-    /// budget forces the fast decoder at that budget.
+    /// budget forces the fast decoder at that target.
     pub fast_decode: bool,
     /// Target size of the complete ZIP in bytes. Setting a target enables
     /// fast decoding. Automatic selection defaults to 13,312 bytes.
     pub zip_limit: Option<usize>,
-    /// Budget for prediction cells in decimal MB (default 1024).
-    /// Successor storage and padding can make the decoder's array larger.
-    pub max_memory_mb: Option<u32>,
+    /// Target for the whole prediction array in binary MiB (default 512),
+    /// including successor storage and padding. Must be 32..=2048.
+    pub max_memory_mib: Option<u32>,
     /// Maximum worker threads. Zero selects based on available CPUs.
     pub threads: usize,
 }
@@ -52,7 +52,7 @@ pub struct BuildOptions {
 impl BuildOptions {
     /// The effective ZIP target. Fixed budgets have no implicit size limit.
     pub fn zip_target(&self) -> Option<usize> {
-        self.zip_limit.or_else(|| (self.fast_decode && self.max_memory_mb.is_none()).then_some(13_312))
+        self.zip_limit.or_else(|| (self.fast_decode && self.max_memory_mib.is_none()).then_some(13_312))
     }
 }
 
@@ -165,15 +165,19 @@ impl Page<'_> {
         if target == Some(0) {
             return Err("expected a positive ZIP limit".into());
         }
-        let auto = target.filter(|_| options.max_memory_mb.is_none());
-        let max_memory_mb = options.max_memory_mb.unwrap_or(if auto.is_some() { 32 } else { DEFAULT_MEMORY_MB });
+        if let Some(mib) = options.max_memory_mib {
+            CompressionParams::validate_memory_mib(mib)?;
+        }
+        let auto = target.filter(|_| options.max_memory_mib.is_none());
+        let max_memory_mib =
+            options.max_memory_mib.unwrap_or(if auto.is_some() { MIN_MEMORY_MIB } else { DEFAULT_MEMORY_MIB });
         let fast_decode = options.fast_decode || target.is_some();
         let stopped = || options.optimization != Optimization::Quick && options.stop.load(Ordering::Relaxed);
         if let Some(mut params) = options.params.clone() {
             params.fast_decode = fast_decode;
-            // Recalculate the context width when a rebuild changes the memory budget.
-            if auto.is_some() || max_memory_mb != params.max_memory_mb {
-                params.max_memory_mb = max_memory_mb;
+            // Recalculate the context width when a rebuild changes the memory target.
+            if auto.is_some() || max_memory_mib != params.max_memory_mib {
+                params.max_memory_mib = max_memory_mib;
                 params.context_bits = 0;
             }
             let result = self.rebuild(params, thread_limit)?;
@@ -195,13 +199,13 @@ impl Page<'_> {
             let search = discover(self, initial, thread_limit)?;
             self.opening(search, thread_limit)
         };
-        let mut result = opening(max_memory_mb, fast_decode)?;
+        let mut result = opening(max_memory_mib, fast_decode)?;
         if let Some(limit) = auto {
             result = self.choose_decoder(result, limit, thread_limit, stopped)?;
             // A model tuned for a tiny table can miss a target that the
             // ordinary search meets. Give that search a chance before warning.
             if result.zip.len() > limit && !stopped() {
-                let regular = opening(DEFAULT_MEMORY_MB, false)?;
+                let regular = opening(DEFAULT_MEMORY_MIB, false)?;
                 let alternative = self.choose_decoder(regular, limit, thread_limit, stopped)?;
                 if alternative.zip.len() < result.zip.len() {
                     result = alternative;
@@ -260,7 +264,7 @@ impl Page<'_> {
 
     // Score contenders with the same parse search used for saved parameters.
     pub(crate) fn rebuild(&self, mut params: CompressionParams, threads: usize) -> Result<BuildResult, String> {
-        params.resolve_for_input(self.source.len())?;
+        params.resolve()?;
         let input = Program::new(&self.source, params.dynamic_models != 0)?
             .abbreviate(params.num_abbreviations, &params.dictionary_order);
         // While the workers fill predictor columns, use a spare thread to

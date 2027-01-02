@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1216" height="872" viewBox="0 0 1216 872" role="img" aria-labelledby="title desc">
-  <title id="title">ZIP size vs decode time by decoder memory budget</title>
-  <desc id="desc">ZIP size versus decode time for six games on the Ryzen 7 5800X3D. The 1,024 MB default averaged 10,685 bytes and 566 ms. Positions are rounded to the nearest 10 ms and 10 bytes. The shaded line joins discrete -f targets in order. 13,312 bytes (6 fast, 0 regular, 10,863 bytes and 270 ms), default ZIP plus 150 bytes (6 fast, 0 regular, 10,805 bytes and 295 ms), default ZIP plus 100 bytes (6 fast, 0 regular, 10,775 bytes and 329 ms), default ZIP plus 65 bytes (3 fast, 3 regular, 10,746 bytes and 421 ms), default ZIP plus 50 bytes (0 fast, 6 regular, 10,719 bytes and 453 ms), default ZIP plus 15 bytes (0 fast, 6 regular, 10,694 bytes and 528 ms), default ZIP with no additional allowance (0 fast, 6 regular, 10,681 bytes and 614 ms). The 4,096 MB budget is omitted.</desc>
+  <title id="title">ZIP size vs decode time by decoder memory target</title>
+  <desc id="desc">ZIP size versus decode time for six games on the Ryzen 7 5800X3D. The 512 MiB default averages 10,685 B and 566 ms. Automatic --fast-decode ranges from 10,682 B and 603 ms at the tightest target to 10,863 B and 270 ms at the 13,312 B target. Positions are rounded to the nearest 10 ms and 10 B.</desc>
   <style>
     text { font: 18px Arial, Helvetica, sans-serif; fill: #1e2c40; font-variant-numeric: tabular-nums }
     .heading { font-size: 38px; font-weight: bold }
@@ -43,75 +43,76 @@
   <text x="1192" y="51" class="key" text-anchor="end">Automatic <tspan class="flag">-f</tspan></text>
 
   <g text-anchor="middle">
-    <text class="subtitle" x="635" y="84">Fixed memory budget</text>
-    <text class="subtitle" x="868" y="84">Fixed memory budget</text>
+    <text class="subtitle" x="635" y="84">Fixed memory target</text>
+    <text class="subtitle" x="868" y="84">Fixed memory target</text>
     <text class="subtitle" x="1099" y="84">Fastest for ZIP target</text>
   </g>
 
   <path class="grid" d="M120 124V784 M225 124V784 M330 124V784 M435 124V784 M540 124V784 M645 124V784 M750 124V784 M855 124V784 M960 124V784 M1065 124V784 M1170 124V784 M120 124H1170 M120 184H1170 M120 244H1170 M120 304H1170 M120 364H1170 M120 424H1170 M120 484H1170 M120 544H1170 M120 604H1170 M120 664H1170 M120 724H1170 M120 784H1170"/>
   <path class="axes" d="M120 124V784H1170"/>
   <g class="ticks">
-  <text x="120" y="812" text-anchor="middle">200</text>
-  <text x="225" y="812" text-anchor="middle">250</text>
-  <text x="330" y="812" text-anchor="middle">300</text>
-  <text x="435" y="812" text-anchor="middle">350</text>
-  <text x="540" y="812" text-anchor="middle">400</text>
-  <text x="645" y="812" text-anchor="middle">450</text>
-  <text x="750" y="812" text-anchor="middle">500</text>
-  <text x="855" y="812" text-anchor="middle">550</text>
-  <text x="960" y="812" text-anchor="middle">600</text>
-  <text x="1065" y="812" text-anchor="middle">650</text>
-  <text x="1170" y="812" text-anchor="middle">700</text>
-  <text x="107" y="130" text-anchor="end">10,880</text>
-  <text x="107" y="190" text-anchor="end">10,860</text>
-  <text x="107" y="250" text-anchor="end">10,840</text>
-  <text x="107" y="310" text-anchor="end">10,820</text>
-  <text x="107" y="370" text-anchor="end">10,800</text>
-  <text x="107" y="430" text-anchor="end">10,780</text>
-  <text x="107" y="490" text-anchor="end">10,760</text>
-  <text x="107" y="550" text-anchor="end">10,740</text>
-  <text x="107" y="610" text-anchor="end">10,720</text>
-  <text x="107" y="670" text-anchor="end">10,700</text>
-  <text x="107" y="730" text-anchor="end">10,680</text>
-  <text x="107" y="790" text-anchor="end">10,660</text>
+  <text x="120" y="812" text-anchor="middle" class="">200</text>
+  <text x="225" y="812" text-anchor="middle" class="">260</text>
+  <text x="330" y="812" text-anchor="middle" class="">320</text>
+  <text x="435" y="812" text-anchor="middle" class="">380</text>
+  <text x="540" y="812" text-anchor="middle" class="">440</text>
+  <text x="645" y="812" text-anchor="middle" class="">500</text>
+  <text x="750" y="812" text-anchor="middle" class="">560</text>
+  <text x="855" y="812" text-anchor="middle" class="">620</text>
+  <text x="960" y="812" text-anchor="middle" class="">680</text>
+  <text x="1065" y="812" text-anchor="middle" class="">740</text>
+  <text x="1170" y="812" text-anchor="middle" class="">800</text>
+  <text x="107" y="130" text-anchor="end" class="">10,880</text>
+  <text x="107" y="190" text-anchor="end" class="">10,860</text>
+  <text x="107" y="250" text-anchor="end" class="">10,840</text>
+  <text x="107" y="310" text-anchor="end" class="">10,820</text>
+  <text x="107" y="370" text-anchor="end" class="">10,800</text>
+  <text x="107" y="430" text-anchor="end" class="">10,780</text>
+  <text x="107" y="490" text-anchor="end" class="">10,760</text>
+  <text x="107" y="550" text-anchor="end" class="">10,740</text>
+  <text x="107" y="610" text-anchor="end" class="">10,720</text>
+  <text x="107" y="670" text-anchor="end" class="">10,700</text>
+  <text x="107" y="730" text-anchor="end" class="">10,680</text>
+  <text x="107" y="790" text-anchor="end" class="">10,660</text>
   </g>
-  <text class="axis" x="645" y="848">Decode time (ms)</text>
+  <text x="645" y="848" text-anchor="middle" class="axis">Decode time (ms)</text>
   <text class="axis" transform="translate(39 454) rotate(-90)">ZIP size (bytes)</text>
-  <path class="target" d="M267 184L309 364L393 454L582 514L645 604L813 694L981 724"><title>Discrete ZIP targets for -f</title></path>
-  <path class="series" d="M540 334L582 514L645 604L750 634L750 664L897 724L1086 724"/>
-  <path class="series" stroke-dasharray="9 6" d="M267 184L309 334L372 424L456 484L456 514L603 544L792 574"/>
-  <use xlink:href="#rust" x="540" y="334"><title>Rustroller -m 32. 10,811 bytes and 400 ms. Mean peak renderer memory 249 MB.</title></use>
-  <use xlink:href="#shared-regular" x="582" y="514"><title>Rustroller -m 64. 10,755 bytes and 418 ms. Mean peak renderer memory 256 MB. Rustroller -f, default ZIP plus 65 bytes. 3 fast and 3 regular decoders. 10,746 bytes and 421 ms.</title></use>
-  <use xlink:href="#shared-regular" x="645" y="604"><title>Rustroller -m 128. 10,721 bytes and 451 ms. Mean peak renderer memory 291 MB. Rustroller -f, default ZIP plus 50 bytes. 0 fast and 6 regular decoders. 10,719 bytes and 453 ms.</title></use>
-  <use xlink:href="#rust" x="750" y="634"><title>Rustroller -m 256. 10,705 bytes and 497 ms. Mean peak renderer memory 356 MB.</title></use>
-  <use xlink:href="#rust" x="750" y="664"><title>Rustroller -m 512. 10,695 bytes and 499 ms. Mean peak renderer memory 356 MB.</title></use>
-  <use xlink:href="#rust" x="897" y="724"><title>Rustroller -m 1024. 10,685 bytes and 566 ms. Mean peak renderer memory 465 MB.</title></use>
-  <use xlink:href="#rust" x="1086" y="724"><title>Rustroller -m 2048. 10,678 bytes and 655 ms. Mean peak renderer memory 611 MB.</title></use>
-  <use xlink:href="#shared" x="267" y="184"><title>Rustroller -f -m 32. 10,863 bytes and 270 ms. Mean peak renderer memory 247 MB. Rustroller -f, 13,312 bytes. 6 fast and 0 regular decoders. 10,863 bytes and 270 ms.</title></use>
-  <use xlink:href="#fast" x="309" y="334"><title>Rustroller -f -m 64. 10,809 bytes and 286 ms. Mean peak renderer memory 254 MB.</title></use>
-  <use xlink:href="#fast" x="372" y="424"><title>Rustroller -f -m 128. 10,778 bytes and 319 ms. Mean peak renderer memory 290 MB.</title></use>
-  <use xlink:href="#fast" x="456" y="484"><title>Rustroller -f -m 256. 10,760 bytes and 359 ms. Mean peak renderer memory 355 MB.</title></use>
-  <use xlink:href="#fast" x="456" y="514"><title>Rustroller -f -m 512. 10,749 bytes and 365 ms. Mean peak renderer memory 355 MB.</title></use>
-  <use xlink:href="#fast" x="603" y="544"><title>Rustroller -f -m 1024. 10,740 bytes and 430 ms. Mean peak renderer memory 463 MB.</title></use>
-  <use xlink:href="#fast" x="792" y="574"><title>Rustroller -f -m 2048. 10,733 bytes and 522 ms. Mean peak renderer memory 609 MB.</title></use>
-  <use xlink:href="#target" x="309" y="364"><title>Rustroller -f, default ZIP plus 150 bytes. 6 fast and 0 regular decoders. 10,805 bytes and 295 ms.</title></use>
-  <use xlink:href="#target" x="393" y="454"><title>Rustroller -f, default ZIP plus 100 bytes. 6 fast and 0 regular decoders. 10,775 bytes and 329 ms.</title></use>
-  <use xlink:href="#target" x="813" y="694"><title>Rustroller -f, default ZIP plus 15 bytes. 0 fast and 6 regular decoders. 10,694 bytes and 528 ms.</title></use>
-  <use xlink:href="#target" x="981" y="724"><title>Rustroller -f, default ZIP with no additional allowance. 0 fast and 6 regular decoders. 10,681 bytes and 614 ms.</title></use>
+  <path class="target" d="M242.5 184L295 364L347.5 454L487.5 514L557.5 604L680 664L820 724"><title>Discrete ZIP targets for -f</title></path>
+  <path class="series" d="M470 334L505 514L557.5 604L645 694L767.5 724L925 724L1082.5 724"/>
+  <path class="series" stroke-dasharray="9 6" d="M242.5 184L277.5 334L330 424L400 514L505 544L680 574L837.5 544"/>
+  <use xlink:href="#rust" x="470" y="334"><title>Rustroller -m 32. 10,811 B and 401 ms. Mean peak renderer memory 238 MiB.</title></use>
+  <use xlink:href="#rust" x="505" y="514"><title>Rustroller -m 64. 10,755 B and 420 ms. Mean peak renderer memory 244 MiB.</title></use>
+  <use xlink:href="#shared-regular" x="557.5" y="604"><title>Rustroller -m 128. 10,721 B and 451 ms. Mean peak renderer memory 277 MiB. Rustroller -f, default ZIP plus 50 B. 0 fast and 6 regular decoders. 10,719 B and 453 ms.</title></use>
+  <use xlink:href="#rust" x="645" y="694"><title>Rustroller -m 256. 10,694 B and 495 ms. Mean peak renderer memory 339 MiB.</title></use>
+  <use xlink:href="#rust" x="767.5" y="724"><title>Rustroller -m 512. 10,685 B and 566 ms. Mean peak renderer memory 444 MiB.</title></use>
+  <use xlink:href="#rust" x="925" y="724"><title>Rustroller -m 1024. 10,678 B and 659 ms. Mean peak renderer memory 582 MiB.</title></use>
+  <use xlink:href="#rust" x="1082.5" y="724"><title>Rustroller -m 2048. 10,681 B and 750 ms. Mean peak renderer memory 725 MiB.</title></use>
+  <use xlink:href="#shared" x="242.5" y="184"><title>Rustroller -f -m 32. 10,863 B and 270 ms. Mean peak renderer memory 236 MiB. Rustroller -f, 13,312 B. 6 fast and 0 regular decoders. 10,863 B and 270 ms.</title></use>
+  <use xlink:href="#fast" x="277.5" y="334"><title>Rustroller -f -m 64. 10,809 B and 286 ms. Mean peak renderer memory 242 MiB.</title></use>
+  <use xlink:href="#fast" x="330" y="424"><title>Rustroller -f -m 128. 10,778 B and 318 ms. Mean peak renderer memory 276 MiB.</title></use>
+  <use xlink:href="#fast" x="400" y="514"><title>Rustroller -f -m 256. 10,749 B and 364 ms. Mean peak renderer memory 339 MiB.</title></use>
+  <use xlink:href="#fast" x="505" y="544"><title>Rustroller -f -m 512. 10,740 B and 425 ms. Mean peak renderer memory 442 MiB.</title></use>
+  <use xlink:href="#fast" x="680" y="574"><title>Rustroller -f -m 1024. 10,733 B and 524 ms. Mean peak renderer memory 582 MiB.</title></use>
+  <use xlink:href="#fast" x="837.5" y="544"><title>Rustroller -f -m 2048. 10,736 B and 611 ms. Mean peak renderer memory 722 MiB.</title></use>
+  <use xlink:href="#target" x="820" y="724"><title>Rustroller -f, default ZIP size. 0 fast and 6 regular decoders. 10,682 B and 603 ms.</title></use>
+  <use xlink:href="#target" x="680" y="664"><title>Rustroller -f, default ZIP plus 15 B. 0 fast and 6 regular decoders. 10,696 B and 517 ms.</title></use>
+  <use xlink:href="#target" x="487.5" y="514"><title>Rustroller -f, default ZIP plus 65 B. 6 fast and 0 regular decoders. 10,747 B and 413 ms.</title></use>
+  <use xlink:href="#target" x="347.5" y="454"><title>Rustroller -f, default ZIP plus 100 B. 6 fast and 0 regular decoders. 10,773 B and 328 ms.</title></use>
+  <use xlink:href="#target" x="295" y="364"><title>Rustroller -f, default ZIP plus 150 B. 6 fast and 0 regular decoders. 10,804 B and 296 ms.</title></use>
   <g class="labels">
-    <text class="budget" x="562" y="340" text-anchor="start">32 MB</text>
-    <text class="budget" x="605" y="515" text-anchor="start">64 MB</text>
-    <text class="budget" x="622" y="610" text-anchor="end">128 MB</text>
-    <text class="budget" x="772" y="640" text-anchor="start">256 MB</text>
-    <text class="budget" x="729" y="677" text-anchor="end">512 MB</text>
-    <text class="budget" x="897" y="756" text-anchor="middle">1,024 MB (default)</text>
-    <text class="budget" x="1086" y="704" text-anchor="middle">2,048 MB</text>
-    <text class="budget" x="243" y="190" text-anchor="end">32 MB</text>
-    <text class="budget" x="288" y="340" text-anchor="end">64 MB</text>
-    <text class="budget" x="349" y="430" text-anchor="end">128 MB</text>
-    <text class="budget" x="435" y="490" text-anchor="end">256 MB</text>
-    <text class="budget" x="435" y="520" text-anchor="end">512 MB</text>
-    <text class="budget" x="578" y="555" text-anchor="end">1,024 MB</text>
-    <text class="budget" x="815" y="580" text-anchor="start">2,048 MB</text>
+  <text x="491" y="340" text-anchor="start" class="budget">32 MiB</text>
+  <text x="221.5" y="190" text-anchor="end" class="budget">32 MiB</text>
+  <text x="518" y="500" text-anchor="start" class="budget">64 MiB</text>
+  <text x="256.5" y="340" text-anchor="end" class="budget">64 MiB</text>
+  <text x="536.5" y="614" text-anchor="end" class="budget">128 MiB</text>
+  <text x="309" y="430" text-anchor="end" class="budget">128 MiB</text>
+  <text x="630" y="706" text-anchor="end" class="budget">256 MiB</text>
+  <text x="379" y="520" text-anchor="end" class="budget">256 MiB</text>
+  <text x="767.5" y="760" text-anchor="middle" class="budget">512 MiB (default)</text>
+  <text x="495" y="576" text-anchor="end" class="budget">512 MiB</text>
+  <text x="925" y="760" text-anchor="middle" class="budget">1,024 MiB</text>
+  <text x="680" y="608" text-anchor="middle" class="budget">1,024 MiB</text>
+  <text x="1082.5" y="760" text-anchor="middle" class="budget">2,048 MiB</text>
+  <text x="856.5" y="550" text-anchor="start" class="budget">2,048 MiB</text>
   </g>
 </svg>
